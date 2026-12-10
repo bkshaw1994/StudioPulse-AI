@@ -1,10 +1,8 @@
 "use client";
 
-import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  ArrowLeft,
   CheckCircle2,
   Coins,
   Database,
@@ -19,7 +17,7 @@ import {
   ThumbsUp,
 } from "lucide-react";
 import { CopyButton } from "@/components/CopyButton";
-import { Navbar } from "@/components/Navbar";
+import { StudioShell } from "@/components/StudioShell";
 import { StudioOutputCards } from "@/components/StudioOutputCards";
 import { ThumbnailStudioPanel } from "@/components/ThumbnailStudioPanel";
 import { YoutubePublishBetaPanel } from "@/components/YoutubePublishBetaPanel";
@@ -239,37 +237,27 @@ export default function VideoOptimizerPage() {
   }
 
   return (
-    <div className="min-h-screen bg-studio-bg text-studio-ink flex flex-col">
-      <Navbar user={user} aiConfigured={aiStatus?.configured} />
-
-      {/* Top Breadcrumb */}
-      <div className="border-b border-studio-border bg-studio-surface/75">
-        <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-3 px-4 sm:px-6 py-3">
-          <div className="flex items-center gap-3">
-            <Link
-              href="/video-analytics"
-              className="inline-flex items-center gap-1.5 rounded-xl border border-studio-border bg-studio-bg px-3 py-1.5 text-xs font-medium text-studio-muted hover:border-studio-accent hover:text-studio-ink"
-            >
-              <ArrowLeft className="h-3.5 w-3.5" />
-              Back to Content Analytics
-            </Link>
-            <span className="text-xs text-studio-muted font-mono">Video ID: {videoId}</span>
-          </div>
-
-          {video?.url && (
-            <a
-              href={video.url}
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex items-center gap-1.5 rounded-xl border border-studio-border bg-studio-elevated px-3 py-1.5 text-xs font-medium text-studio-ink hover:border-studio-pulse"
-            >
-              <ExternalLink className="h-3.5 w-3.5 text-studio-pulse" />
-              Open in YouTube
-            </a>
-          )}
-        </div>
-      </div>
-
+    <StudioShell
+      user={user}
+      aiConfigured={aiStatus?.configured}
+      pageTitle={video?.title || `Video Optimizer`}
+      pageSubtitle={`Video ID: ${videoId}`}
+      backHref="/video-analytics"
+      backLabel="Content Analytics"
+      headerActions={
+        video?.url ? (
+          <a
+            href={video.url}
+            target="_blank"
+            rel="noreferrer"
+            className="inline-flex items-center gap-1.5 rounded-xl border border-studio-border bg-studio-elevated px-3 py-1.5 text-xs font-medium text-studio-ink hover:border-studio-pulse"
+          >
+            <ExternalLink className="h-3.5 w-3.5 text-studio-pulse" />
+            Open in YouTube
+          </a>
+        ) : undefined
+      }
+    >
       <main className="mx-auto w-full max-w-[1440px] px-4 sm:px-6 py-6 space-y-6">
         {/* Totally Separate Tab Switcher: AI Copy Studio vs Direct Publish (Beta) */}
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -396,6 +384,11 @@ export default function VideoOptimizerPage() {
                   </span>
                   <span>{video.titleLength}ch title</span>
                   {video.publishedAt && <span>{video.publishedAt.slice(0, 10)}</span>}
+                  {video.hasCaptions && (
+                    <span className="rounded-full border border-studio-emerald/40 bg-studio-emerald/15 px-2 py-0.5 text-[10px] font-semibold text-studio-emerald">
+                      Captions Extracted
+                    </span>
+                  )}
                 </div>
                 <div className="rounded-xl border border-studio-border bg-studio-bg p-3 text-xs text-studio-muted">
                   <div className="flex items-center justify-between mb-1">
@@ -408,6 +401,16 @@ export default function VideoOptimizerPage() {
                     {video.descriptionSnippet || "No public description found on YouTube — see suggested SEO description below."}
                   </p>
                 </div>
+                {video.transcriptPreview && (
+                  <div className="rounded-xl border border-studio-pulse/30 bg-studio-bg p-3 text-xs text-studio-muted">
+                    <span className="font-semibold text-studio-pulse block mb-1">
+                      Timestamped Captions Preview (Powers AI Chapters &amp; Shorts)
+                    </span>
+                    <p className="line-clamp-3 font-mono text-[11px] leading-relaxed whitespace-pre-wrap">
+                      {video.transcriptPreview}
+                    </p>
+                  </div>
+                )}
               </div>
             </div>
 
@@ -628,7 +631,7 @@ export default function VideoOptimizerPage() {
           </>
         )}
       </main>
-    </div>
+    </StudioShell>
   );
 }
 

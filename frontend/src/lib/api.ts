@@ -1,10 +1,12 @@
 import {
+  AiJobStatusResponse,
   AiStatusResponse,
   ApiKeyStatusResponse,
   AuthResponse,
   ChannelSnapshotDto,
   ChannelVideoDto,
   DashboardStatsResponse,
+  GeneratedThumbnailImageResponse,
   GenerationRunResponse,
   LiveYoutubeVideoResponse,
   ModifierType,
@@ -13,9 +15,10 @@ import {
   SectionType,
   SourceType,
   ThumbnailRecommendationResponse,
-  GeneratedThumbnailImageResponse,
+  ThumbnailUploadResponse,
   UpdateYoutubeVideoResponse,
   UserSummary,
+  VideoRevisionResponse,
   YoutubeConnectionStatusResponse,
 } from "@/types/api";
 
@@ -23,6 +26,10 @@ const API_BASE_URL =
   process.env.NEXT_PUBLIC_API_URL?.replace(/\/+$/, "") || "http://localhost:8080";
 
 const TOKEN_STORAGE_KEY = "studiopulse_jwt_token";
+const REFRESH_TOKEN_STORAGE_KEY = "studiopulse_refresh_token";
+const LOGOUT_SYNC_KEY = "studiopulse_logout_sync";
+
+let refreshInFlight: Promise<string | null> | null = null;
 
 export class ApiError extends Error {
   status: number;
@@ -48,22 +55,116 @@ export function getStoredToken(): string | null {
   return window.localStorage.getItem(TOKEN_STORAGE_KEY);
 }
 
+export function getStoredRefreshToken(): string | null {
+  if (typeof window === "undefined") return null;
+  return window.localStorage.getItem(REFRESH_TOKEN_STORAGE_KEY);
+}
+
 export function setStoredToken(token: string | null): void {
   if (typeof window === "undefined") return;
   if (token) {
     window.localStorage.setItem(TOKEN_STORAGE_KEY, token);
   } else {
     window.localStorage.removeItem(TOKEN_STORAGE_KEY);
+    window.localStorage.removeItem(REFRESH_TOKEN_STORAGE_KEY);
   }
 }
 
-function handleUnauthorizedIfNeeded(status: number, authenticated: boolean): void {
-  if (status === 401 && authenticated && typeof window !== "undefined") {
-    setStoredToken(null);
-    if (!window.location.pathname.startsWith("/login") && !window.location.pathname.startsWith("/register")) {
-      window.location.href = "/login";
+export function storeAuthSession(auth: AuthResponse): void {
+  if (typeof window === "undefined") return;
+  window.localStorage.setItem(TOKEN_STORAGE_KEY, auth.token);
+  if (auth.refreshToken) {
+    window.localStorage.setItem(REFRESH_TOKEN_STORAGE_KEY, auth.refreshToken);
+  }
+}
+
+export function clearAuthSession(broadcast = true): void {
+  if (typeof window === "undefined") return;
+  window.localStorage.removeItem(TOKEN_STORAGE_KEY);
+  window.localStorage.removeItem(REFRESH_TOKEN_STORAGE_KEY);
+  if (broadcast) {
+    try {
+      window.localStorage.setItem(LOGOUT_SYNC_KEY, String(Date.now()));
+    } catch {
+      // Ignore storage quota errors
     }
   }
+}
+
+function redirectToLogin(reason?: "idle" | "session_expired"): void {
+  if (typeof window === "undefined") return;
+  if (!window.location.pathname.startsWith("/login") && !window.location.pathname.startsWith("/register")) {
+    window.location.href = reason ? `/login?reason=${reason}` : "/login";
+  }
+}
+
+async function refreshAccessToken(): Promise<string | null> {
+  if (typeof window === "undefined") return null;
+  if (refreshInFlight) {
+    return refreshInFlight;
+  }
+
+  const refreshToken = getStoredRefreshToken();
+  if (!refreshToken) {
+    return null;
+  }
+
+  refreshInFlight = (async () => {
+    try {
+      const response = await fetch(`${API_BASE_URL}/api/auth/refresh`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ refreshToken }),
+      });
+      if (!response.ok) {
+        return null;
+      }
+      const auth = (await response.json()) as AuthResponse;
+      if (!auth?.token) {
+        return null;
+      }
+      storeAuthSession(auth);
+      return auth.token;
+    } catch {
+      return null;
+    } finally {
+      refreshInFlight = null;
+    }
+  })();
+
+  return refreshInFlight;
+}
+
+async function fetchWithAuth(
+  url: string,
+  options: RequestInit,
+  authenticated: boolean
+): Promise<Response> {
+  const buildHeaders = (overrideToken?: string) => {
+    const headers = new Headers(options.headers);
+    if (!headers.has("Content-Type") && options.body && !(options.body instanceof FormData)) {
+      headers.set("Content-Type", "application/json");
+    }
+    if (authenticated) {
+      const token = overrideToken ?? getStoredToken();
+      if (token) {
+        headers.set("Authorization", `Bearer ${token}`);
+      }
+    }
+    return headers;
+  };
+
+  let response = await fetch(url, { ...options, headers: buildHeaders() });
+  if (response.status === 401 && authenticated) {
+    const freshToken = await refreshAccessToken();
+    if (freshToken) {
+      response = await fetch(url, { ...options, headers: buildHeaders(freshToken) });
+    } else {
+      clearAuthSession();
+      redirectToLogin("session_expired");
+    }
+  }
+  return response;
 }
 
 async function parseErrorResponse(response: Response): Promise<ApiError> {
@@ -95,25 +196,9 @@ async function request<T>(
   options: RequestInit = {},
   authenticated = true
 ): Promise<T> {
-  const headers = new Headers(options.headers);
-  if (!headers.has("Content-Type") && options.body && !(options.body instanceof FormData)) {
-    headers.set("Content-Type", "application/json");
-  }
-
-  if (authenticated) {
-    const token = getStoredToken();
-    if (token) {
-      headers.set("Authorization", `Bearer ${token}`);
-    }
-  }
-
-  const response = await fetch(`${API_BASE_URL}${path}`, {
-    ...options,
-    headers,
-  });
+  const response = await fetchWithAuth(`${API_BASE_URL}${path}`, options, authenticated);
 
   if (!response.ok) {
-    handleUnauthorizedIfNeeded(response.status, authenticated);
     throw await parseErrorResponse(response);
   }
 
@@ -146,16 +231,32 @@ export const api = {
       false
     ),
 
+  refreshSession: async (): Promise<boolean> => {
+    const token = await refreshAccessToken();
+    return Boolean(token);
+  },
+
+  logout: async (): Promise<void> => {
+    const refreshToken = getStoredRefreshToken();
+    clearAuthSession();
+    if (!refreshToken) return;
+    try {
+      await fetch(`${API_BASE_URL}/api/auth/logout`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ refreshToken }),
+      });
+    } catch {
+      // Best-effort server revocation
+    }
+  },
+
   me: () => request<UserSummary>("/api/auth/me", { method: "GET" }),
 
   getMyChannel: async (): Promise<ProjectResponse | null> => {
-    const token = getStoredToken();
-    const headers = new Headers();
-    if (token) headers.set("Authorization", `Bearer ${token}`);
-    const response = await fetch(`${API_BASE_URL}/api/channel`, { method: "GET", headers });
+    const response = await fetchWithAuth(`${API_BASE_URL}/api/channel`, { method: "GET" }, true);
     if (response.status === 204) return null;
     if (!response.ok) {
-      handleUnauthorizedIfNeeded(response.status, true);
       throw await parseErrorResponse(response);
     }
     return (await response.json()) as ProjectResponse;
@@ -331,20 +432,21 @@ export const api = {
       signal?: AbortSignal;
     }
   ): Promise<void> => {
-    const token = getStoredToken();
-    const response = await fetch(`${API_BASE_URL}/api/ai/generate/stream`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Accept: "text/event-stream",
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    const response = await fetchWithAuth(
+      `${API_BASE_URL}/api/ai/generate/stream`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "text/event-stream",
+        },
+        body: JSON.stringify(payload),
+        signal: handlers.signal,
       },
-      body: JSON.stringify(payload),
-      signal: handlers.signal,
-    });
+      true
+    );
 
     if (!response.ok) {
-      handleUnauthorizedIfNeeded(response.status, true);
       throw await parseErrorResponse(response);
     }
 
@@ -457,6 +559,47 @@ export const api = {
     request<UpdateYoutubeVideoResponse>(`/api/youtube/videos/${encodeURIComponent(videoId)}`, {
       method: "PUT",
       body: JSON.stringify(payload),
+    }),
+
+  uploadYoutubeThumbnail: (videoId: string, imageDataUrl: string) =>
+    request<ThumbnailUploadResponse>(`/api/youtube/videos/${encodeURIComponent(videoId)}/thumbnail`, {
+      method: "POST",
+      body: JSON.stringify({ imageDataUrl }),
+    }),
+
+  rollbackYoutubeRevision: (videoId: string, revisionId: string) =>
+    request<UpdateYoutubeVideoResponse>(
+      `/api/youtube/videos/${encodeURIComponent(videoId)}/rollback/${encodeURIComponent(revisionId)}`,
+      { method: "POST" }
+    ),
+
+  listYoutubeRevisions: () =>
+    request<VideoRevisionResponse[]>("/api/youtube/revisions", {
+      method: "GET",
+    }),
+
+  refreshYoutubeRevisionImpact: (revisionId: string) =>
+    request<VideoRevisionResponse>(
+      `/api/youtube/revisions/${encodeURIComponent(revisionId)}/refresh-impact`,
+      { method: "POST" }
+    ),
+
+  startAsyncGeneration: (payload: {
+    projectId: string;
+    mode: SourceType;
+    rawContent?: string;
+    youtubeUrl?: string;
+    tone?: string;
+    model?: string;
+  }) =>
+    request<AiJobStatusResponse>("/api/ai/generate/async", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
+  getAsyncJobStatus: (jobId: string) =>
+    request<AiJobStatusResponse>(`/api/ai/jobs/${encodeURIComponent(jobId)}`, {
+      method: "GET",
     }),
 
   recommendThumbnails: (payload: {

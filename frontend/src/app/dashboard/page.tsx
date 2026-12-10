@@ -23,7 +23,7 @@ import {
 } from "lucide-react";
 import { ChannelAnalyticsDashboard } from "@/components/ChannelAnalyticsDashboard";
 import { ChannelAuditCard } from "@/components/ChannelAuditCard";
-import { Navbar } from "@/components/Navbar";
+import { StudioShell } from "@/components/StudioShell";
 import { StudioOutputCards } from "@/components/StudioOutputCards";
 import { VersionDiffDrawer } from "@/components/VersionDiffDrawer";
 import { api, getStoredToken } from "@/lib/api";
@@ -184,7 +184,8 @@ export default function ChannelDashboardPage() {
       const snapRun = runList.find((r) => r.channelSnapshot != null);
       if (snapRun?.channelSnapshot) {
         setChannelSnapshot(snapRun.channelSnapshot);
-      } else if (myChannel.youtubeUrl && !autoFetchedRef.current) {
+      }
+      if (myChannel.youtubeUrl && !autoFetchedRef.current) {
         autoFetchedRef.current = true;
         void fetchSnapshot(myChannel.id, myChannel.youtubeUrl);
       }
@@ -398,9 +399,12 @@ export default function ChannelDashboardPage() {
   // Onboarding: User hasn't connected their YouTube channel yet
   if (!channel) {
     return (
-      <div className="min-h-screen bg-studio-bg text-studio-ink flex flex-col">
-        <Navbar user={user} aiConfigured={aiStatus?.configured} />
-
+      <StudioShell
+        user={user}
+        aiConfigured={aiStatus?.configured}
+        pageTitle="Connect Your YouTube Channel"
+        pageSubtitle="Single-Channel Studio Setup"
+      >
         <main className="mx-auto flex w-full max-w-2xl flex-1 items-center justify-center p-4">
           <div className="w-full rounded-2xl border border-studio-border bg-studio-surface p-8 shadow-xl space-y-6">
             <div className="flex items-center gap-3">
@@ -464,88 +468,70 @@ export default function ChannelDashboardPage() {
             </form>
           </div>
         </main>
-      </div>
+      </StudioShell>
     );
   }
 
   return (
-    <div className="min-h-screen bg-studio-bg text-studio-ink flex flex-col">
-      <Navbar user={user} aiConfigured={aiStatus?.configured} />
-
-      {/* Connected Channel Bar */}
-      <div className="border-b border-studio-border bg-studio-surface/75">
-        <div className="mx-auto flex max-w-[1600px] flex-wrap items-center justify-between gap-3 px-4 sm:px-6 py-3">
-          <div className="flex flex-wrap items-center gap-3">
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-studio-accent/15 border border-studio-accent/30">
-              <Tv className="h-4 w-4 text-studio-accent" />
-            </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <h1 className="text-base font-bold text-studio-ink">
-                  {channelSnapshot?.channelTitle || channel.title}
-                </h1>
-                {channelSnapshot?.subscriberText && (
-                  <span className="rounded-full border border-studio-accent/30 bg-studio-accent/10 px-2 py-0.5 text-[10px] font-semibold text-studio-accent">
-                    {channelSnapshot.subscriberText}
-                  </span>
-                )}
-              </div>
-              {channel.youtubeUrl && (
-                <p className="text-xs font-mono text-studio-muted">{channel.youtubeUrl}</p>
-              )}
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            {editingChannelUrl ? (
-              <form onSubmit={handleConnectChannel} className="flex items-center gap-2">
-                <input
-                  type="text"
-                  required
-                  value={connectUrl}
-                  onChange={(e) => setConnectUrl(e.target.value)}
-                  placeholder="https://www.youtube.com/@handle"
-                  className="w-64 rounded-xl border border-studio-border bg-studio-bg px-3 py-1.5 text-xs text-studio-ink focus:border-studio-accent focus:outline-none"
-                />
-                <button
-                  type="submit"
-                  disabled={connecting}
-                  className="rounded-xl bg-studio-accent px-3 py-1.5 text-xs font-semibold text-studio-accent-ink hover:opacity-90 disabled:opacity-50"
-                >
-                  {connecting ? "Saving..." : "Save"}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setEditingChannelUrl(false)}
-                  className="rounded-xl border border-studio-border px-2.5 py-1.5 text-xs text-studio-muted hover:text-studio-ink"
-                >
-                  Cancel
-                </button>
-              </form>
-            ) : (
+    <StudioShell
+      user={user}
+      aiConfigured={aiStatus?.configured}
+      pageTitle={channelSnapshot?.channelTitle || channel.title}
+      pageSubtitle={
+        channelSnapshot?.subscriberText
+          ? `${channelSnapshot.subscriberText}${channel.youtubeUrl ? ` • ${channel.youtubeUrl}` : ""}`
+          : channel.youtubeUrl || undefined
+      }
+      headerActions={
+        <>
+          {editingChannelUrl ? (
+            <form onSubmit={handleConnectChannel} className="flex items-center gap-2">
+              <input
+                type="text"
+                required
+                value={connectUrl}
+                onChange={(e) => setConnectUrl(e.target.value)}
+                placeholder="https://www.youtube.com/@handle"
+                className="w-56 rounded-xl border border-studio-border bg-studio-bg px-3 py-1.5 text-xs text-studio-ink focus:border-studio-accent focus:outline-none"
+              />
+              <button
+                type="submit"
+                disabled={connecting}
+                className="rounded-xl bg-studio-accent px-3 py-1.5 text-xs font-semibold text-studio-accent-ink hover:opacity-90 disabled:opacity-50"
+              >
+                {connecting ? "Saving..." : "Save"}
+              </button>
               <button
                 type="button"
-                onClick={() => setEditingChannelUrl(true)}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-studio-border bg-studio-bg px-3 py-1.5 text-xs font-medium text-studio-muted hover:border-studio-accent hover:text-studio-ink"
+                onClick={() => setEditingChannelUrl(false)}
+                className="rounded-xl border border-studio-border px-2.5 py-1.5 text-xs text-studio-muted hover:text-studio-ink"
               >
-                <RefreshCw className="h-3.5 w-3.5" />
-                Switch Channel
+                Cancel
               </button>
-            )}
-
+            </form>
+          ) : (
             <button
               type="button"
-              disabled={runs.length < 1}
-              onClick={() => setDiffOpen(true)}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-studio-border bg-studio-elevated px-3.5 py-1.5 text-xs font-semibold text-studio-ink hover:border-studio-pulse/60 disabled:opacity-40"
+              onClick={() => setEditingChannelUrl(true)}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-studio-border bg-studio-bg px-3 py-1.5 text-xs font-medium text-studio-muted hover:border-studio-accent hover:text-studio-ink"
             >
-              <GitCompare className="h-3.5 w-3.5 text-studio-pulse" />
-              Version Diff ({runs.length})
+              <RefreshCw className="h-3.5 w-3.5" />
+              Switch Channel
             </button>
-          </div>
-        </div>
-      </div>
+          )}
 
+          <button
+            type="button"
+            disabled={runs.length < 1}
+            onClick={() => setDiffOpen(true)}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-studio-border bg-studio-elevated px-3.5 py-1.5 text-xs font-semibold text-studio-ink hover:border-studio-pulse/60 disabled:opacity-40"
+          >
+            <GitCompare className="h-3.5 w-3.5 text-studio-pulse" />
+            Version Diff ({runs.length})
+          </button>
+        </>
+      }
+    >
       {/* Main Single-Channel Studio */}
       <div className="mx-auto grid w-full max-w-[1600px] flex-1 gap-6 px-4 sm:px-6 py-6 lg:grid-cols-12">
         {/* Left Pane: Studio Controls */}
@@ -1050,7 +1036,7 @@ export default function ChannelDashboardPage() {
         }}
         onCherryPickSection={handleCherryPick}
       />
-    </div>
+    </StudioShell>
   );
 }
 

@@ -19,8 +19,10 @@ export interface UserSummary {
 
 export interface AuthResponse {
   token: string;
+  refreshToken: string;
   tokenType: string;
   expiresInMs: number;
+  refreshExpiresInMs: number;
   user: UserSummary;
 }
 
@@ -145,6 +147,13 @@ export interface ChannelVideoDto {
   descriptionSnippet: string;
   shortVideo: boolean;
   titleLength: number;
+  durationSeconds?: number;
+  commentsCount?: number;
+  watchTimeMinutes?: number;
+  avgViewDurationSeconds?: number;
+  subscribersGained?: number;
+  hasCaptions?: boolean;
+  transcriptPreview?: string;
 }
 
 export interface ChannelSnapshotDto {
@@ -164,6 +173,10 @@ export interface ChannelSnapshotDto {
   shortsCount: number;
   longFormCount: number;
   videos: ChannelVideoDto[];
+  oauthAnalyticsSynced?: boolean;
+  totalWatchTimeHours?: number;
+  avgViewDurationSeconds?: number;
+  totalSubscribersGained?: number;
 }
 
 export interface ChannelAuditDto {
@@ -252,6 +265,8 @@ export interface LiveYoutubeVideoResponse {
   categoryId: string;
   defaultLanguage: string | null;
   privacyStatus: string;
+  views?: number;
+  likes?: number;
 }
 
 export interface UpdateYoutubeVideoResponse {
@@ -263,6 +278,42 @@ export interface UpdateYoutubeVideoResponse {
   updatedAt: string;
   youtubeStudioUrl: string;
   watchUrl: string;
+  revisionId?: string;
+}
+
+export interface ThumbnailUploadResponse {
+  videoId: string;
+  uploadedAt: string;
+  youtubeStudioUrl: string;
+  revisionId: string;
+}
+
+export interface VideoRevisionResponse {
+  id: string;
+  videoId: string;
+  actionType: string;
+  previousTitle: string | null;
+  newTitle: string | null;
+  viewsBefore: number;
+  likesBefore: number;
+  viewsLatest: number;
+  likesLatest: number;
+  viewsDelta: number;
+  likesDelta: number;
+  rollbackAvailable: boolean;
+  createdAt: string;
+  metricsUpdatedAt: string | null;
+}
+
+export interface AiJobStatusResponse {
+  jobId: string;
+  userId: string;
+  projectId: string;
+  status: "QUEUED" | "RUNNING" | "DONE" | "FAILED";
+  stage: string;
+  run: GenerationRunResponse | null;
+  errorMessage: string | null;
+  updatedAt: string;
 }
 
 export interface ThumbnailConceptDto {

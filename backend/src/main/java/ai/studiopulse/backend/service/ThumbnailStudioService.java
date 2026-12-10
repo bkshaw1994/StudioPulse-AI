@@ -18,12 +18,8 @@ import com.google.genai.types.Blob;
 import com.google.genai.types.Content;
 import com.google.genai.types.GenerateContentConfig;
 import com.google.genai.types.GenerateContentResponse;
-import com.google.genai.types.GenerateImagesConfig;
-import com.google.genai.types.GenerateImagesResponse;
-import com.google.genai.types.GeneratedImage;
 import com.google.genai.types.HttpOptions;
 import com.google.genai.types.HttpRetryOptions;
-import com.google.genai.types.Image;
 import com.google.genai.types.ImageConfig;
 import com.google.genai.types.Part;
 import com.google.genai.types.Schema;
@@ -68,8 +64,10 @@ import java.util.concurrent.TimeUnit;
 @Service
 public class ThumbnailStudioService {
 
-    private static final String GEMINI_IMAGE_MODEL = "gemini-2.5-flash-image";
-    private static final String IMAGEN_MODEL = "imagen-3.0-generate-002";
+    private static final List<String> GEMINI_IMAGE_MODELS = List.of(
+        "gemini-2.5-flash-image",
+        "gemini-2.0-flash-preview-image-generation"
+    );
 
     private final AppProperties appProperties;
     private final SettingsService settingsService;
@@ -653,62 +651,41 @@ public class ThumbnailStudioService {
         ) {
             Client client = getClient(apiKey);
 
-            // 1. Try Gemini native image generation (gemini-2.5-flash-image)
-            try {
-                List<Part> parts = new ArrayList<>();
-                if (referenceImageBytes != null && referenceImageBytes.length > 0) {
-                    parts.add(Part.fromBytes(referenceImageBytes, referenceMimeType));
-                    parts.add(Part.fromText("Use this video frame as visual inspiration and transform it into a dramatically higher-CTR 16:9 YouTube thumbnail: " + prompt));
-                } else {
-                    parts.add(Part.fromText(prompt));
-                }
+            // Try Gemini native image generation models via generateContent (IMAGE + TEXT)
+            for (String imageModel : GEMINI_IMAGE_MODELS) {
+                try {
+                    List<Part> parts = new ArrayList<>();
+                    if (referenceImageBytes != null && referenceImageBytes.length > 0) {
+                        parts.add(Part.fromBytes(referenceImageBytes, referenceMimeType));
+                        parts.add(Part.fromText("Use this video frame as visual inspiration and transform it into a dramatically higher-CTR 16:9 YouTube thumbnail: " + prompt));
+                    } else {
+                        parts.add(Part.fromText(prompt));
+                    }
 
-                GenerateContentConfig contentConfig = GenerateContentConfig.builder()
-                    .responseModalities("IMAGE", "TEXT")
-                    .imageConfig(ImageConfig.builder().aspectRatio("16:9").build())
-                    .build();
+                    GenerateContentConfig contentConfig = GenerateContentConfig.builder()
+                        .responseModalities("IMAGE", "TEXT")
+                        .imageConfig(ImageConfig.builder().aspectRatio("16:9").build())
+                        .build();
 
-                GenerateContentResponse res = client.models.generateContent(
-                    GEMINI_IMAGE_MODEL,
-                    Content.fromParts(parts.toArray(Part[]::new)),
-                    contentConfig
-                );
+                    GenerateContentResponse res = client.models.generateContent(
+                        imageModel,
+                        Content.fromParts(parts.toArray(Part[]::new)),
+                        contentConfig
+                    );
 
-                for (Part part : res.parts()) {
-                    Optional<Blob> inline = part.inlineData();
-                    if (inline.isPresent() && inline.get().data().isPresent()) {
-                        byte[] bytes = inline.get().data().get();
-                        String mime = inline.get().mimeType().orElse("image/png");
-                        if (bytes.length > 0) {
-                            return Optional.of(new GeneratedImageBytes(bytes, mime, "GEMINI_IMAGE", GEMINI_IMAGE_MODEL));
+                    for (Part part : res.parts()) {
+                        Optional<Blob> inline = part.inlineData();
+                        if (inline.isPresent() && inline.get().data().isPresent()) {
+                            byte[] bytes = inline.get().data().get();
+                            String mime = inline.get().mimeType().orElse("image/png");
+                            if (bytes.length > 0) {
+                                return Optional.of(new GeneratedImageBytes(bytes, mime, "GEMINI_IMAGE", imageModel));
+                            }
                         }
                     }
+                } catch (Exception ex) {
+                    log.debug("Gemini image model {} skipped: {}", imageModel, ex.getMessage());
                 }
-            } catch (Exception ex) {
-                log.debug("Gemini image model {} skipped: {}", GEMINI_IMAGE_MODEL, ex.getMessage());
-            }
-
-            // 2. Try Imagen 3 text-to-image (imagen-3.0-generate-002)
-            try {
-                GenerateImagesConfig imgConfig = GenerateImagesConfig.builder()
-                    .numberOfImages(1)
-                    .aspectRatio("16:9")
-                    .outputMimeType("image/png")
-                    .build();
-                GenerateImagesResponse imgRes = client.models.generateImages(IMAGEN_MODEL, prompt, imgConfig);
-                if (imgRes.generatedImages().isPresent() && !imgRes.generatedImages().get().isEmpty()) {
-                    GeneratedImage first = imgRes.generatedImages().get().get(0);
-                    Optional<Image> imageOpt = first.image();
-                    if (imageOpt.isPresent() && imageOpt.get().imageBytes().isPresent()) {
-                        byte[] bytes = imageOpt.get().imageBytes().get();
-                        String mime = imageOpt.get().mimeType().orElse("image/png");
-                        if (bytes.length > 0) {
-                            return Optional.of(new GeneratedImageBytes(bytes, mime, "IMAGEN_3", IMAGEN_MODEL));
-                        }
-                    }
-                }
-            } catch (Exception ex) {
-                log.debug("Imagen model {} skipped: {}", IMAGEN_MODEL, ex.getMessage());
             }
 
             return Optional.empty();

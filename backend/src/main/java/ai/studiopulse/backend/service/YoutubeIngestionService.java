@@ -25,9 +25,14 @@ import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Comparator;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -64,6 +69,15 @@ public class YoutubeIngestionService {
     );
     private static final Pattern SUBSCRIBER_TEXT_PATTERN = Pattern.compile(
         "\"subscriberCountText\"\\s*:\\s*\\{[^}]*\"simpleText\"\\s*:\\s*\"([^\"]+)\""
+    );
+    private static final Pattern CAPTION_TRACKS_PATTERN = Pattern.compile(
+        "\"captionTracks\"\\s*:\\s*(\\[.*?\\])"
+    );
+    private static final Pattern SHORTS_LINK_IN_HTML = Pattern.compile(
+        "/shorts/([A-Za-z0-9_-]{6,15})"
+    );
+    private static final Pattern ISO_DURATION_PATTERN = Pattern.compile(
+        "^PT(?:(\\d+)H)?(?:(\\d+)M)?(?:(\\d+)S)?$"
     );
 
     private final ObjectMapper objectMapper;
@@ -121,7 +135,18 @@ public class YoutubeIngestionService {
         context.append("Video ID: ").append(videoId).append("\n");
 
         fetchOEmbedMetadata(canonicalUrl, context);
-        fetchWatchDescription(canonicalUrl, context);
+        String watchHtml = fetchHtml(canonicalUrl);
+        if (watchHtml != null) {
+            extractRegexGroup(META_DESCRIPTION_PATTERN, watchHtml)
+                .ifPresent(desc -> context.append("Video Metadata Description: ").append(unescapeHtml(desc)).append("\n"));
+
+            Optional<String> transcript = extractTranscriptFromWatchHtml(watchHtml, 14_000);
+            if (transcript.isPresent()) {
+                context.append("\nExtracted Video Transcript (Timestamped):\n")
+                    .append(transcript.get())
+                    .append("\n");
+            }
+        }
 
         if (supplementaryNotes != null && !supplementaryNotes.isBlank()) {
             context.append("\nCreator Notes / Transcript Snippet:\n")
@@ -165,7 +190,7 @@ public class YoutubeIngestionService {
         }
 
         List<ChannelVideoDto> videos = channelId != null
-            ? fetchChannelRssVideos(channelId)
+            ? fetchChannelRssVideos(channelId, canonicalChannelUrl)
             : List.of();
 
         return buildSnapshotStats(
@@ -193,11 +218,15 @@ public class YoutubeIngestionService {
                     .findFirst();
                 if (match.isPresent()) {
                     ChannelVideoDto base = match.get();
-                    StringBuilder fullDesc = new StringBuilder();
-                    fetchWatchDescription(watchUrl, fullDesc);
-                    String richDesc = fullDesc.length() > 0
-                        ? fullDesc.toString().replace("Video Metadata Description: ", "").trim()
-                        : base.descriptionSnippet();
+                    String watchHtml = fetchHtml(watchUrl);
+                    String richDesc = base.descriptionSnippet();
+                    Optional<String> transcript = Optional.empty();
+                    if (watchHtml != null) {
+                        richDesc = extractRegexGroup(META_DESCRIPTION_PATTERN, watchHtml)
+                            .map(YoutubeIngestionService::unescapeHtml)
+                            .orElse(base.descriptionSnippet());
+                        transcript = extractTranscriptFromWatchHtml(watchHtml, 1200);
+                    }
                     return new ChannelVideoDto(
                         base.videoId(),
                         base.title(),
@@ -209,7 +238,14 @@ public class YoutubeIngestionService {
                         base.ratingCount(),
                         richDesc,
                         base.shortVideo(),
-                        base.titleLength()
+                        base.titleLength(),
+                        base.durationSeconds(),
+                        base.commentsCount(),
+                        base.watchTimeMinutes(),
+                        base.avgViewDurationSeconds(),
+                        base.subscribersGained(),
+                        transcript.isPresent(),
+                        transcript.orElse("")
                     );
                 }
             } catch (Exception ex) {
@@ -219,7 +255,13 @@ public class YoutubeIngestionService {
 
         StringBuilder meta = new StringBuilder();
         fetchOEmbedMetadata(watchUrl, meta);
-        fetchWatchDescription(watchUrl, meta);
+        String watchHtml = fetchHtml(watchUrl);
+        Optional<String> transcript = Optional.empty();
+        if (watchHtml != null) {
+            extractRegexGroup(META_DESCRIPTION_PATTERN, watchHtml)
+                .ifPresent(d -> meta.append("Video Metadata Description: ").append(unescapeHtml(d)).append("\n"));
+            transcript = extractTranscriptFromWatchHtml(watchHtml, 1200);
+        }
         String title = "YouTube Video (" + videoId + ")";
         String desc = "";
         for (String line : meta.toString().split("\n")) {
@@ -241,7 +283,14 @@ public class YoutubeIngestionService {
             0L,
             desc,
             false,
-            title.length()
+            title.length(),
+            0,
+            0L,
+            0.0,
+            0.0,
+            0L,
+            transcript.isPresent(),
+            transcript.orElse("")
         );
     }
 
@@ -308,7 +357,7 @@ public class YoutubeIngestionService {
         return formatChannelAuditPayload(snapshot, supplementaryNotes);
     }
 
-    ChannelSnapshotDto buildSnapshotStats(
+    public ChannelSnapshotDto buildSnapshotStats(
         String channelId,
         String channelTitle,
         String channelUrl,
@@ -316,6 +365,21 @@ public class YoutubeIngestionService {
         String subscriberText,
         String channelDescription,
         List<ChannelVideoDto> videos
+    ) {
+        return buildSnapshotStats(
+            channelId, channelTitle, channelUrl, avatarUrl, subscriberText, channelDescription, videos, false
+        );
+    }
+
+    public ChannelSnapshotDto buildSnapshotStats(
+        String channelId,
+        String channelTitle,
+        String channelUrl,
+        String avatarUrl,
+        String subscriberText,
+        String channelDescription,
+        List<ChannelVideoDto> videos,
+        boolean oauthAnalyticsSynced
     ) {
         int count = videos.size();
         long totalViews = videos.stream().mapToLong(ChannelVideoDto::views).sum();
@@ -336,8 +400,16 @@ public class YoutubeIngestionService {
 
         int shortsCount = (int) videos.stream().filter(ChannelVideoDto::shortVideo).count();
         int longFormCount = count - shortsCount;
-
         double avgDaysBetween = computeAverageUploadGapDays(videos);
+
+        double totalWatchMinutes = videos.stream().mapToDouble(ChannelVideoDto::watchTimeMinutes).sum();
+        double totalWatchHours = Math.round((totalWatchMinutes / 60.0) * 10.0) / 10.0;
+        double avgViewDur = videos.stream()
+            .filter(v -> v.avgViewDurationSeconds() > 0)
+            .mapToDouble(ChannelVideoDto::avgViewDurationSeconds)
+            .average()
+            .orElse(0.0);
+        long totalSubsGained = videos.stream().mapToLong(ChannelVideoDto::subscribersGained).sum();
 
         return new ChannelSnapshotDto(
             channelId,
@@ -355,7 +427,11 @@ public class YoutubeIngestionService {
             avgDaysBetween,
             shortsCount,
             longFormCount,
-            videos
+            videos,
+            oauthAnalyticsSynced,
+            totalWatchHours,
+            Math.round(avgViewDur * 10.0) / 10.0,
+            totalSubsGained
         );
     }
 
@@ -382,10 +458,104 @@ public class YoutubeIngestionService {
         return Math.round(avgDays * 10.0) / 10.0;
     }
 
-    private List<ChannelVideoDto> fetchChannelRssVideos(String channelId) {
-        List<ChannelVideoDto> results = new ArrayList<>();
+    private List<ChannelVideoDto> fetchChannelRssVideos(String channelId, String canonicalChannelUrl) {
+        Set<String> knownShortIds = fetchShortsTabVideoIds(canonicalChannelUrl);
+        List<ChannelVideoDto> primaryFeed = parseRssFeed(
+            "https://www.youtube.com/feeds/videos.xml?channel_id=" + channelId,
+            false,
+            knownShortIds
+        );
+        List<ChannelVideoDto> shortsFeed = (channelId.startsWith("UC") && channelId.length() > 2)
+            ? parseRssFeed(
+                "https://www.youtube.com/feeds/videos.xml?playlist_id=UUSH" + channelId.substring(2),
+                true,
+                knownShortIds
+            )
+            : List.of();
+
+        return mergeChannelFeeds(primaryFeed, shortsFeed, knownShortIds);
+    }
+
+    List<ChannelVideoDto> mergeChannelFeeds(
+        List<ChannelVideoDto> primaryFeed,
+        List<ChannelVideoDto> shortsFeed,
+        Set<String> knownShortIds
+    ) {
+        Map<String, ChannelVideoDto> byId = new LinkedHashMap<>();
+        for (ChannelVideoDto video : shortsFeed) {
+            if (video.videoId() != null && !video.videoId().isBlank()) {
+                byId.put(video.videoId(), markAsShort(video));
+            }
+        }
+        for (ChannelVideoDto video : primaryFeed) {
+            if (video.videoId() == null || video.videoId().isBlank()) {
+                continue;
+            }
+            boolean isShort = video.shortVideo()
+                || byId.containsKey(video.videoId())
+                || knownShortIds.contains(video.videoId());
+            ChannelVideoDto normalized = isShort ? markAsShort(video) : video;
+            byId.putIfAbsent(video.videoId(), normalized);
+            if (isShort && !byId.get(video.videoId()).shortVideo()) {
+                byId.put(video.videoId(), normalized);
+            }
+        }
+
+        List<ChannelVideoDto> merged = new ArrayList<>(byId.values());
+        merged.sort(Comparator.comparing(
+            (ChannelVideoDto v) -> v.publishedAt() != null ? v.publishedAt() : "",
+            Comparator.reverseOrder()
+        ));
+        return merged;
+    }
+
+    private static ChannelVideoDto markAsShort(ChannelVideoDto video) {
+        String shortUrl = (video.videoId() != null && !video.videoId().isBlank())
+            ? "https://www.youtube.com/shorts/" + video.videoId()
+            : video.url();
+        return new ChannelVideoDto(
+            video.videoId(),
+            video.title(),
+            shortUrl,
+            video.thumbnailUrl(),
+            video.publishedAt(),
+            video.views(),
+            video.ratingAverage(),
+            video.ratingCount(),
+            video.descriptionSnippet(),
+            true,
+            video.titleLength(),
+            video.durationSeconds(),
+            video.commentsCount(),
+            video.watchTimeMinutes(),
+            video.avgViewDurationSeconds(),
+            video.subscribersGained(),
+            video.hasCaptions(),
+            video.transcriptPreview()
+        );
+    }
+
+    private Set<String> fetchShortsTabVideoIds(String canonicalChannelUrl) {
+        Set<String> shortIds = new HashSet<>();
+        if (canonicalChannelUrl == null || canonicalChannelUrl.isBlank()) {
+            return shortIds;
+        }
+        String shortsTabUrl = canonicalChannelUrl.endsWith("/")
+            ? canonicalChannelUrl + "shorts"
+            : canonicalChannelUrl + "/shorts";
+        String html = fetchHtml(shortsTabUrl);
+        if (html == null || html.isBlank()) {
+            return shortIds;
+        }
+        Matcher m = SHORTS_LINK_IN_HTML.matcher(html);
+        while (m.find() && shortIds.size() < 60) {
+            shortIds.add(m.group(1));
+        }
+        return shortIds;
+    }
+
+    private List<ChannelVideoDto> parseRssFeed(String feedUrl, boolean forceShort, Set<String> knownShortIds) {
         try {
-            String feedUrl = "https://www.youtube.com/feeds/videos.xml?channel_id=" + channelId;
             HttpRequest request = HttpRequest.newBuilder()
                 .uri(URI.create(feedUrl))
                 .header("User-Agent", "Mozilla/5.0")
@@ -394,13 +564,22 @@ public class YoutubeIngestionService {
                 .build();
             HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
             if (response.statusCode() != 200 || response.body() == null) {
-                return results;
+                return List.of();
             }
+            return parseRssXml(response.body(), forceShort, knownShortIds);
+        } catch (Exception ex) {
+            log.debug("YouTube channel RSS fetch skipped for {}: {}", feedUrl, ex.getMessage());
+            return List.of();
+        }
+    }
 
+    List<ChannelVideoDto> parseRssXml(String xmlBody, boolean forceShort, Set<String> knownShortIds) {
+        List<ChannelVideoDto> results = new ArrayList<>();
+        try {
             DocumentBuilderFactory factory = DocumentBuilderFactory.newInstance();
             factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
             Document doc = factory.newDocumentBuilder()
-                .parse(new ByteArrayInputStream(response.body().getBytes(StandardCharsets.UTF_8)));
+                .parse(new ByteArrayInputStream(xmlBody.getBytes(StandardCharsets.UTF_8)));
 
             NodeList entries = doc.getElementsByTagName("entry");
             int count = Math.min(entries.getLength(), 15);
@@ -417,9 +596,15 @@ public class YoutubeIngestionService {
                 if (desc.length() > 220) {
                     desc = desc.substring(0, 220) + "...";
                 }
-                boolean isShort = url.contains("/shorts/")
+                boolean isShort = forceShort
+                    || knownShortIds.contains(videoId)
+                    || url.contains("/shorts/")
                     || title.toLowerCase(Locale.ROOT).contains("#short")
                     || desc.toLowerCase(Locale.ROOT).contains("#short");
+
+                if (isShort && !videoId.isBlank()) {
+                    url = "https://www.youtube.com/shorts/" + videoId;
+                }
 
                 String thumbnailUrl = !videoId.isBlank()
                     ? "https://i.ytimg.com/vi/" + videoId + "/hqdefault.jpg"
@@ -440,7 +625,7 @@ public class YoutubeIngestionService {
                 ));
             }
         } catch (Exception ex) {
-            log.debug("YouTube channel RSS fetch skipped for {}: {}", channelId, ex.getMessage());
+            log.debug("YouTube RSS XML parse skipped: {}", ex.getMessage());
         }
         return results;
     }
@@ -485,12 +670,102 @@ public class YoutubeIngestionService {
         }
     }
 
-    private void fetchWatchDescription(String canonicalUrl, StringBuilder out) {
-        String html = fetchHtml(canonicalUrl);
-        if (html != null) {
-            extractRegexGroup(META_DESCRIPTION_PATTERN, html)
-                .ifPresent(desc -> out.append("Video Metadata Description: ").append(unescapeHtml(desc)).append("\n"));
+    Optional<String> extractTranscriptFromWatchHtml(String watchHtml, int maxChars) {
+        if (watchHtml == null || watchHtml.isBlank()) {
+            return Optional.empty();
         }
+        try {
+            Matcher m = CAPTION_TRACKS_PATTERN.matcher(watchHtml);
+            if (!m.find()) {
+                return Optional.empty();
+            }
+            JsonNode tracks = objectMapper.readTree(m.group(1));
+            if (!tracks.isArray() || tracks.isEmpty()) {
+                return Optional.empty();
+            }
+
+            String chosenUrl = null;
+            for (JsonNode track : tracks) {
+                String lang = track.path("languageCode").asText("");
+                String baseUrl = track.path("baseUrl").asText("");
+                if (!baseUrl.isBlank() && lang.startsWith("en")) {
+                    chosenUrl = baseUrl;
+                    break;
+                }
+            }
+            if (chosenUrl == null) {
+                chosenUrl = tracks.get(0).path("baseUrl").asText("");
+            }
+            if (chosenUrl == null || chosenUrl.isBlank()) {
+                return Optional.empty();
+            }
+
+            HttpRequest req = HttpRequest.newBuilder()
+                .uri(URI.create(chosenUrl))
+                .header("User-Agent", "Mozilla/5.0")
+                .timeout(Duration.ofSeconds(5))
+                .GET()
+                .build();
+            HttpResponse<String> xmlRes = httpClient.send(req, HttpResponse.BodyHandlers.ofString());
+            if (xmlRes.statusCode() != 200 || xmlRes.body() == null || xmlRes.body().isBlank()) {
+                return Optional.empty();
+            }
+
+            return parseTimedTextXml(xmlRes.body(), maxChars);
+        } catch (Exception ex) {
+            log.debug("TimedText transcript extraction skipped: {}", ex.getMessage());
+            return Optional.empty();
+        }
+    }
+
+    Optional<String> parseTimedTextXml(String xml, int maxChars) {
+        try {
+            DocumentBuilderFactory factory = DocumentBuilderFactory.newInstance();
+            factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
+            Document doc = factory.newDocumentBuilder()
+                .parse(new ByteArrayInputStream(xml.getBytes(StandardCharsets.UTF_8)));
+
+            NodeList texts = doc.getElementsByTagName("text");
+            if (texts.getLength() == 0) {
+                return Optional.empty();
+            }
+
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < texts.getLength(); i++) {
+                Element el = (Element) texts.item(i);
+                double startSec = parseDoubleSafe(el.getAttribute("start"));
+                String lineText = unescapeHtml(el.getTextContent() != null ? el.getTextContent() : "")
+                    .replaceAll("\\s+", " ")
+                    .trim();
+                if (lineText.isBlank()) continue;
+
+                int mins = (int) (startSec / 60);
+                int secs = (int) (startSec % 60);
+                String formatted = String.format(Locale.ROOT, "[%02d:%02d] %s%n", mins, secs, lineText);
+                if (sb.length() + formatted.length() > maxChars) {
+                    break;
+                }
+                sb.append(formatted);
+            }
+            return sb.isEmpty() ? Optional.empty() : Optional.of(sb.toString().trim());
+        } catch (Exception ex) {
+            log.debug("Failed to parse TimedText XML: {}", ex.getMessage());
+            return Optional.empty();
+        }
+    }
+
+    public static int parseIsoDurationSeconds(String isoDuration) {
+        if (isoDuration == null || isoDuration.isBlank()) {
+            return 0;
+        }
+        Matcher m = ISO_DURATION_PATTERN.matcher(isoDuration.trim());
+        if (!m.matches()) {
+            return 0;
+        }
+        int hours = m.group(1) != null ? Integer.parseInt(m.group(1)) : 0;
+        int minutes = m.group(2) != null ? Integer.parseInt(m.group(2)) : 0;
+        int seconds = m.group(3) != null ? Integer.parseInt(m.group(3)) : 0;
+        return hours * 3600 + minutes * 60 + seconds;
     }
 
     private static Optional<String> extractRegexGroup(Pattern pattern, String input) {

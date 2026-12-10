@@ -208,6 +208,14 @@ public class AiOrchestratorService {
         return executeChainedPipeline(request, mediaClip, userId, stage -> {});
     }
 
+    public GenerationOutcome generatePublishingKitWithStageCallback(
+        GenerateRequest request,
+        UUID userId,
+        Consumer<String> stageConsumer
+    ) {
+        return executeChainedPipeline(request, null, userId, stageConsumer);
+    }
+
     public SseEmitter streamPublishingKit(GenerateRequest request, UUID userId) {
         long perCallTimeoutMs = Math.max(appProperties.getGemini().getTimeoutMs(), 90_000L);
         long emitterTimeoutMs = Math.max(perCallTimeoutMs * 3L + 30_000L, 300_000L);

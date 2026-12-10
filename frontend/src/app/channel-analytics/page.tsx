@@ -20,7 +20,7 @@ import {
 } from "lucide-react";
 import { ChannelAnalyticsDashboard } from "@/components/ChannelAnalyticsDashboard";
 import { ChannelAuditCard } from "@/components/ChannelAuditCard";
-import { Navbar } from "@/components/Navbar";
+import { StudioShell } from "@/components/StudioShell";
 import { api, getStoredToken } from "@/lib/api";
 import {
   AiStatusResponse,
@@ -93,7 +93,8 @@ export default function ChannelAnalyticsPage() {
         const snapRun = runs.find((r) => r.channelSnapshot != null);
         if (snapRun?.channelSnapshot) {
           setSnapshot(snapRun.channelSnapshot);
-        } else if (myChannel.youtubeUrl) {
+        }
+        if (myChannel.youtubeUrl) {
           void fetchSnapshot(myChannel.id, myChannel.youtubeUrl);
         }
       }
@@ -226,59 +227,44 @@ export default function ChannelAnalyticsPage() {
   }
 
   return (
-    <div className="min-h-screen bg-studio-bg text-studio-ink flex flex-col">
-      <Navbar user={user} aiConfigured={aiStatus?.configured} />
-
-      {/* Header Strip */}
-      <div className="border-b border-studio-border bg-studio-surface/75">
-        <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-3 px-4 sm:px-6 py-3">
-          <div className="flex items-center gap-3">
-            <Link
-              href="/dashboard"
-              className="inline-flex items-center gap-1.5 rounded-xl border border-studio-border bg-studio-bg px-3 py-1.5 text-xs font-medium text-studio-muted hover:border-studio-accent hover:text-studio-ink"
+    <StudioShell
+      user={user}
+      aiConfigured={aiStatus?.configured}
+      pageTitle="Channel Analytics & Areas of Improvement"
+      pageSubtitle={channel ? `${snapshot?.channelTitle || channel.title}` : "Connect a channel"}
+      headerActions={
+        <>
+          <Link
+            href="/video-analytics"
+            className="inline-flex items-center gap-1.5 rounded-xl border border-studio-border bg-studio-bg px-3 py-1.5 text-xs font-medium text-studio-ink hover:border-studio-accent"
+          >
+            <Film className="h-3.5 w-3.5 text-studio-accent" />
+            Content Analytics
+            <ArrowRight className="h-3 w-3" />
+          </Link>
+          {channel && (
+            <button
+              type="button"
+              disabled={runningAudit}
+              onClick={handleRunChannelImprovements}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-studio-accent px-3.5 py-1.5 text-xs font-semibold text-studio-accent-ink hover:opacity-90 disabled:opacity-50"
             >
-              <ArrowLeft className="h-3.5 w-3.5" />
-              Channel Studio
-            </Link>
-            <div className="flex items-center gap-2">
-              <BarChart3 className="h-4 w-4 text-studio-emerald" />
-              <h1 className="text-sm font-bold text-studio-ink">Channel Analytics &amp; Improvements</h1>
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <Link
-              href="/video-analytics"
-              className="inline-flex items-center gap-1.5 rounded-xl border border-studio-border bg-studio-bg px-3 py-1.5 text-xs font-medium text-studio-ink hover:border-studio-accent"
-            >
-              <Film className="h-3.5 w-3.5 text-studio-accent" />
-              Go to Content Analytics
-              <ArrowRight className="h-3 w-3" />
-            </Link>
-            {channel && (
-              <button
-                type="button"
-                disabled={runningAudit}
-                onClick={handleRunChannelImprovements}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-studio-accent px-4 py-1.5 text-xs font-semibold text-studio-accent-ink hover:opacity-90 disabled:opacity-50"
-              >
-                {runningAudit ? (
-                  <>
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    <span>Analyzing Improvements...</span>
-                  </>
-                ) : (
-                  <>
-                    <Wrench className="h-3.5 w-3.5" />
-                    <span>Analyze Areas of Improvement</span>
-                  </>
-                )}
-              </button>
-            )}
-          </div>
-        </div>
-      </div>
-
+              {runningAudit ? (
+                <>
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  <span>Analyzing...</span>
+                </>
+              ) : (
+                <>
+                  <Wrench className="h-3.5 w-3.5" />
+                  <span>Analyze Improvements</span>
+                </>
+              )}
+            </button>
+          )}
+        </>
+      }
+    >
       <main className="mx-auto w-full max-w-[1440px] px-4 sm:px-6 py-6 space-y-6">
         {!channel ? (
           <div className="rounded-2xl border border-dashed border-studio-border bg-studio-surface p-10 text-center space-y-3">
@@ -560,6 +546,6 @@ export default function ChannelAnalyticsPage() {
           </>
         )}
       </main>
-    </div>
+    </StudioShell>
   );
 }

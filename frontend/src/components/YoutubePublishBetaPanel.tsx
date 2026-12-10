@@ -6,14 +6,17 @@ import {
   CheckCircle2,
   ExternalLink,
   FlaskConical,
+  History,
   KeyRound,
   Link2,
   Loader2,
   RefreshCw,
+  RotateCcw,
   Send,
   ShieldAlert,
   Sparkles,
   Trash2,
+  TrendingUp,
 } from "lucide-react";
 import { CopyButton } from "@/components/CopyButton";
 import { api } from "@/lib/api";
@@ -22,6 +25,7 @@ import {
   LiveYoutubeVideoResponse,
   PublishingKitDto,
   UpdateYoutubeVideoResponse,
+  VideoRevisionResponse,
   YoutubeConnectionStatusResponse,
 } from "@/types/api";
 
@@ -66,6 +70,9 @@ export function YoutubePublishBetaPanel({
 
   const [publishing, setPublishing] = useState(false);
   const [publishedResult, setPublishedResult] = useState<UpdateYoutubeVideoResponse | null>(null);
+  const [revisions, setRevisions] = useState<VideoRevisionResponse[]>([]);
+  const [refreshingRevId, setRefreshingRevId] = useState<string | null>(null);
+  const [rollingBackRevId, setRollingBackRevId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(oauthError);
   const [bannerNotice, setBannerNotice] = useState<string | null>(oauthNotice);
 
@@ -80,8 +87,12 @@ export function YoutubePublishBetaPanel({
   const loadStatus = useCallback(async () => {
     setLoadingStatus(true);
     try {
-      const s = await api.getYoutubePublishStatus();
+      const [s, revList] = await Promise.all([
+        api.getYoutubePublishStatus(),
+        api.listYoutubeRevisions().catch(() => []),
+      ]);
       setStatus(s);
+      setRevisions(revList);
       if (!s.oauthConfigured) {
         setShowCredForm(true);
       }
@@ -244,11 +255,44 @@ export function YoutubePublishBetaPanel({
       });
       setPublishedResult(res);
       setConfirmOverwrite(false);
-      setBannerNotice(`Live YouTube video ${res.videoId} updated successfully.`);
+      setBannerNotice(`Live YouTube video ${res.videoId} updated successfully (revision saved for 1-click rollback).`);
+      setRevisions(await api.listYoutubeRevisions().catch(() => []));
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to publish update to YouTube");
     } finally {
       setPublishing(false);
+    }
+  };
+
+  const handleRefreshImpact = async (revId: string) => {
+    setError(null);
+    setRefreshingRevId(revId);
+    try {
+      const updated = await api.refreshYoutubeRevisionImpact(revId);
+      setRevisions((prev) => prev.map((r) => (r.id === revId ? updated : r)));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to refresh live YouTube metrics");
+    } finally {
+      setRefreshingRevId(null);
+    }
+  };
+
+  const handleRollback = async (rev: VideoRevisionResponse) => {
+    setError(null);
+    setBannerNotice(null);
+    setRollingBackRevId(rev.id);
+    try {
+      const res = await api.rollbackYoutubeRevision(rev.videoId, rev.id);
+      setPublishedResult(res);
+      setTitle(res.title);
+      setDescription(res.description);
+      setTagsCsv((res.tags ?? []).join(", "));
+      setBannerNotice(`Rolled back video ${rev.videoId} to "${res.title}".`);
+      setRevisions(await api.listYoutubeRevisions().catch(() => []));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Rollback failed");
+    } finally {
+      setRollingBackRevId(null);
     }
   };
 
@@ -701,6 +745,99 @@ export function YoutubePublishBetaPanel({
                 Verify in YouTube Studio
               </a>
             </div>
+          </div>
+        )}
+      </section>
+
+      {/* Publish History, 1-Click Rollback & Before/After Experiment Tracker */}
+      <section className="rounded-2xl border border-studio-border bg-studio-surface p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="text-sm font-bold text-studio-ink inline-flex items-center gap-2">
+              <History className="h-4 w-4 text-studio-pulse" />
+              Experiment Change Log &amp; 1-Click Rollback ({revisions.length})
+            </h3>
+            <p className="text-xs text-studio-muted">
+              Tracks pre-update snapshots, measures Views &amp; Likes gained since publishing, and allows instant metadata rollback.
+            </p>
+          </div>
+        </div>
+
+        {revisions.length === 0 ? (
+          <p className="rounded-xl border border-dashed border-studio-border bg-studio-bg p-4 text-xs text-studio-muted text-center">
+            No live updates pushed yet. Every metadata or thumbnail update published here saves a rollback point and baseline metrics.
+          </p>
+        ) : (
+          <div className="space-y-2.5">
+            {revisions.map((rev) => (
+              <div
+                key={rev.id}
+                className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 rounded-xl border border-studio-border bg-studio-bg p-3.5 text-xs"
+              >
+                <div className="space-y-1 min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="rounded bg-studio-amber/15 border border-studio-amber/35 px-2 py-0.5 text-[10px] font-bold uppercase text-studio-amber">
+                      {rev.actionType}
+                    </span>
+                    <span className="font-mono text-[11px] text-studio-muted">
+                      {rev.videoId} &bull; {new Date(rev.createdAt).toLocaleString()}
+                    </span>
+                  </div>
+                  {rev.previousTitle && (
+                    <p className="text-[11px] text-studio-muted line-through truncate">
+                      Before: {rev.previousTitle}
+                    </p>
+                  )}
+                  {rev.newTitle && (
+                    <p className="font-semibold text-studio-ink truncate">
+                      After: {rev.newTitle}
+                    </p>
+                  )}
+                  <div className="flex flex-wrap items-center gap-3 font-mono text-[11px]">
+                    <span className="text-studio-muted">
+                      Baseline: {rev.viewsBefore.toLocaleString()} views / {rev.likesBefore.toLocaleString()} likes
+                    </span>
+                    <span className="inline-flex items-center gap-1 text-studio-emerald font-semibold">
+                      <TrendingUp className="h-3 w-3" />
+                      {rev.viewsDelta >= 0 ? `+${rev.viewsDelta.toLocaleString()}` : rev.viewsDelta.toLocaleString()} views,{" "}
+                      {rev.likesDelta >= 0 ? `+${rev.likesDelta.toLocaleString()}` : rev.likesDelta.toLocaleString()} likes
+                    </span>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    disabled={!status?.connected || refreshingRevId === rev.id}
+                    onClick={() => handleRefreshImpact(rev.id)}
+                    className="inline-flex items-center gap-1 rounded-lg border border-studio-border bg-studio-surface px-2.5 py-1.5 text-xs font-medium text-studio-ink hover:border-studio-pulse disabled:opacity-50"
+                  >
+                    {refreshingRevId === rev.id ? (
+                      <Loader2 className="h-3 w-3 animate-spin" />
+                    ) : (
+                      <RefreshCw className="h-3 w-3 text-studio-pulse" />
+                    )}
+                    Refresh Impact
+                  </button>
+
+                  {rev.rollbackAvailable && (
+                    <button
+                      type="button"
+                      disabled={!status?.connected || rollingBackRevId === rev.id}
+                      onClick={() => handleRollback(rev)}
+                      className="inline-flex items-center gap-1 rounded-lg border border-studio-rose/35 bg-studio-rose/10 px-2.5 py-1.5 text-xs font-semibold text-studio-rose hover:bg-studio-rose/20 disabled:opacity-50"
+                    >
+                      {rollingBackRevId === rev.id ? (
+                        <Loader2 className="h-3 w-3 animate-spin" />
+                      ) : (
+                        <RotateCcw className="h-3 w-3" />
+                      )}
+                      Rollback
+                    </button>
+                  )}
+                </div>
+              </div>
+            ))}
           </div>
         )}
       </section>

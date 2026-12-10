@@ -1,10 +1,9 @@
 "use client";
 
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
-import { ArrowLeft, Loader2 } from "lucide-react";
-import { Navbar } from "@/components/Navbar";
+import { Loader2 } from "lucide-react";
+import { StudioShell } from "@/components/StudioShell";
 import { YoutubePublishBetaPanel } from "@/components/YoutubePublishBetaPanel";
 import { api, getStoredToken } from "@/lib/api";
 import {
@@ -69,11 +68,12 @@ export default function YoutubePublishBetaPage() {
         const snapRun = runList.find((r) => r.channelSnapshot != null);
         if (snapRun?.channelSnapshot) {
           setSnapshot(snapRun.channelSnapshot);
-        } else if (myChannel.youtubeUrl) {
-          const freshSnap = await api
+        }
+        if (myChannel.youtubeUrl) {
+          void api
             .getChannelAnalytics(myChannel.id, myChannel.youtubeUrl)
+            .then((freshSnap) => setSnapshot(freshSnap))
             .catch(() => null);
-          if (freshSnap) setSnapshot(freshSnap);
         }
       }
     };
@@ -109,35 +109,19 @@ export default function YoutubePublishBetaPage() {
   }
 
   return (
-    <div className="min-h-screen bg-studio-bg text-studio-ink flex flex-col">
-      <Navbar user={user} aiConfigured={aiStatus?.configured} />
-
-      <div className="border-b border-studio-border bg-studio-surface/75">
-        <div className="mx-auto flex max-w-[1200px] flex-wrap items-center justify-between gap-3 px-4 sm:px-6 py-3">
-          <div className="flex items-center gap-3">
-            <Link
-              href="/dashboard"
-              className="inline-flex items-center gap-1.5 rounded-xl border border-studio-border bg-studio-bg px-3 py-1.5 text-xs font-medium text-studio-muted hover:border-studio-accent hover:text-studio-ink"
-            >
-              <ArrowLeft className="h-3.5 w-3.5" />
-              Back to Channel Studio
-            </Link>
-            <h1 className="text-sm font-bold text-studio-ink">
-              YouTube Direct Publish
-            </h1>
-            <span className="rounded-full bg-studio-amber/20 border border-studio-amber/40 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-studio-amber">
-              BETA
-            </span>
-          </div>
-
-          {channel && (
-            <span className="text-xs text-studio-muted">
-              Channel: <strong className="text-studio-ink">{channel.title}</strong>
-            </span>
-          )}
-        </div>
-      </div>
-
+    <StudioShell
+      user={user}
+      aiConfigured={aiStatus?.configured}
+      pageTitle="Direct Publish to YouTube (Beta)"
+      pageSubtitle={channel ? `Channel: ${channel.title}` : "YouTube Data API v3 OAuth"}
+      backHref="/dashboard"
+      backLabel="Channel Studio"
+      headerActions={
+        <span className="rounded-full bg-studio-amber/20 border border-studio-amber/40 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-studio-amber">
+          BETA
+        </span>
+      }
+    >
       <main className="mx-auto w-full max-w-[1200px] px-4 sm:px-6 py-6">
         <YoutubePublishBetaPanel
           initialVideo={initialVideo}
@@ -147,6 +131,6 @@ export default function YoutubePublishBetaPage() {
           oauthError={oauthError}
         />
       </main>
-    </div>
+    </StudioShell>
   );
 }

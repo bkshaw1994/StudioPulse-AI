@@ -133,6 +133,13 @@ export function ChannelAnalyticsDashboard({
                     {snapshot.subscriberText}
                   </span>
                 )}
+                {snapshot.oauthAnalyticsSynced && (
+                  <span className="inline-flex items-center gap-1 rounded-full border border-studio-emerald/40 bg-studio-emerald/15 px-2.5 py-0.5 text-[11px] font-semibold text-studio-emerald">
+                    OAuth Sync ({snapshot.videoCount} videos
+                    {(snapshot.totalWatchTimeHours ?? 0) > 0 ? ` • ${snapshot.totalWatchTimeHours}h watch time` : ""}
+                    {(snapshot.totalSubscribersGained ?? 0) > 0 ? ` • +${snapshot.totalSubscribersGained} subs` : ""})
+                  </span>
+                )}
               </div>
               <a
                 href={snapshot.channelUrl}

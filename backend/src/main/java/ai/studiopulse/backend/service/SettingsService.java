@@ -5,7 +5,6 @@ import ai.studiopulse.backend.dto.SettingsDtos.ApiKeyStatusResponse;
 import ai.studiopulse.backend.dto.SettingsDtos.SaveApiKeyRequest;
 import ai.studiopulse.backend.entity.User;
 import ai.studiopulse.backend.exception.AiServiceException;
-import ai.studiopulse.backend.exception.ApiException;
 import ai.studiopulse.backend.exception.ResourceNotFoundException;
 import ai.studiopulse.backend.repository.UserRepository;
 import ai.studiopulse.backend.service.ApiKeyEncryptionService.EncryptedPayload;
@@ -82,16 +81,7 @@ public class SettingsService {
             user.setQuotaResetDate(today);
         }
 
-        int limit = Math.max(1, appProperties.getQuota().getDailyFreeRuns());
         int used = user.getDailyFreeRunsUsed() != null ? user.getDailyFreeRunsUsed() : 0;
-
-        if (used >= limit) {
-            throw new ApiException(
-                HttpStatus.TOO_MANY_REQUESTS,
-                "Daily Free Quota Exceeded",
-                "You have used all " + limit + " daily free AI runs. Save your own Gemini API key in Settings (BYOK) for unlimited runs."
-            );
-        }
 
         if (consumeFreeQuota) {
             user.setDailyFreeRunsUsed(used + 1);

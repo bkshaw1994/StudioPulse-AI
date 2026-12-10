@@ -1,10 +1,9 @@
 "use client";
 
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
-import { ArrowLeft, Image as ImageIcon, Loader2 } from "lucide-react";
-import { Navbar } from "@/components/Navbar";
+import { Loader2 } from "lucide-react";
+import { StudioShell } from "@/components/StudioShell";
 import { ThumbnailStudioPanel } from "@/components/ThumbnailStudioPanel";
 import { api, getStoredToken } from "@/lib/api";
 import {
@@ -55,11 +54,12 @@ export default function ThumbnailStudioPage() {
         const snapRun = runs.find((r) => r.channelSnapshot != null);
         if (snapRun?.channelSnapshot) {
           setSnapshot(snapRun.channelSnapshot);
-        } else if (myChannel.youtubeUrl) {
-          const fresh = await api
+        }
+        if (myChannel.youtubeUrl) {
+          void api
             .getChannelAnalytics(myChannel.id, myChannel.youtubeUrl)
+            .then((fresh) => setSnapshot(fresh))
             .catch(() => null);
-          if (fresh) setSnapshot(fresh);
         }
       }
     };
@@ -83,33 +83,14 @@ export default function ThumbnailStudioPage() {
   }
 
   return (
-    <div className="min-h-screen bg-studio-bg text-studio-ink flex flex-col">
-      <Navbar user={user} aiConfigured={aiStatus?.configured} />
-
-      <div className="border-b border-studio-border bg-studio-surface/75">
-        <div className="mx-auto flex max-w-[1320px] flex-wrap items-center justify-between gap-3 px-4 sm:px-6 py-3">
-          <div className="flex items-center gap-3">
-            <Link
-              href="/dashboard"
-              className="inline-flex items-center gap-1.5 rounded-xl border border-studio-border bg-studio-bg px-3 py-1.5 text-xs font-medium text-studio-muted hover:border-studio-accent hover:text-studio-ink"
-            >
-              <ArrowLeft className="h-3.5 w-3.5" />
-              Back to Channel Studio
-            </Link>
-            <h1 className="inline-flex items-center gap-2 text-sm font-bold text-studio-ink">
-              <ImageIcon className="h-4 w-4 text-studio-pulse" />
-              Thumbnail Studio
-            </h1>
-          </div>
-
-          {channel && (
-            <span className="text-xs text-studio-muted">
-              Channel: <strong className="text-studio-ink">{channel.title}</strong>
-            </span>
-          )}
-        </div>
-      </div>
-
+    <StudioShell
+      user={user}
+      aiConfigured={aiStatus?.configured}
+      pageTitle="Thumbnail Studio"
+      pageSubtitle={channel ? `Channel: ${channel.title}` : "CTR Audit & 16:9 Thumbnail Generator"}
+      backHref="/video-analytics"
+      backLabel="Content Analytics"
+    >
       <main className="mx-auto w-full max-w-[1320px] px-4 sm:px-6 py-6 space-y-4">
         {error && (
           <div className="rounded-xl border border-studio-rose/40 bg-studio-rose/10 px-4 py-3 text-xs text-studio-rose">
@@ -125,6 +106,6 @@ export default function ThumbnailStudioPage() {
           selectedModel={selectedModel}
         />
       </main>
-    </div>
+    </StudioShell>
   );
 }

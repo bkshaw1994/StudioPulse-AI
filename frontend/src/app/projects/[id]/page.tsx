@@ -1,10 +1,8 @@
 "use client";
 
-import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { ChangeEvent, useCallback, useEffect, useRef, useState } from "react";
 import {
-  ArrowLeft,
   CheckCircle2,
   Coins,
   Database,
@@ -22,7 +20,7 @@ import {
 } from "lucide-react";
 import { ChannelAnalyticsDashboard } from "@/components/ChannelAnalyticsDashboard";
 import { ChannelAuditCard } from "@/components/ChannelAuditCard";
-import { Navbar } from "@/components/Navbar";
+import { StudioShell } from "@/components/StudioShell";
 import { StudioOutputCards } from "@/components/StudioOutputCards";
 import { VersionDiffDrawer } from "@/components/VersionDiffDrawer";
 import { api, getStoredToken } from "@/lib/api";
@@ -185,7 +183,8 @@ export default function ProjectStudioPage() {
     const latestSnapRun = runList.find((r) => r.channelSnapshot != null);
     if (latestSnapRun?.channelSnapshot) {
       setChannelSnapshot(latestSnapRun.channelSnapshot);
-    } else if (proj.sourceType === "CHANNEL_AUDIT" && proj.youtubeUrl) {
+    }
+    if (proj.sourceType === "CHANNEL_AUDIT" && proj.youtubeUrl) {
       void fetchSnapshot(proj.id, proj.youtubeUrl);
     }
 
@@ -386,39 +385,25 @@ export default function ProjectStudioPage() {
   }
 
   return (
-    <div className="min-h-screen bg-studio-bg text-studio-ink flex flex-col">
-      <Navbar user={user} aiConfigured={aiStatus?.configured} />
-
-      <div className="border-b border-studio-border bg-studio-surface/70">
-        <div className="mx-auto flex max-w-[1600px] flex-wrap items-center justify-between gap-3 px-4 sm:px-6 py-3">
-          <div className="flex items-center gap-3">
-            <Link
-              href="/dashboard"
-              className="inline-flex items-center gap-1 rounded-lg border border-studio-border bg-studio-bg px-2.5 py-1.5 text-xs text-studio-muted hover:text-studio-ink"
-            >
-              <ArrowLeft className="h-3.5 w-3.5" />
-              Projects
-            </Link>
-            <div>
-              <h1 className="text-base font-bold text-studio-ink">{project?.title}</h1>
-              {project?.description && (
-                <p className="text-xs text-studio-muted">{project.description}</p>
-              )}
-            </div>
-          </div>
-
-          <button
-            type="button"
-            disabled={runs.length < 1}
-            onClick={() => setDiffOpen(true)}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-studio-border bg-studio-elevated px-3.5 py-1.5 text-xs font-semibold text-studio-ink hover:border-studio-pulse/60 disabled:opacity-40"
-          >
-            <GitCompare className="h-3.5 w-3.5 text-studio-pulse" />
-            Version Diff ({runs.length})
-          </button>
-        </div>
-      </div>
-
+    <StudioShell
+      user={user}
+      aiConfigured={aiStatus?.configured}
+      pageTitle={project?.title || "Workspace"}
+      pageSubtitle={project?.description || undefined}
+      backHref="/dashboard"
+      backLabel="Channel Studio"
+      headerActions={
+        <button
+          type="button"
+          disabled={runs.length < 1}
+          onClick={() => setDiffOpen(true)}
+          className="inline-flex items-center gap-1.5 rounded-xl border border-studio-border bg-studio-elevated px-3.5 py-1.5 text-xs font-semibold text-studio-ink hover:border-studio-pulse/60 disabled:opacity-40"
+        >
+          <GitCompare className="h-3.5 w-3.5 text-studio-pulse" />
+          Version Diff ({runs.length})
+        </button>
+      }
+    >
       {/* Split-Pane Studio */}
       <div className="mx-auto grid w-full max-w-[1600px] flex-1 gap-6 px-4 sm:px-6 py-6 lg:grid-cols-12">
         {/* Left Pane */}
@@ -951,7 +936,7 @@ export default function ProjectStudioPage() {
         onRestoreRun={(run) => setActiveRun(run)}
         onCherryPickSection={handleCherryPick}
       />
-    </div>
+    </StudioShell>
   );
 }
 

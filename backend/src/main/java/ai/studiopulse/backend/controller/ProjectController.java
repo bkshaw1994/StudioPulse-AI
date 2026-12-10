@@ -9,6 +9,7 @@ import ai.studiopulse.backend.dto.ProjectDtos.UpdateProjectRequest;
 import ai.studiopulse.backend.security.CustomUserDetails;
 import ai.studiopulse.backend.service.ProjectService;
 import ai.studiopulse.backend.service.YoutubeIngestionService;
+import ai.studiopulse.backend.service.YoutubePublishService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
@@ -37,6 +38,7 @@ public class ProjectController {
 
     private final ProjectService projectService;
     private final YoutubeIngestionService youtubeIngestionService;
+    private final YoutubePublishService youtubePublishService;
 
     @GetMapping
     @Operation(summary = "List all workspace projects for the signed-in user")
@@ -113,6 +115,7 @@ public class ProjectController {
         String targetUrl = (channelUrl != null && !channelUrl.isBlank())
             ? channelUrl.trim()
             : project.getYoutubeUrl();
-        return ResponseEntity.ok(youtubeIngestionService.fetchChannelSnapshot(targetUrl));
+        ChannelSnapshotDto base = youtubeIngestionService.fetchChannelSnapshot(targetUrl);
+        return ResponseEntity.ok(youtubePublishService.enrichSnapshotWithOauthData(principal.getId(), base));
     }
 }

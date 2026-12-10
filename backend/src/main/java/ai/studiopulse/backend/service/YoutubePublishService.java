@@ -1,19 +1,27 @@
 package ai.studiopulse.backend.service;
 
 import ai.studiopulse.backend.config.AppProperties;
+import ai.studiopulse.backend.dto.GenerationDtos.ChannelSnapshotDto;
+import ai.studiopulse.backend.dto.GenerationDtos.ChannelVideoDto;
 import ai.studiopulse.backend.dto.YoutubePublishDtos.LiveYoutubeVideoResponse;
 import ai.studiopulse.backend.dto.YoutubePublishDtos.OauthUrlResponse;
 import ai.studiopulse.backend.dto.YoutubePublishDtos.SaveYoutubeOauthCredentialsRequest;
+import ai.studiopulse.backend.dto.YoutubePublishDtos.ThumbnailUploadRequest;
+import ai.studiopulse.backend.dto.YoutubePublishDtos.ThumbnailUploadResponse;
 import ai.studiopulse.backend.dto.YoutubePublishDtos.UpdateYoutubeVideoRequest;
 import ai.studiopulse.backend.dto.YoutubePublishDtos.UpdateYoutubeVideoResponse;
+import ai.studiopulse.backend.dto.YoutubePublishDtos.VideoRevisionResponse;
 import ai.studiopulse.backend.dto.YoutubePublishDtos.YoutubeConnectionStatusResponse;
 import ai.studiopulse.backend.entity.User;
+import ai.studiopulse.backend.entity.VideoPublishRevision;
 import ai.studiopulse.backend.exception.AiServiceException;
 import ai.studiopulse.backend.exception.BadRequestException;
 import ai.studiopulse.backend.exception.ResourceNotFoundException;
 import ai.studiopulse.backend.repository.UserRepository;
+import ai.studiopulse.backend.repository.VideoPublishRevisionRepository;
 import ai.studiopulse.backend.service.ApiKeyEncryptionService.EncryptedPayload;
 import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.extern.slf4j.Slf4j;
@@ -31,7 +39,13 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
+import java.util.Base64;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -50,10 +64,18 @@ public class YoutubePublishService {
     private static final String GOOGLE_AUTH_ENDPOINT = "https://accounts.google.com/o/oauth2/v2/auth";
     private static final String GOOGLE_TOKEN_ENDPOINT = "https://oauth2.googleapis.com/token";
     private static final String YOUTUBE_CHANNELS_ENDPOINT = "https://www.googleapis.com/youtube/v3/channels";
+    private static final String YOUTUBE_PLAYLIST_ITEMS_ENDPOINT = "https://www.googleapis.com/youtube/v3/playlistItems";
     private static final String YOUTUBE_VIDEOS_ENDPOINT = "https://www.googleapis.com/youtube/v3/videos";
-    private static final String YOUTUBE_FORCE_SSL_SCOPE = "https://www.googleapis.com/auth/youtube.force-ssl";
+    private static final String YOUTUBE_THUMBNAIL_UPLOAD_ENDPOINT = "https://www.googleapis.com/upload/youtube/v3/thumbnails/set";
+    private static final String YOUTUBE_ANALYTICS_ENDPOINT = "https://youtubeanalytics.googleapis.com/v2/reports";
+    private static final String YOUTUBE_OAUTH_SCOPES =
+        "https://www.googleapis.com/auth/youtube.force-ssl https://www.googleapis.com/auth/yt-analytics.readonly";
+
+    private static final int MAX_THUMBNAIL_BYTES = 2 * 1024 * 1024;
 
     private final UserRepository userRepository;
+    private final VideoPublishRevisionRepository revisionRepository;
+    private final YoutubeIngestionService youtubeIngestionService;
     private final ApiKeyEncryptionService encryptionService;
     private final AppProperties appProperties;
     private final ObjectMapper objectMapper;
@@ -80,20 +102,34 @@ public class YoutubePublishService {
 
     private record OauthClientPair(String clientId, String clientSecret) {}
     private record LocalStateEntry(UUID userId, Instant expiresAt) {}
+    private record VideoAnalyticsMetrics(double watchTimeMinutes, double avgViewDurationSeconds, long subscribersGained) {}
 
     @Autowired
     public YoutubePublishService(
         UserRepository userRepository,
+        VideoPublishRevisionRepository revisionRepository,
+        YoutubeIngestionService youtubeIngestionService,
         ApiKeyEncryptionService encryptionService,
         AppProperties appProperties,
         ObjectMapper objectMapper,
         StringRedisTemplate redisTemplate
     ) {
-        this(userRepository, encryptionService, appProperties, objectMapper, redisTemplate, null);
+        this(
+            userRepository,
+            revisionRepository,
+            youtubeIngestionService,
+            encryptionService,
+            appProperties,
+            objectMapper,
+            redisTemplate,
+            null
+        );
     }
 
     YoutubePublishService(
         UserRepository userRepository,
+        VideoPublishRevisionRepository revisionRepository,
+        YoutubeIngestionService youtubeIngestionService,
         ApiKeyEncryptionService encryptionService,
         AppProperties appProperties,
         ObjectMapper objectMapper,
@@ -101,6 +137,8 @@ public class YoutubePublishService {
         HttpTransport customTransport
     ) {
         this.userRepository = userRepository;
+        this.revisionRepository = revisionRepository;
+        this.youtubeIngestionService = youtubeIngestionService;
         this.encryptionService = encryptionService;
         this.appProperties = appProperties;
         this.objectMapper = objectMapper;
@@ -174,7 +212,7 @@ public class YoutubePublishService {
             + "?client_id=" + urlEncode(clientPair.clientId())
             + "&redirect_uri=" + urlEncode(getRedirectUri())
             + "&response_type=code"
-            + "&scope=" + urlEncode(YOUTUBE_FORCE_SSL_SCOPE)
+            + "&scope=" + urlEncode(YOUTUBE_OAUTH_SCOPES)
             + "&access_type=offline"
             + "&prompt=consent"
             + "&include_granted_scopes=true"
@@ -264,6 +302,246 @@ public class YoutubePublishService {
         }
     }
 
+    /**
+     * Enriches a public channel snapshot using YouTube Data API v3 (up to 50 videos + exact duration)
+     * and YouTube Analytics API v2 (watch time, avg view duration, subscribers gained) when OAuth is connected.
+     */
+    @Transactional
+    public ChannelSnapshotDto enrichSnapshotWithOauthData(UUID userId, ChannelSnapshotDto publicSnapshot) {
+        if (publicSnapshot == null || userId == null) {
+            return publicSnapshot;
+        }
+        User user = userRepository.findById(userId).orElse(null);
+        if (user == null) {
+            return publicSnapshot;
+        }
+        StoredYoutubeOauth stored = decryptOauth(user);
+        if (stored == null || !hasText(stored.refreshToken())) {
+            return publicSnapshot;
+        }
+
+        try {
+            StoredYoutubeOauth oauth = ensureValidAccessToken(user);
+            HttpRequest chanReq = HttpRequest.newBuilder()
+                .uri(URI.create(YOUTUBE_CHANNELS_ENDPOINT + "?part=snippet,statistics,contentDetails&mine=true"))
+                .header("Authorization", "Bearer " + oauth.accessToken())
+                .timeout(Duration.ofSeconds(10))
+                .GET()
+                .build();
+            TransportResponse chanRes = httpTransport.execute(chanReq);
+            if (chanRes.statusCode() < 200 || chanRes.statusCode() >= 300) {
+                return publicSnapshot;
+            }
+
+            JsonNode chanItems = parseJson(chanRes.body(), "YouTube channels.list").path("items");
+            if (!chanItems.isArray() || chanItems.isEmpty()) {
+                return publicSnapshot;
+            }
+            JsonNode mine = chanItems.get(0);
+            String mineChannelId = mine.path("id").asText(null);
+
+            if (hasText(publicSnapshot.channelId()) && hasText(mineChannelId)
+                && !publicSnapshot.channelId().equals(mineChannelId)) {
+                return publicSnapshot;
+            }
+
+            String uploadsPlaylistId = mine.path("contentDetails").path("relatedPlaylists").path("uploads").asText("");
+            if (!hasText(uploadsPlaylistId)) {
+                return publicSnapshot;
+            }
+
+            Set<String> knownShortIds = new HashSet<>();
+            for (ChannelVideoDto pv : publicSnapshot.videos()) {
+                if (pv.shortVideo() && hasText(pv.videoId())) {
+                    knownShortIds.add(pv.videoId());
+                }
+            }
+
+            Set<String> orderedVideoIds = new LinkedHashSet<>(fetchPlaylistVideoIds(oauth.accessToken(), uploadsPlaylistId));
+            if (hasText(mineChannelId) && mineChannelId.startsWith("UC") && mineChannelId.length() > 2) {
+                List<String> uushShortIds = fetchPlaylistVideoIds(oauth.accessToken(), "UUSH" + mineChannelId.substring(2));
+                knownShortIds.addAll(uushShortIds);
+                orderedVideoIds.addAll(uushShortIds);
+            }
+            if (orderedVideoIds.isEmpty()) {
+                return publicSnapshot;
+            }
+
+            List<String> videoIds = new ArrayList<>(orderedVideoIds);
+            Map<String, VideoAnalyticsMetrics> analyticsMap = fetchPerVideoAnalytics(oauth.accessToken());
+            boolean analyticsLoaded = !analyticsMap.isEmpty();
+
+            List<ChannelVideoDto> enrichedVideos = new ArrayList<>();
+            for (int startIdx = 0; startIdx < videoIds.size(); startIdx += 50) {
+                List<String> batch = videoIds.subList(startIdx, Math.min(startIdx + 50, videoIds.size()));
+                String idsParam = String.join(",", batch);
+                HttpRequest vidsReq = HttpRequest.newBuilder()
+                    .uri(URI.create(YOUTUBE_VIDEOS_ENDPOINT + "?part=snippet,statistics,contentDetails&id=" + urlEncode(idsParam)))
+                    .header("Authorization", "Bearer " + oauth.accessToken())
+                    .timeout(Duration.ofSeconds(12))
+                    .GET()
+                    .build();
+                TransportResponse vidsRes = httpTransport.execute(vidsReq);
+                if (vidsRes.statusCode() < 200 || vidsRes.statusCode() >= 300) {
+                    if (enrichedVideos.isEmpty()) {
+                        return publicSnapshot;
+                    }
+                    break;
+                }
+
+                for (JsonNode vNode : parseJson(vidsRes.body(), "videos.list").path("items")) {
+                    String vid = vNode.path("id").asText("");
+                    JsonNode snip = vNode.path("snippet");
+                    JsonNode stats = vNode.path("statistics");
+                    JsonNode details = vNode.path("contentDetails");
+
+                    String title = snip.path("title").asText("");
+                    String publishedAt = snip.path("publishedAt").asText("");
+                    String desc = snip.path("description").asText("").replaceAll("\\s+", " ");
+                    if (desc.length() > 220) {
+                        desc = desc.substring(0, 220) + "...";
+                    }
+
+                    long views = stats.path("viewCount").asLong(0L);
+                    long likes = stats.path("likeCount").asLong(0L);
+                    long comments = stats.path("commentCount").asLong(0L);
+                    int durationSec = YoutubeIngestionService.parseIsoDurationSeconds(details.path("duration").asText(""));
+                    boolean hashtagShort = title.toLowerCase(Locale.ROOT).contains("#short")
+                        || desc.toLowerCase(Locale.ROOT).contains("#short");
+                    boolean isShort = (durationSec > 0 && durationSec <= 60)
+                        || ((durationSec == 0 || durationSec <= 180) && (knownShortIds.contains(vid) || hashtagShort));
+                    boolean hasCaptions = "true".equalsIgnoreCase(details.path("caption").asText("false"));
+
+                    VideoAnalyticsMetrics m = analyticsMap.get(vid);
+                    String thumbUrl = snip.path("thumbnails").path("high").path("url")
+                        .asText("https://i.ytimg.com/vi/" + vid + "/hqdefault.jpg");
+
+                    enrichedVideos.add(new ChannelVideoDto(
+                        vid,
+                        title,
+                        isShort ? "https://www.youtube.com/shorts/" + vid : "https://www.youtube.com/watch?v=" + vid,
+                        thumbUrl,
+                        publishedAt,
+                        views,
+                        0.0,
+                        likes,
+                        desc,
+                        isShort,
+                        title.length(),
+                        durationSec,
+                        comments,
+                        m != null ? m.watchTimeMinutes() : 0.0,
+                        m != null ? m.avgViewDurationSeconds() : 0.0,
+                        m != null ? m.subscribersGained() : 0L,
+                        hasCaptions,
+                        ""
+                    ));
+                }
+            }
+
+            if (enrichedVideos.isEmpty()) {
+                return publicSnapshot;
+            }
+            enrichedVideos.sort(Comparator.comparing(
+                (ChannelVideoDto v) -> v.publishedAt() != null ? v.publishedAt() : "",
+                Comparator.reverseOrder()
+            ));
+
+            String subCountRaw = mine.path("statistics").path("subscriberCount").asText("");
+            String subscriberText = hasText(subCountRaw)
+                ? subCountRaw + " subscribers"
+                : publicSnapshot.subscriberText();
+            String avatarUrl = mine.path("snippet").path("thumbnails").path("high").path("url")
+                .asText(publicSnapshot.avatarUrl());
+            String channelDesc = mine.path("snippet").path("description")
+                .asText(publicSnapshot.channelDescription());
+            String channelTitle = mine.path("snippet").path("title")
+                .asText(publicSnapshot.channelTitle());
+
+            return youtubeIngestionService.buildSnapshotStats(
+                mineChannelId != null ? mineChannelId : publicSnapshot.channelId(),
+                channelTitle,
+                publicSnapshot.channelUrl(),
+                avatarUrl,
+                subscriberText,
+                channelDesc,
+                enrichedVideos,
+                analyticsLoaded || !enrichedVideos.isEmpty()
+            );
+        } catch (Exception ex) {
+            log.debug("OAuth channel snapshot enrichment skipped: {}", ex.getMessage());
+            return publicSnapshot;
+        }
+    }
+
+    private List<String> fetchPlaylistVideoIds(String accessToken, String playlistId) {
+        List<String> ids = new ArrayList<>();
+        try {
+            HttpRequest plReq = HttpRequest.newBuilder()
+                .uri(URI.create(YOUTUBE_PLAYLIST_ITEMS_ENDPOINT + "?part=contentDetails&playlistId=" + urlEncode(playlistId) + "&maxResults=50"))
+                .header("Authorization", "Bearer " + accessToken)
+                .timeout(Duration.ofSeconds(12))
+                .GET()
+                .build();
+            TransportResponse plRes = httpTransport.execute(plReq);
+            if (plRes.statusCode() < 200 || plRes.statusCode() >= 300) {
+                return ids;
+            }
+            for (JsonNode item : parseJson(plRes.body(), "playlistItems").path("items")) {
+                String vid = item.path("contentDetails").path("videoId").asText("");
+                if (hasText(vid)) {
+                    ids.add(vid);
+                }
+            }
+        } catch (Exception ex) {
+            log.debug("Playlist fetch skipped for {}: {}", playlistId, ex.getMessage());
+        }
+        return ids;
+    }
+
+    private Map<String, VideoAnalyticsMetrics> fetchPerVideoAnalytics(String accessToken) {
+        Map<String, VideoAnalyticsMetrics> metrics = new HashMap<>();
+        try {
+            LocalDate end = LocalDate.now(ZoneOffset.UTC);
+            LocalDate start = end.minusDays(90);
+            String url = YOUTUBE_ANALYTICS_ENDPOINT
+                + "?ids=channel==MINE"
+                + "&startDate=" + start
+                + "&endDate=" + end
+                + "&metrics=views,estimatedMinutesWatched,averageViewDuration,subscribersGained"
+                + "&dimensions=video"
+                + "&maxResults=50"
+                + "&sort=-views";
+
+            HttpRequest req = HttpRequest.newBuilder()
+                .uri(URI.create(url))
+                .header("Authorization", "Bearer " + accessToken)
+                .timeout(Duration.ofSeconds(10))
+                .GET()
+                .build();
+            TransportResponse res = httpTransport.execute(req);
+            if (res.statusCode() >= 200 && res.statusCode() < 300) {
+                JsonNode rows = parseJson(res.body(), "YouTube Analytics reports").path("rows");
+                if (rows.isArray()) {
+                    for (JsonNode row : rows) {
+                        if (row.isArray() && row.size() >= 5) {
+                            String vid = row.get(0).asText("");
+                            double watchMin = row.get(2).asDouble(0.0);
+                            double avgDur = row.get(3).asDouble(0.0);
+                            long subs = row.get(4).asLong(0L);
+                            if (hasText(vid)) {
+                                metrics.put(vid, new VideoAnalyticsMetrics(watchMin, avgDur, subs));
+                            }
+                        }
+                    }
+                }
+            }
+        } catch (Exception ex) {
+            log.debug("YouTube Analytics API reports skipped: {}", ex.getMessage());
+        }
+        return metrics;
+    }
+
     @Transactional
     public LiveYoutubeVideoResponse fetchLiveVideoSnippet(String videoId, UUID userId) {
         validateVideoId(videoId);
@@ -284,23 +562,159 @@ public class YoutubePublishService {
         User user = findUser(userId);
         StoredYoutubeOauth oauth = ensureValidAccessToken(user);
 
-        // Fetch existing snippet so required YouTube fields like categoryId & defaultLanguage are preserved
         LiveYoutubeVideoResponse current = queryVideoSnippet(cleanVideoId, oauth.accessToken());
-        String resolvedCategoryId = hasText(request.categoryId())
-            ? request.categoryId().trim()
+        return executeVideoMetadataUpdate(
+            userId,
+            oauth,
+            cleanVideoId,
+            current,
+            request.title(),
+            request.description(),
+            request.tags(),
+            request.categoryId(),
+            "METADATA_UPDATE"
+        );
+    }
+
+    @Transactional
+    public UpdateYoutubeVideoResponse rollbackRevision(
+        String videoId,
+        UUID revisionId,
+        UUID userId
+    ) {
+        validateVideoId(videoId);
+        String cleanVideoId = videoId.trim();
+        VideoPublishRevision rev = revisionRepository.findByIdAndUserId(revisionId, userId)
+            .orElseThrow(() -> new ResourceNotFoundException("Publish revision not found"));
+        if (!cleanVideoId.equals(rev.getVideoId())) {
+            throw new BadRequestException("Revision does not belong to video " + cleanVideoId);
+        }
+        if (!hasText(rev.getPreviousTitle())) {
+            throw new BadRequestException("This revision does not contain restorable text metadata");
+        }
+
+        User user = findUser(userId);
+        StoredYoutubeOauth oauth = ensureValidAccessToken(user);
+        LiveYoutubeVideoResponse current = queryVideoSnippet(cleanVideoId, oauth.accessToken());
+        List<String> prevTags = readJsonTags(rev.getPreviousTagsJson());
+
+        return executeVideoMetadataUpdate(
+            userId,
+            oauth,
+            cleanVideoId,
+            current,
+            rev.getPreviousTitle(),
+            rev.getPreviousDescription() != null ? rev.getPreviousDescription() : "",
+            prevTags,
+            rev.getPreviousCategoryId(),
+            "ROLLBACK"
+        );
+    }
+
+    @Transactional
+    public ThumbnailUploadResponse uploadThumbnail(
+        String videoId,
+        ThumbnailUploadRequest request,
+        UUID userId
+    ) {
+        validateVideoId(videoId);
+        String cleanVideoId = videoId.trim();
+        ParsedImageData decoded = decodeDataUrl(request.imageDataUrl());
+        if (decoded.bytes().length > MAX_THUMBNAIL_BYTES) {
+            throw new BadRequestException("Thumbnail image exceeds YouTube's 2MB upload limit");
+        }
+
+        User user = findUser(userId);
+        StoredYoutubeOauth oauth = ensureValidAccessToken(user);
+        LiveYoutubeVideoResponse current = queryVideoSnippet(cleanVideoId, oauth.accessToken());
+
+        HttpRequest uploadReq = HttpRequest.newBuilder()
+            .uri(URI.create(YOUTUBE_THUMBNAIL_UPLOAD_ENDPOINT + "?videoId=" + urlEncode(cleanVideoId) + "&uploadType=media"))
+            .header("Authorization", "Bearer " + oauth.accessToken())
+            .header("Content-Type", decoded.mimeType())
+            .timeout(Duration.ofSeconds(20))
+            .POST(HttpRequest.BodyPublishers.ofByteArray(decoded.bytes()))
+            .build();
+
+        TransportResponse res = httpTransport.execute(uploadReq);
+        if (res.statusCode() < 200 || res.statusCode() >= 300) {
+            throw new AiServiceException(
+                HttpStatus.BAD_GATEWAY,
+                "YouTube Thumbnail Upload Failed",
+                "YouTube API rejected the thumbnail upload (" + res.statusCode() + "): " + extractGoogleError(res.body())
+            );
+        }
+
+        VideoPublishRevision rev = revisionRepository.save(VideoPublishRevision.builder()
+            .userId(userId)
+            .videoId(cleanVideoId)
+            .actionType("THUMBNAIL_UPDATE")
+            .previousTitle(current.title())
+            .newTitle(current.title() + " [Thumbnail Updated]")
+            .viewsBefore(current.views())
+            .likesBefore(current.likes())
+            .viewsLatest(current.views())
+            .likesLatest(current.likes())
+            .build());
+
+        log.info("Uploaded custom thumbnail for YouTube video {} (revision {})", cleanVideoId, rev.getId());
+        return new ThumbnailUploadResponse(
+            cleanVideoId,
+            Instant.now(),
+            "https://studio.youtube.com/video/" + cleanVideoId + "/edit",
+            rev.getId()
+        );
+    }
+
+    @Transactional(readOnly = true)
+    public List<VideoRevisionResponse> listRevisions(UUID userId) {
+        return revisionRepository.findTop25ByUserIdOrderByCreatedAtDesc(userId).stream()
+            .map(YoutubePublishService::toRevisionResponse)
+            .toList();
+    }
+
+    @Transactional
+    public VideoRevisionResponse refreshRevisionImpact(UUID revisionId, UUID userId) {
+        VideoPublishRevision rev = revisionRepository.findByIdAndUserId(revisionId, userId)
+            .orElseThrow(() -> new ResourceNotFoundException("Publish revision not found"));
+        User user = findUser(userId);
+        StoredYoutubeOauth oauth = ensureValidAccessToken(user);
+        LiveYoutubeVideoResponse live = queryVideoSnippet(rev.getVideoId(), oauth.accessToken());
+
+        rev.setViewsLatest(live.views());
+        rev.setLikesLatest(live.likes());
+        rev.setMetricsUpdatedAt(Instant.now());
+        revisionRepository.save(rev);
+
+        return toRevisionResponse(rev);
+    }
+
+    private UpdateYoutubeVideoResponse executeVideoMetadataUpdate(
+        UUID userId,
+        StoredYoutubeOauth oauth,
+        String cleanVideoId,
+        LiveYoutubeVideoResponse current,
+        String rawTitle,
+        String rawDescription,
+        List<String> rawTags,
+        String requestedCategoryId,
+        String actionType
+    ) {
+        String resolvedCategoryId = hasText(requestedCategoryId)
+            ? requestedCategoryId.trim()
             : (hasText(current.categoryId()) ? current.categoryId() : "20");
 
-        String cleanTitle = request.title().trim();
+        String cleanTitle = rawTitle.trim();
         if (cleanTitle.length() > 100) {
             cleanTitle = cleanTitle.substring(0, 100);
         }
 
-        String cleanDescription = request.description() != null ? request.description().trim() : "";
+        String cleanDescription = rawDescription != null ? rawDescription.trim() : "";
         if (cleanDescription.length() > 5000) {
             cleanDescription = cleanDescription.substring(0, 5000);
         }
 
-        List<String> sanitizedTags = sanitizeTags(request.tags());
+        List<String> sanitizedTags = sanitizeTags(rawTags);
         Map<String, Object> body = buildUpdatePayload(
             cleanVideoId,
             cleanTitle,
@@ -331,19 +745,95 @@ public class YoutubePublishService {
         JsonNode updatedRoot = parseJson(response.body(), "YouTube videos.update response");
         JsonNode snippet = updatedRoot.path("snippet");
         List<String> returnedTags = readStringArray(snippet.path("tags"));
+        List<String> finalTags = returnedTags.isEmpty() ? sanitizedTags : returnedTags;
 
-        log.info("Updated live YouTube video {} for user {} via Direct Publish Beta", cleanVideoId, userId);
+        VideoPublishRevision rev = revisionRepository.save(VideoPublishRevision.builder()
+            .userId(userId)
+            .videoId(cleanVideoId)
+            .actionType(actionType)
+            .previousTitle(current.title())
+            .previousDescription(current.description())
+            .previousTagsJson(writeJson(current.tags()))
+            .previousCategoryId(current.categoryId())
+            .newTitle(snippet.path("title").asText(cleanTitle))
+            .newDescription(snippet.path("description").asText(cleanDescription))
+            .newTagsJson(writeJson(finalTags))
+            .newCategoryId(snippet.path("categoryId").asText(resolvedCategoryId))
+            .viewsBefore(current.views())
+            .likesBefore(current.likes())
+            .viewsLatest(current.views())
+            .likesLatest(current.likes())
+            .build());
+
+        log.info("Updated live YouTube video {} for user {} (revision {}, action {})",
+            cleanVideoId, userId, rev.getId(), actionType);
 
         return new UpdateYoutubeVideoResponse(
             updatedRoot.path("id").asText(cleanVideoId),
             snippet.path("title").asText(cleanTitle),
             snippet.path("description").asText(cleanDescription),
-            returnedTags.isEmpty() ? sanitizedTags : returnedTags,
+            finalTags,
             snippet.path("categoryId").asText(resolvedCategoryId),
             Instant.now(),
             "https://studio.youtube.com/video/" + cleanVideoId + "/edit",
-            "https://www.youtube.com/watch?v=" + cleanVideoId
+            "https://www.youtube.com/watch?v=" + cleanVideoId,
+            rev.getId()
         );
+    }
+
+    private static VideoRevisionResponse toRevisionResponse(VideoPublishRevision r) {
+        long vb = r.getViewsBefore() != null ? r.getViewsBefore() : 0L;
+        long lb = r.getLikesBefore() != null ? r.getLikesBefore() : 0L;
+        long vl = r.getViewsLatest() != null ? r.getViewsLatest() : 0L;
+        long ll = r.getLikesLatest() != null ? r.getLikesLatest() : 0L;
+        boolean canRollback = !"THUMBNAIL_UPDATE".equals(r.getActionType()) && hasText(r.getPreviousTitle());
+
+        return new VideoRevisionResponse(
+            r.getId(),
+            r.getVideoId(),
+            r.getActionType(),
+            r.getPreviousTitle(),
+            r.getNewTitle(),
+            vb,
+            lb,
+            vl,
+            ll,
+            vl - vb,
+            ll - lb,
+            canRollback,
+            r.getCreatedAt(),
+            r.getMetricsUpdatedAt()
+        );
+    }
+
+    private record ParsedImageData(String mimeType, byte[] bytes) {}
+
+    private static ParsedImageData decodeDataUrl(String raw) {
+        if (!hasText(raw)) {
+            throw new BadRequestException("Thumbnail image payload is empty");
+        }
+        String trimmed = raw.trim();
+        if (!trimmed.startsWith("data:image/")) {
+            throw new BadRequestException("Expected data:image/png or data:image/jpeg base64 data URL");
+        }
+        int comma = trimmed.indexOf(',');
+        if (comma < 0) {
+            throw new BadRequestException("Malformed image data URL");
+        }
+        String header = trimmed.substring(5, comma);
+        String mimeType = header.split(";")[0].toLowerCase(Locale.ROOT);
+        if (!"image/png".equals(mimeType) && !"image/jpeg".equals(mimeType)) {
+            throw new BadRequestException("YouTube thumbnails must be PNG or JPEG");
+        }
+        try {
+            byte[] bytes = Base64.getDecoder().decode(trimmed.substring(comma + 1));
+            if (bytes.length == 0) {
+                throw new BadRequestException("Decoded thumbnail image is empty");
+            }
+            return new ParsedImageData(mimeType, bytes);
+        } catch (IllegalArgumentException ex) {
+            throw new BadRequestException("Invalid base64 image payload");
+        }
     }
 
     static List<String> sanitizeTags(List<String> rawTags) {
@@ -364,7 +854,6 @@ public class YoutubePublishService {
             String key = normalized.toLowerCase(Locale.ROOT);
             if (seenLower.contains(key)) continue;
 
-            // YouTube counts quotes/commas toward the 500-char tags limit; keep <= 470 chars safely
             int projected = totalChars + (cleaned.isEmpty() ? 0 : 1) + normalized.length();
             if (projected > 470) break;
 
@@ -402,7 +891,7 @@ public class YoutubePublishService {
 
     private LiveYoutubeVideoResponse queryVideoSnippet(String videoId, String accessToken) {
         String url = YOUTUBE_VIDEOS_ENDPOINT
-            + "?part=snippet,status&id=" + urlEncode(videoId);
+            + "?part=snippet,status,statistics&id=" + urlEncode(videoId);
 
         HttpRequest getRequest = HttpRequest.newBuilder()
             .uri(URI.create(url))
@@ -429,6 +918,7 @@ public class YoutubePublishService {
         JsonNode item = items.get(0);
         JsonNode snippet = item.path("snippet");
         JsonNode status = item.path("status");
+        JsonNode stats = item.path("statistics");
 
         return new LiveYoutubeVideoResponse(
             item.path("id").asText(videoId),
@@ -437,7 +927,9 @@ public class YoutubePublishService {
             readStringArray(snippet.path("tags")),
             snippet.path("categoryId").asText("20"),
             snippet.path("defaultLanguage").asText(null),
-            status.path("privacyStatus").asText("unknown")
+            status.path("privacyStatus").asText("unknown"),
+            stats.path("viewCount").asLong(0L),
+            stats.path("likeCount").asLong(0L)
         );
     }
 
@@ -618,6 +1110,15 @@ public class YoutubePublishService {
             .orElseThrow(() -> new ResourceNotFoundException("User account not found"));
     }
 
+    private List<String> readJsonTags(String json) {
+        if (!hasText(json)) return List.of();
+        try {
+            return objectMapper.readValue(json, new TypeReference<List<String>>() {});
+        } catch (Exception ex) {
+            return List.of();
+        }
+    }
+
     private JsonNode parseJson(String body, String context) {
         try {
             return objectMapper.readTree(body);
@@ -677,7 +1178,7 @@ public class YoutubePublishService {
                 return err.asText();
             }
         } catch (Exception ignored) {
-            // Fall through to raw truncated text
+            // Fall through
         }
         return body.length() > 220 ? body.substring(0, 220) : body;
     }

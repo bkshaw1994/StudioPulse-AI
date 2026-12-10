@@ -5,6 +5,7 @@ import jakarta.validation.constraints.Size;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.UUID;
 
 public final class YoutubePublishDtos {
 
@@ -38,8 +39,22 @@ public final class YoutubePublishDtos {
         List<String> tags,
         String categoryId,
         String defaultLanguage,
-        String privacyStatus
-    ) {}
+        String privacyStatus,
+        long views,
+        long likes
+    ) {
+        public LiveYoutubeVideoResponse(
+            String videoId,
+            String title,
+            String description,
+            List<String> tags,
+            String categoryId,
+            String defaultLanguage,
+            String privacyStatus
+        ) {
+            this(videoId, title, description, tags, categoryId, defaultLanguage, privacyStatus, 0L, 0L);
+        }
+    }
 
     public record UpdateYoutubeVideoRequest(
         @NotBlank(message = "Video title is required")
@@ -64,6 +79,36 @@ public final class YoutubePublishDtos {
         String categoryId,
         Instant updatedAt,
         String youtubeStudioUrl,
-        String watchUrl
+        String watchUrl,
+        UUID revisionId
+    ) {}
+
+    public record ThumbnailUploadRequest(
+        @NotBlank(message = "Image data URL is required")
+        String imageDataUrl
+    ) {}
+
+    public record ThumbnailUploadResponse(
+        String videoId,
+        Instant uploadedAt,
+        String youtubeStudioUrl,
+        UUID revisionId
+    ) {}
+
+    public record VideoRevisionResponse(
+        UUID id,
+        String videoId,
+        String actionType,
+        String previousTitle,
+        String newTitle,
+        long viewsBefore,
+        long likesBefore,
+        long viewsLatest,
+        long likesLatest,
+        long viewsDelta,
+        long likesDelta,
+        boolean rollbackAvailable,
+        Instant createdAt,
+        Instant metricsUpdatedAt
     ) {}
 }

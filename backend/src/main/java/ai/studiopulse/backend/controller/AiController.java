@@ -5,13 +5,15 @@ import ai.studiopulse.backend.dto.GenerationDtos.GenerateRequest;
 import ai.studiopulse.backend.dto.GenerationDtos.GenerationRunResponse;
 import ai.studiopulse.backend.dto.GenerationDtos.SectionRegenerateRequest;
 import ai.studiopulse.backend.security.CustomUserDetails;
+import ai.studiopulse.backend.service.AiJobService;
+import ai.studiopulse.backend.service.AiJobService.AiJobStatusResponse;
 import ai.studiopulse.backend.service.AiOrchestratorService;
 import ai.studiopulse.backend.service.AiOrchestratorService.GenerationOutcome;
 import ai.studiopulse.backend.service.ProjectService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
-import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -28,17 +30,32 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
+import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.Executor;
 
 @RestController
 @RequestMapping("/api/ai")
-@RequiredArgsConstructor
-@Tag(name = "AI Studio Pipeline", description = "3-step chained Gemini pipeline, vision thumbnail critic, SSE streaming, and surgical section regeneration")
+@Tag(name = "AI Studio Pipeline", description = "3-step chained Gemini pipeline, vision thumbnail critic, SSE streaming, resumable async jobs, and surgical section regeneration")
 public class AiController {
 
     private final AiOrchestratorService orchestratorService;
     private final ProjectService projectService;
+    private final AiJobService aiJobService;
+    private final Executor aiTaskExecutor;
+
+    public AiController(
+        AiOrchestratorService orchestratorService,
+        ProjectService projectService,
+        AiJobService aiJobService,
+        @Qualifier("aiTaskExecutor") Executor aiTaskExecutor
+    ) {
+        this.orchestratorService = orchestratorService;
+        this.projectService = projectService;
+        this.aiJobService = aiJobService;
+        this.aiTaskExecutor = aiTaskExecutor;
+    }
 
     @GetMapping("/models")
     @Operation(summary = "Get routed Gemini models and server fallback readiness")
@@ -115,6 +132,52 @@ public class AiController {
         @AuthenticationPrincipal CustomUserDetails principal
     ) {
         return orchestratorService.streamPublishingKit(request, principal.getId());
+    }
+
+    @PostMapping("/generate/async")
+    @Operation(summary = "Start a resumable background 3-step AI pipeline job and return jobId")
+    public ResponseEntity<AiJobStatusResponse> startAsyncGenerate(
+        @Valid @RequestBody GenerateRequest request,
+        @AuthenticationPrincipal CustomUserDetails principal
+    ) {
+        UUID userId = principal.getId();
+        projectService.requireOwnedProject(request.projectId(), userId);
+
+        String jobId = UUID.randomUUID().toString();
+        AiJobStatusResponse initial = new AiJobStatusResponse(
+            jobId, userId, request.projectId(), "QUEUED", "STAGE:EXTRACTING", null, null, Instant.now()
+        );
+        aiJobService.save(initial);
+
+        aiTaskExecutor.execute(() -> {
+            try {
+                GenerationOutcome outcome = orchestratorService.generatePublishingKitWithStageCallback(
+                    request,
+                    userId,
+                    stage -> aiJobService.save(new AiJobStatusResponse(
+                        jobId, userId, request.projectId(), "RUNNING", stage, null, null, Instant.now()
+                    ))
+                );
+                aiJobService.save(new AiJobStatusResponse(
+                    jobId, userId, request.projectId(), "DONE", "DONE", outcome.run(), null, Instant.now()
+                ));
+            } catch (Exception ex) {
+                aiJobService.save(new AiJobStatusResponse(
+                    jobId, userId, request.projectId(), "FAILED", "IDLE", null, ex.getMessage(), Instant.now()
+                ));
+            }
+        });
+
+        return ResponseEntity.status(HttpStatus.ACCEPTED).body(initial);
+    }
+
+    @GetMapping("/jobs/{jobId}")
+    @Operation(summary = "Poll/resume an async AI generation job status")
+    public ResponseEntity<AiJobStatusResponse> getAsyncJobStatus(
+        @PathVariable String jobId,
+        @AuthenticationPrincipal CustomUserDetails principal
+    ) {
+        return ResponseEntity.ok(aiJobService.getOwnedJob(jobId, principal.getId()));
     }
 
     @PostMapping(value = "/thumbnail-critique", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)

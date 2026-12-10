@@ -74,7 +74,7 @@ class ApiIntegrationTest {
     }
 
     @Test
-    void fullV2AuthByokProjectsPipelineAndRateLimitWorkflow() throws Exception {
+    void fullV2AuthByokProjectsAndPipelineWorkflow() throws Exception {
         String tokenA = registerAndGetToken("Alice Creator", "alice.v2@studiopulse.ai", "password123");
         String tokenB = registerAndGetToken("Bob Creator", "bob.v2@studiopulse.ai", "password123");
 
@@ -253,20 +253,92 @@ class ApiIntegrationTest {
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.hasByokKey").value(false));
 
-        // Rate limiting test (15 rpm per authenticated user tokenB)
-        boolean hit429 = false;
+        // Repeated requests succeed without rate limit throttling
         for (int i = 0; i < 18; i++) {
-            int code = mockMvc.perform(get("/api/projects")
+            mockMvc.perform(get("/api/projects")
                     .header("Authorization", "Bearer " + tokenB))
-                .andReturn()
-                .getResponse()
-                .getStatus();
-            if (code == 429) {
-                hit429 = true;
-                break;
-            }
+                .andExpect(status().isOk());
         }
-        assertThat(hit429).isTrue();
+    }
+
+    @Test
+    void refreshTokenRotationReuseDetectionAndLogoutLifecycle() throws Exception {
+        MvcResult registerRes = mockMvc.perform(post("/api/auth/register")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                    {"fullName":"Refresh Creator","email":"refresh.creator@studiopulse.ai","password":"password123"}
+                    """))
+            .andExpect(status().isCreated())
+            .andExpect(jsonPath("$.token").isNotEmpty())
+            .andExpect(jsonPath("$.refreshToken").isNotEmpty())
+            .andExpect(jsonPath("$.refreshExpiresInMs").isNumber())
+            .andReturn();
+
+        JsonNode registerJson = objectMapper.readTree(registerRes.getResponse().getContentAsString());
+        String firstRefresh = registerJson.get("refreshToken").asText();
+
+        // Rotate refresh token
+        MvcResult rotateRes = mockMvc.perform(post("/api/auth/refresh")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                    {"refreshToken":"%s"}
+                    """.formatted(firstRefresh)))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.token").isNotEmpty())
+            .andExpect(jsonPath("$.refreshToken").isNotEmpty())
+            .andReturn();
+
+        JsonNode rotateJson = objectMapper.readTree(rotateRes.getResponse().getContentAsString());
+        String rotatedAccess = rotateJson.get("token").asText();
+        String secondRefresh = rotateJson.get("refreshToken").asText();
+        assertThat(secondRefresh).isNotEqualTo(firstRefresh);
+
+        mockMvc.perform(get("/api/auth/me")
+                .header("Authorization", "Bearer " + rotatedAccess))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.email").value("refresh.creator@studiopulse.ai"));
+
+        // Reuse of rotated refresh token must fail (401) and revoke active tokens
+        mockMvc.perform(post("/api/auth/refresh")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                    {"refreshToken":"%s"}
+                    """.formatted(firstRefresh)))
+            .andExpect(status().isUnauthorized());
+
+        mockMvc.perform(post("/api/auth/refresh")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                    {"refreshToken":"%s"}
+                    """.formatted(secondRefresh)))
+            .andExpect(status().isUnauthorized());
+
+        // Login again and revoke via /api/auth/logout
+        MvcResult loginRes = mockMvc.perform(post("/api/auth/login")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                    {"email":"refresh.creator@studiopulse.ai","password":"password123"}
+                    """))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.refreshToken").isNotEmpty())
+            .andReturn();
+
+        String loginRefresh = objectMapper.readTree(loginRes.getResponse().getContentAsString())
+            .get("refreshToken").asText();
+
+        mockMvc.perform(post("/api/auth/logout")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                    {"refreshToken":"%s"}
+                    """.formatted(loginRefresh)))
+            .andExpect(status().isNoContent());
+
+        mockMvc.perform(post("/api/auth/refresh")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                    {"refreshToken":"%s"}
+                    """.formatted(loginRefresh)))
+            .andExpect(status().isUnauthorized());
     }
 
     private String registerAndGetToken(String fullName, String email, String password) throws Exception {

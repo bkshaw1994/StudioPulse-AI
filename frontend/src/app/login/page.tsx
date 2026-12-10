@@ -2,9 +2,9 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { FormEvent, useState } from "react";
+import { FormEvent, useEffect, useState } from "react";
 import { ArrowRight, Loader2, Sparkles } from "lucide-react";
-import { api, ApiError, setStoredToken } from "@/lib/api";
+import { api, ApiError, storeAuthSession } from "@/lib/api";
 
 export default function LoginPage() {
   const router = useRouter();
@@ -12,6 +12,17 @@ export default function LoginPage() {
   const [password, setPassword] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [sessionNotice, setSessionNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const reason = params.get("reason");
+    if (reason === "idle") {
+      setSessionNotice("You were automatically logged out due to inactivity.");
+    } else if (reason === "session_expired") {
+      setSessionNotice("Your session expired. Please sign in again.");
+    }
+  }, []);
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -19,7 +30,7 @@ export default function LoginPage() {
     setSubmitting(true);
     try {
       const auth = await api.login({ email, password });
-      setStoredToken(auth.token);
+      storeAuthSession(auth);
       router.push("/dashboard");
     } catch (err) {
       setError(
@@ -49,6 +60,12 @@ export default function LoginPage() {
         <p className="mt-1 text-sm text-studio-muted">
           Access your projects, BYOK Gemini settings, and generation diffs.
         </p>
+
+        {sessionNotice && (
+          <div className="mt-4 rounded-xl border border-studio-amber/40 bg-studio-amber/10 px-4 py-3 text-xs text-studio-amber">
+            {sessionNotice}
+          </div>
+        )}
 
         {error && (
           <div className="mt-4 rounded-xl border border-studio-rose/40 bg-studio-rose/10 px-4 py-3 text-xs text-studio-rose">
@@ -110,6 +127,18 @@ export default function LoginPage() {
           <Link href="/register" className="font-semibold text-studio-accent hover:underline">
             Create workspace
           </Link>
+        </p>
+
+        <p className="mt-4 border-t border-studio-border pt-3 text-center text-[11px] text-studio-muted">
+          Developed by{" "}
+          <a
+            href="https://bishal-portfolio-chi.vercel.app/"
+            target="_blank"
+            rel="noreferrer"
+            className="font-semibold text-studio-accent hover:underline"
+          >
+            Bishal Kumar Shaw
+          </a>
         </p>
       </div>
     </div>

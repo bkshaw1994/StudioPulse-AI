@@ -71,3 +71,7 @@ npm run dev
   ```bash
   cd frontend && npm run typecheck && npm run build
   ```
+
+---
+
+Developed by **Bishal Kumar Shaw** — [Portfolio](https://bishal-portfolio-chi.vercel.app/)

@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { FormEvent, useState } from "react";
 import { ArrowRight, Loader2, Sparkles } from "lucide-react";
-import { api, ApiError, setStoredToken } from "@/lib/api";
+import { api, ApiError, storeAuthSession } from "@/lib/api";
 
 export default function RegisterPage() {
   const router = useRouter();
@@ -20,7 +20,7 @@ export default function RegisterPage() {
     setSubmitting(true);
     try {
       const auth = await api.register({ fullName, email, password });
-      setStoredToken(auth.token);
+      storeAuthSession(auth);
       router.push("/dashboard");
     } catch (err) {
       setError(
@@ -127,6 +127,18 @@ export default function RegisterPage() {
           <Link href="/login" className="font-semibold text-studio-accent hover:underline">
             Sign in
           </Link>
+        </p>
+
+        <p className="mt-4 border-t border-studio-border pt-3 text-center text-[11px] text-studio-muted">
+          Developed by{" "}
+          <a
+            href="https://bishal-portfolio-chi.vercel.app/"
+            target="_blank"
+            rel="noreferrer"
+            className="font-semibold text-studio-accent hover:underline"
+          >
+            Bishal Kumar Shaw
+          </a>
         </p>
       </div>
     </div>

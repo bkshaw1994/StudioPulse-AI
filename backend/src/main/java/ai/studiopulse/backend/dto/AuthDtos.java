@@ -34,6 +34,15 @@ public final class AuthDtos {
         String password
     ) {}
 
+    public record RefreshTokenRequest(
+        @NotBlank(message = "Refresh token is required")
+        String refreshToken
+    ) {}
+
+    public record LogoutRequest(
+        String refreshToken
+    ) {}
+
     public record UserSummary(
         UUID id,
         String email,
@@ -43,8 +52,10 @@ public final class AuthDtos {
 
     public record AuthResponse(
         String token,
+        String refreshToken,
         String tokenType,
         long expiresInMs,
+        long refreshExpiresInMs,
         UserSummary user
     ) {}
 }

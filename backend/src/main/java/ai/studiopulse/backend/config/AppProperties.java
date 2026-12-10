@@ -14,7 +14,6 @@ public class AppProperties {
     private Jwt jwt = new Jwt();
     private Encryption encryption = new Encryption();
     private Cors cors = new Cors();
-    private RateLimit rateLimit = new RateLimit();
     private Cache cache = new Cache();
     private Quota quota = new Quota();
     private Gemini gemini = new Gemini();
@@ -24,7 +23,8 @@ public class AppProperties {
     @Setter
     public static class Jwt {
         private String secret;
-        private long expirationMs = 86_400_000L;
+        private long expirationMs = 900_000L;
+        private long refreshExpirationMs = 604_800_000L;
     }
 
     @Getter
@@ -37,14 +37,6 @@ public class AppProperties {
     @Setter
     public static class Cors {
         private List<String> allowedOrigins = List.of("http://localhost:3000", "http://127.0.0.1:3000");
-    }
-
-    @Getter
-    @Setter
-    public static class RateLimit {
-        private boolean enabled = true;
-        private long authenticatedRpm = 15;
-        private long ipRpm = 30;
     }
 
     @Getter

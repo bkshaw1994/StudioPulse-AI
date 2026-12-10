@@ -22,7 +22,6 @@
         <jjwt.version>0.12.6</jjwt.version>
         <google-genai.version>1.79.0</google-genai.version>
         <springdoc.version>2.8.6</springdoc.version>
-        <bucket4j.version>8.10.1</bucket4j.version>
     </properties>
 
     <dependencies>
@@ -51,20 +50,10 @@
             <scope>runtime</scope>
         </dependency>
 
-        <!-- Redis 7 Caching & Bucket4j Rate Limiting -->
+        <!-- Redis 7 Caching -->
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-data-redis</artifactId>
-        </dependency>
-        <dependency>
-            <groupId>com.bucket4j</groupId>
-            <artifactId>bucket4j-core</artifactId>
-            <version>${bucket4j.version}</version>
-        </dependency>
-        <dependency>
-            <groupId>com.bucket4j</groupId>
-            <artifactId>bucket4j-redis</artifactId>
-            <version>${bucket4j.version}</version>
         </dependency>
 
         <!-- Security & JWT -->

@@ -7,6 +7,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
+import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -55,5 +56,66 @@ class YoutubeIngestionServiceTest {
         assertThat(snapshot.shortsCount()).isEqualTo(1);
         assertThat(snapshot.longFormCount()).isEqualTo(2);
         assertThat(snapshot.averageDaysBetweenUploads()).isEqualTo(3.0);
+    }
+
+    @Test
+    void parsesIsoDurationsAndTimedTextCaptions() {
+        assertThat(YoutubeIngestionService.parseIsoDurationSeconds("PT42S")).isEqualTo(42);
+        assertThat(YoutubeIngestionService.parseIsoDurationSeconds("PT12M34S")).isEqualTo(754);
+        assertThat(YoutubeIngestionService.parseIsoDurationSeconds("PT1H2M3S")).isEqualTo(3723);
+
+        String sampleXml = """
+            <transcript>
+              <text start="0.0" dur="3.5">Yo squad welcome back to Horizon!</text>
+              <text start="75.2" dur="4.1">At this boss fight aim at the glowing cryo sac.</text>
+            </transcript>
+            """;
+        var parsed = service.parseTimedTextXml(sampleXml, 2000);
+        assertThat(parsed).isPresent();
+        assertThat(parsed.get()).contains("[00:00] Yo squad welcome back to Horizon!");
+        assertThat(parsed.get()).contains("[01:15] At this boss fight aim at the glowing cryo sac.");
+    }
+
+    @Test
+    void mergesUushShortsFeedAndDetectsUnlabelledShorts() {
+        String primaryXml = """
+            <feed xmlns:yt="http://www.youtube.com/xml/schemas/2015" xmlns:media="http://search.yahoo.com/mrss/">
+              <entry>
+                <yt:videoId>LONG_001</yt:videoId>
+                <title>Full Boss Walkthrough</title>
+                <link rel="alternate" href="https://www.youtube.com/watch?v=LONG_001"/>
+                <published>2026-12-10T02:00:00Z</published>
+                <media:group>
+                  <media:description>Complete guide</media:description>
+                  <media:community><media:statistics views="500"/></media:community>
+                </media:group>
+              </entry>
+            </feed>
+            """;
+        String shortsXml = """
+            <feed xmlns:yt="http://www.youtube.com/xml/schemas/2015" xmlns:media="http://search.yahoo.com/mrss/">
+              <entry>
+                <yt:videoId>SHORT_084</yt:videoId>
+                <title>Rockbreaker Takedown</title>
+                <link rel="alternate" href="https://www.youtube.com/watch?v=SHORT_084"/>
+                <published>2026-12-10T01:48:45Z</published>
+                <media:group>
+                  <media:description>Gameplay clip</media:description>
+                  <media:community><media:statistics views="120"/></media:community>
+                </media:group>
+              </entry>
+            </feed>
+            """;
+
+        List<ChannelVideoDto> primary = service.parseRssXml(primaryXml, false, Set.of());
+        List<ChannelVideoDto> shorts = service.parseRssXml(shortsXml, true, Set.of());
+        List<ChannelVideoDto> merged = service.mergeChannelFeeds(primary, shorts, Set.of());
+
+        assertThat(merged).hasSize(2);
+        assertThat(merged.get(0).videoId()).isEqualTo("LONG_001");
+        assertThat(merged.get(0).shortVideo()).isFalse();
+        assertThat(merged.get(1).videoId()).isEqualTo("SHORT_084");
+        assertThat(merged.get(1).shortVideo()).isTrue();
+        assertThat(merged.get(1).url()).isEqualTo("https://www.youtube.com/shorts/SHORT_084");
     }
 }

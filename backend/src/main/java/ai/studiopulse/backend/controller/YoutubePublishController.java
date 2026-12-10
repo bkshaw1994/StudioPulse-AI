@@ -3,8 +3,11 @@ package ai.studiopulse.backend.controller;
 import ai.studiopulse.backend.dto.YoutubePublishDtos.LiveYoutubeVideoResponse;
 import ai.studiopulse.backend.dto.YoutubePublishDtos.OauthUrlResponse;
 import ai.studiopulse.backend.dto.YoutubePublishDtos.SaveYoutubeOauthCredentialsRequest;
+import ai.studiopulse.backend.dto.YoutubePublishDtos.ThumbnailUploadRequest;
+import ai.studiopulse.backend.dto.YoutubePublishDtos.ThumbnailUploadResponse;
 import ai.studiopulse.backend.dto.YoutubePublishDtos.UpdateYoutubeVideoRequest;
 import ai.studiopulse.backend.dto.YoutubePublishDtos.UpdateYoutubeVideoResponse;
+import ai.studiopulse.backend.dto.YoutubePublishDtos.VideoRevisionResponse;
 import ai.studiopulse.backend.dto.YoutubePublishDtos.YoutubeConnectionStatusResponse;
 import ai.studiopulse.backend.security.CustomUserDetails;
 import ai.studiopulse.backend.service.YoutubePublishService;
@@ -26,6 +29,8 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.net.URI;
+import java.util.List;
+import java.util.UUID;
 
 @RestController
 @RequestMapping("/api/youtube")
@@ -101,5 +106,42 @@ public class YoutubePublishController {
         @AuthenticationPrincipal CustomUserDetails principal
     ) {
         return ResponseEntity.ok(youtubePublishService.updateYoutubeVideo(videoId, request, principal.getId()));
+    }
+
+    @PostMapping("/videos/{videoId}/thumbnail")
+    @Operation(summary = "Upload a 1280x720 PNG/JPEG thumbnail directly to YouTube via thumbnails.set (Beta)")
+    public ResponseEntity<ThumbnailUploadResponse> uploadThumbnail(
+        @PathVariable String videoId,
+        @Valid @RequestBody ThumbnailUploadRequest request,
+        @AuthenticationPrincipal CustomUserDetails principal
+    ) {
+        return ResponseEntity.ok(youtubePublishService.uploadThumbnail(videoId, request, principal.getId()));
+    }
+
+    @PostMapping("/videos/{videoId}/rollback/{revisionId}")
+    @Operation(summary = "Rollback a video's title, description, and tags to the pre-update snapshot (Beta)")
+    public ResponseEntity<UpdateYoutubeVideoResponse> rollbackRevision(
+        @PathVariable String videoId,
+        @PathVariable UUID revisionId,
+        @AuthenticationPrincipal CustomUserDetails principal
+    ) {
+        return ResponseEntity.ok(youtubePublishService.rollbackRevision(videoId, revisionId, principal.getId()));
+    }
+
+    @GetMapping("/revisions")
+    @Operation(summary = "List recent Direct Publish metadata/thumbnail revisions and view/like deltas")
+    public ResponseEntity<List<VideoRevisionResponse>> listRevisions(
+        @AuthenticationPrincipal CustomUserDetails principal
+    ) {
+        return ResponseEntity.ok(youtubePublishService.listRevisions(principal.getId()));
+    }
+
+    @PostMapping("/revisions/{revisionId}/refresh-impact")
+    @Operation(summary = "Refresh live YouTube views and likes for a published revision to measure before/after impact")
+    public ResponseEntity<VideoRevisionResponse> refreshRevisionImpact(
+        @PathVariable UUID revisionId,
+        @AuthenticationPrincipal CustomUserDetails principal
+    ) {
+        return ResponseEntity.ok(youtubePublishService.refreshRevisionImpact(revisionId, principal.getId()));
     }
 }

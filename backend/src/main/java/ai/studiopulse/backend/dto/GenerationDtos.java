@@ -143,8 +143,35 @@ public final class GenerationDtos {
         long ratingCount,
         String descriptionSnippet,
         boolean shortVideo,
-        int titleLength
-    ) {}
+        int titleLength,
+        int durationSeconds,
+        long commentsCount,
+        double watchTimeMinutes,
+        double avgViewDurationSeconds,
+        long subscribersGained,
+        boolean hasCaptions,
+        String transcriptPreview
+    ) {
+        public ChannelVideoDto(
+            String videoId,
+            String title,
+            String url,
+            String thumbnailUrl,
+            String publishedAt,
+            long views,
+            double ratingAverage,
+            long ratingCount,
+            String descriptionSnippet,
+            boolean shortVideo,
+            int titleLength
+        ) {
+            this(
+                videoId, title, url, thumbnailUrl, publishedAt, views,
+                ratingAverage, ratingCount, descriptionSnippet, shortVideo, titleLength,
+                0, 0L, 0.0, 0.0, 0L, false, ""
+            );
+        }
+    }
 
     public record ChannelSnapshotDto(
         String channelId,
@@ -162,8 +189,38 @@ public final class GenerationDtos {
         double averageDaysBetweenUploads,
         int shortsCount,
         int longFormCount,
-        List<ChannelVideoDto> videos
-    ) {}
+        List<ChannelVideoDto> videos,
+        boolean oauthAnalyticsSynced,
+        double totalWatchTimeHours,
+        double avgViewDurationSeconds,
+        long totalSubscribersGained
+    ) {
+        public ChannelSnapshotDto(
+            String channelId,
+            String channelTitle,
+            String channelUrl,
+            String avatarUrl,
+            String subscriberText,
+            String channelDescription,
+            int videoCount,
+            long totalViews,
+            double averageViews,
+            long medianViews,
+            long maxViews,
+            String topVideoTitle,
+            double averageDaysBetweenUploads,
+            int shortsCount,
+            int longFormCount,
+            List<ChannelVideoDto> videos
+        ) {
+            this(
+                channelId, channelTitle, channelUrl, avatarUrl, subscriberText, channelDescription,
+                videoCount, totalViews, averageViews, medianViews, maxViews, topVideoTitle,
+                averageDaysBetweenUploads, shortsCount, longFormCount, videos,
+                false, 0.0, 0.0, 0L
+            );
+        }
+    }
 
     public record ChannelAuditDto(
         String channelName,

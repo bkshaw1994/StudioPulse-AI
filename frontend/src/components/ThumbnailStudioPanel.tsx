@@ -3,11 +3,13 @@
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
+  CheckCircle2,
   Download,
   Flame,
   Image as ImageIcon,
   Loader2,
   RefreshCw,
+  Send,
   Sparkles,
   TrendingUp,
   Wand2,
@@ -51,6 +53,8 @@ export function ThumbnailStudioPanel({
   const [generatedImages, setGeneratedImages] = useState<
     Array<GeneratedThumbnailImageResponse & { label: string }>
   >([]);
+  const [pushingThumbIdx, setPushingThumbIdx] = useState<number | null>(null);
+  const [thumbPushSuccess, setThumbPushSuccess] = useState<string | null>(null);
 
   const [error, setError] = useState<string | null>(null);
   const autoLoadedVideoRef = useRef<string | null>(null);
@@ -165,6 +169,29 @@ export function ThumbnailStudioPanel({
     a.href = dataUrl;
     a.download = filename;
     a.click();
+  };
+
+  const handlePushThumbnailToYoutube = async (
+    img: GeneratedThumbnailImageResponse,
+    idx: number
+  ) => {
+    setError(null);
+    setThumbPushSuccess(null);
+    setPushingThumbIdx(idx);
+    try {
+      const res = await api.uploadYoutubeThumbnail(img.videoId, img.imageDataUrl);
+      setThumbPushSuccess(
+        `Thumbnail pushed live to YouTube video ${res.videoId} (Beta revision saved).`
+      );
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Failed to push thumbnail to YouTube. Connect YouTube OAuth in the Direct Publish (Beta) tab first."
+      );
+    } finally {
+      setPushingThumbIdx(null);
+    }
   };
 
   return (
@@ -562,6 +589,13 @@ export function ThumbnailStudioPanel({
         </section>
       )}
 
+      {thumbPushSuccess && (
+        <div className="rounded-xl border border-studio-emerald/40 bg-studio-emerald/10 px-4 py-3 text-xs text-studio-emerald flex items-center gap-2">
+          <CheckCircle2 className="h-4 w-4 shrink-0" />
+          <span>{thumbPushSuccess}</span>
+        </div>
+      )}
+
       {/* Generated Thumbnail Gallery */}
       {generatedImages.length > 0 && (
         <section className="rounded-2xl border border-studio-emerald/35 bg-studio-surface p-5 space-y-4">
@@ -588,14 +622,34 @@ export function ThumbnailStudioPanel({
                     </span>
                   </div>
                   <p className="text-[11px] text-studio-muted leading-relaxed">{img.note}</p>
-                  <button
-                    type="button"
-                    onClick={() => downloadImage(img.imageDataUrl, `thumbnail-${img.videoId}-${idx + 1}.png`)}
-                    className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-studio-accent px-3 py-2 text-xs font-semibold text-studio-accent-ink hover:opacity-90"
-                  >
-                    <Download className="h-3.5 w-3.5" />
-                    Download 1280&times;720 PNG
-                  </button>
+                  <div className="grid gap-2 sm:grid-cols-2">
+                    <button
+                      type="button"
+                      onClick={() => downloadImage(img.imageDataUrl, `thumbnail-${img.videoId}-${idx + 1}.png`)}
+                      className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-studio-accent px-3 py-2 text-xs font-semibold text-studio-accent-ink hover:opacity-90"
+                    >
+                      <Download className="h-3.5 w-3.5" />
+                      Download 1280&times;720 PNG
+                    </button>
+                    <button
+                      type="button"
+                      disabled={pushingThumbIdx !== null}
+                      onClick={() => handlePushThumbnailToYoutube(img, idx)}
+                      className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-studio-amber/40 bg-studio-amber/15 px-3 py-2 text-xs font-semibold text-studio-amber hover:bg-studio-amber/25 disabled:opacity-50"
+                    >
+                      {pushingThumbIdx === idx ? (
+                        <>
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          <span>Pushing...</span>
+                        </>
+                      ) : (
+                        <>
+                          <Send className="h-3.5 w-3.5" />
+                          <span>Push to YouTube (Beta)</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
                 </div>
               </div>
             ))}

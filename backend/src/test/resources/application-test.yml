@@ -11,13 +11,10 @@ spring:
 app:
   jwt:
     secret: studiopulse-test-secret-key-with-more-than-32-chars
-    expiration-ms: 3600000
+    expiration-ms: 900000
+    refresh-expiration-ms: 604800000
   encryption:
     master-key: studiopulse-test-aes-master-key-32chars
-  rate-limit:
-    enabled: true
-    authenticated-rpm: 15
-    ip-rpm: 30
   cache:
     enabled: false
   quota:

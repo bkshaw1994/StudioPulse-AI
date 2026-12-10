@@ -3,7 +3,7 @@
 import { useRouter } from "next/navigation";
 import { FormEvent, useCallback, useEffect, useState } from "react";
 import { CheckCircle2, KeyRound, Loader2, ShieldCheck, Trash2 } from "lucide-react";
-import { Navbar } from "@/components/Navbar";
+import { StudioShell } from "@/components/StudioShell";
 import { api, getStoredToken } from "@/lib/api";
 import { ApiKeyStatusResponse, UserSummary } from "@/types/api";
 
@@ -78,13 +78,15 @@ export default function SettingsPage() {
     : 0;
 
   return (
-    <div className="min-h-screen bg-studio-bg text-studio-ink">
-      <Navbar user={user} aiConfigured={Boolean(status?.hasByokKey || status?.serverFallbackAvailable)} />
-
-      <main className="mx-auto max-w-3xl px-4 sm:px-6 py-8 space-y-6">
+    <StudioShell
+      user={user}
+      aiConfigured={Boolean(status?.hasByokKey || status?.serverFallbackAvailable)}
+      pageTitle="BYOK & Quota Settings"
+      pageSubtitle="AES-256-GCM Encrypted Gemini Keys & Free-Tier Quota"
+    >
+      <main className="mx-auto w-full max-w-3xl px-4 sm:px-6 py-8 space-y-6">
         <div>
-          <h1 className="text-2xl font-bold text-studio-ink">API Key &amp; Quota Settings</h1>
-          <p className="mt-1 text-sm text-studio-muted">
+          <p className="text-sm text-studio-muted">
             Bring Your Own Key (BYOK) for unlimited StudioPulse AI runs. Keys are encrypted at rest
             in PostgreSQL using AES-256-GCM with a per-record 12-byte IV.
           </p>
@@ -197,6 +199,6 @@ export default function SettingsPage() {
           </div>
         </section>
       </main>
-    </div>
+    </StudioShell>
   );
 }
