@@ -24,8 +24,10 @@ import {
   Tv,
   Wand2,
 } from "lucide-react";
+import { PaginationBar } from "@/components/PaginationBar";
 import { StudioShell } from "@/components/StudioShell";
 import { api, getStoredToken } from "@/lib/api";
+import { paginateItems } from "@/lib/pagination";
 import {
   AiStatusResponse,
   ChannelSnapshotDto,
@@ -747,6 +749,15 @@ function ContentFormatSection({
   channelAvgViews: number;
   emptyMessage: string;
 }) {
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(6);
+
+  useEffect(() => {
+    setPage(1);
+  }, [filteredVideos.length]);
+
+  const paged = paginateItems(filteredVideos, page, pageSize);
+
   const totalViews = rawVideos.reduce((acc, v) => acc + v.views, 0);
   const totalRatings = rawVideos.reduce((acc, v) => acc + v.ratingCount, 0);
   const sectionAvgViews = rawVideos.length > 0 ? Math.round(totalViews / rawVideos.length) : 0;
@@ -794,7 +805,7 @@ function ContentFormatSection({
         </div>
       ) : (
         <div className="space-y-2.5">
-          {filteredVideos.map((video) => {
+          {paged.items.map((video) => {
             const deltaPct = Math.round(((video.views - channelAvgViews) / Math.max(1, channelAvgViews)) * 100);
             const aboveAvg = video.views >= channelAvgViews;
             const engRate = video.views > 0 ? ((video.ratingCount / video.views) * 100).toFixed(2) : "0.00";
@@ -895,6 +906,21 @@ function ContentFormatSection({
               </div>
             );
           })}
+
+          <PaginationBar
+            page={paged.page}
+            totalPages={paged.totalPages}
+            totalItems={paged.totalItems}
+            startIndex={paged.startIndex}
+            endIndex={paged.endIndex}
+            pageSize={paged.pageSize}
+            pageSizeOptions={[6, 10, 20]}
+            onPageChange={setPage}
+            onPageSizeChange={(next) => {
+              setPageSize(next);
+              setPage(1);
+            }}
+          />
         </div>
       )}
     </section>

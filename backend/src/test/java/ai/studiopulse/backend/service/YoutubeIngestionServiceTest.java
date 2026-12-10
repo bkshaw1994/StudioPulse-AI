@@ -5,12 +5,19 @@ import ai.studiopulse.backend.dto.GenerationDtos.ChannelVideoDto;
 import ai.studiopulse.backend.exception.BadRequestException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
+import org.mockito.Mockito;
 
+import java.io.IOException;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.util.List;
 import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.when;
 
 class YoutubeIngestionServiceTest {
 
@@ -21,18 +28,41 @@ class YoutubeIngestionServiceTest {
         assertThat(service.isChannelInput("https://www.youtube.com/@Shroud")).isTrue();
         assertThat(service.isChannelInput("@tenz")).isTrue();
         assertThat(service.isChannelInput("https://www.youtube.com/channel/UC1234567890abcdef")).isTrue();
+        assertThat(service.isChannelInput("https://www.youtube.com/c/CustomCreator")).isTrue();
+        assertThat(service.isChannelInput("https://www.youtube.com/user/LegacyCreator")).isTrue();
         assertThat(service.isChannelInput("https://www.youtube.com/watch?v=dQw4w9WgXcQ")).isFalse();
+        assertThat(service.isChannelInput(null)).isFalse();
+        assertThat(service.isChannelInput("   ")).isFalse();
 
         assertThat(service.normalizeChannelUrl("@tenz")).isEqualTo("https://www.youtube.com/@tenz");
         assertThat(service.normalizeChannelUrl("https://youtube.com/@Shroud/videos"))
             .isEqualTo("https://www.youtube.com/@Shroud");
+        assertThat(service.normalizeChannelUrl("https://youtube.com/channel/UC1234567890abcdef"))
+            .isEqualTo("https://www.youtube.com/channel/UC1234567890abcdef");
+        assertThat(service.normalizeChannelUrl("https://youtube.com/c/CustomCreator"))
+            .isEqualTo("https://www.youtube.com/c/CustomCreator");
+        assertThat(service.normalizeChannelUrl("https://youtube.com/user/LegacyCreator"))
+            .isEqualTo("https://www.youtube.com/user/LegacyCreator");
     }
 
     @Test
-    void rejectsVideoUrlInChannelAuditNormalization() {
+    void rejectsInvalidInputsInUrlAndChannelNormalization() {
         assertThatThrownBy(() -> service.normalizeChannelUrl("https://www.youtube.com/watch?v=dQw4w9WgXcQ"))
             .isInstanceOf(BadRequestException.class)
             .hasMessageContaining("video URL");
+        assertThatThrownBy(() -> service.normalizeChannelUrl(""))
+            .isInstanceOf(BadRequestException.class);
+        assertThatThrownBy(() -> service.normalizeChannelUrl("https://example.com/not-youtube"))
+            .isInstanceOf(BadRequestException.class);
+
+        assertThat(service.extractVideoId("https://www.youtube.com/shorts/4OB80xxHKO0")).isEqualTo("4OB80xxHKO0");
+        assertThat(service.extractVideoId("https://youtu.be/LvK_GMColPE")).isEqualTo("LvK_GMColPE");
+        assertThatThrownBy(() -> service.extractVideoId(""))
+            .isInstanceOf(BadRequestException.class);
+        assertThatThrownBy(() -> service.extractVideoId("https://example.com/nope"))
+            .isInstanceOf(BadRequestException.class);
+        assertThatThrownBy(() -> service.fetchVideoDetails("bad!", null))
+            .isInstanceOf(BadRequestException.class);
     }
 
     @Test
@@ -40,7 +70,8 @@ class YoutubeIngestionServiceTest {
         List<ChannelVideoDto> videos = List.of(
             new ChannelVideoDto("v1", "Radiant Clutch Highlights", "https://youtube.com/watch?v=v1", "", "2026-12-09T10:00:00Z", 1200, 4.9, 55, "desc", false, 25),
             new ChannelVideoDto("v2", "Insane Ace #shorts", "https://youtube.com/shorts/v2", "", "2026-12-06T10:00:00Z", 3600, 4.8, 120, "short", true, 18),
-            new ChannelVideoDto("v3", "Best Sensitivity Guide for Ranked Players in Season 9 Extended Edition", "https://youtube.com/watch?v=v3", "", "2026-12-03T10:00:00Z", 600, 4.7, 25, "guide", false, 68)
+            new ChannelVideoDto("v3", "Best Sensitivity Guide for Ranked Players in Season 9 Extended Edition", "https://youtube.com/watch?v=v3", "", "2026-12-03T10:00:00Z", 600, 4.7, 25, "guide", false, 68),
+            new ChannelVideoDto("v4", "Single Frame", "https://youtube.com/watch?v=v4", "", "bad-date", 200, 4.5, 5, "misc", false, 12)
         );
 
         ChannelSnapshotDto snapshot = service.buildSnapshotStats(
@@ -48,14 +79,21 @@ class YoutubeIngestionServiceTest {
             null, "1.2K subscribers", "Gaming channel", videos
         );
 
-        assertThat(snapshot.videoCount()).isEqualTo(3);
-        assertThat(snapshot.totalViews()).isEqualTo(5400L);
-        assertThat(snapshot.averageViews()).isEqualTo(1800.0);
-        assertThat(snapshot.medianViews()).isEqualTo(1200L);
+        assertThat(snapshot.videoCount()).isEqualTo(4);
+        assertThat(snapshot.totalViews()).isEqualTo(5600L);
+        assertThat(snapshot.averageViews()).isEqualTo(1400.0);
+        assertThat(snapshot.medianViews()).isEqualTo(900L);
         assertThat(snapshot.maxViews()).isEqualTo(3600L);
         assertThat(snapshot.shortsCount()).isEqualTo(1);
-        assertThat(snapshot.longFormCount()).isEqualTo(2);
+        assertThat(snapshot.longFormCount()).isEqualTo(3);
         assertThat(snapshot.averageDaysBetweenUploads()).isEqualTo(3.0);
+
+        ChannelSnapshotDto emptySnapshot = service.buildSnapshotStats(
+            "UC123", "BK Gaming", "https://www.youtube.com/@bkshaw1994",
+            null, null, null, List.of()
+        );
+        assertThat(emptySnapshot.averageDaysBetweenUploads()).isEqualTo(0.0);
+        assertThat(emptySnapshot.medianViews()).isEqualTo(0L);
     }
 
     @Test
@@ -63,17 +101,25 @@ class YoutubeIngestionServiceTest {
         assertThat(YoutubeIngestionService.parseIsoDurationSeconds("PT42S")).isEqualTo(42);
         assertThat(YoutubeIngestionService.parseIsoDurationSeconds("PT12M34S")).isEqualTo(754);
         assertThat(YoutubeIngestionService.parseIsoDurationSeconds("PT1H2M3S")).isEqualTo(3723);
+        assertThat(YoutubeIngestionService.parseIsoDurationSeconds("")).isEqualTo(0);
+        assertThat(YoutubeIngestionService.parseIsoDurationSeconds("INVALID")).isEqualTo(0);
 
         String sampleXml = """
             <transcript>
-              <text start="0.0" dur="3.5">Yo squad welcome back to Horizon!</text>
+              <text start="0.0" dur="3.5">Yo squad welcome back to Horizon &amp; Friends!</text>
               <text start="75.2" dur="4.1">At this boss fight aim at the glowing cryo sac.</text>
+              <text start="120.0" dur="2.0">   </text>
             </transcript>
             """;
         var parsed = service.parseTimedTextXml(sampleXml, 2000);
         assertThat(parsed).isPresent();
-        assertThat(parsed.get()).contains("[00:00] Yo squad welcome back to Horizon!");
+        assertThat(parsed.get()).contains("[00:00] Yo squad welcome back to Horizon & Friends!");
         assertThat(parsed.get()).contains("[01:15] At this boss fight aim at the glowing cryo sac.");
+
+        assertThat(service.parseTimedTextXml("<transcript></transcript>", 2000)).isEmpty();
+        assertThat(service.parseTimedTextXml("not-xml", 2000)).isEmpty();
+        assertThat(service.extractTranscriptFromWatchHtml("", 500)).isEmpty();
+        assertThat(service.extractTranscriptFromWatchHtml("<html>no captions</html>", 500)).isEmpty();
     }
 
     @Test
@@ -117,5 +163,146 @@ class YoutubeIngestionServiceTest {
         assertThat(merged.get(1).videoId()).isEqualTo("SHORT_084");
         assertThat(merged.get(1).shortVideo()).isTrue();
         assertThat(merged.get(1).url()).isEqualTo("https://www.youtube.com/shorts/SHORT_084");
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void fetchesChannelSnapshotIngestionPayloadAndVideoDetailsOverHttp() throws Exception {
+        HttpClient mockHttp = Mockito.mock(HttpClient.class);
+        YoutubeIngestionService httpService = new YoutubeIngestionService(new ObjectMapper(), mockHttp);
+
+        String channelHtml = """
+            <html>
+              <meta property="og:title" content="Bishal Kumar Shaw &amp; Co">
+              <meta property="og:image" content="https://yt3.ggpht.com/avatar.jpg">
+              <meta property="og:description" content="PS5 walkthroughs &amp; gaming tips">
+              <script>{"externalId":"UCJ2aOAXIj9Xd4wj5QukpEBg","subscriberCountText":{"simpleText":"1.5K subscribers"}}</script>
+            </html>
+            """;
+        String shortsTabHtml = "<html><a href=\"/shorts/4OB80xxHKO0\">Short</a></html>";
+        String mainRss = """
+            <feed xmlns:yt="http://www.youtube.com/xml/schemas/2015" xmlns:media="http://search.yahoo.com/mrss/">
+              <entry>
+                <yt:videoId>CoHMn6F2cQk</yt:videoId>
+                <title>Horizon Forbidden West Full Guide</title>
+                <link rel="alternate" href="https://www.youtube.com/watch?v=CoHMn6F2cQk"/>
+                <published>2026-12-09T16:37:48Z</published>
+                <media:group>
+                  <media:description>Full PS5 walkthrough with chapters and tips.</media:description>
+                  <media:community>
+                    <media:starRating count="12" average="4.9"/>
+                    <media:statistics views="420"/>
+                  </media:community>
+                </media:group>
+              </entry>
+            </feed>
+            """;
+        String uushRss = """
+            <feed xmlns:yt="http://www.youtube.com/xml/schemas/2015" xmlns:media="http://search.yahoo.com/mrss/">
+              <entry>
+                <yt:videoId>4OB80xxHKO0</yt:videoId>
+                <title>Rockbreaker Takedown</title>
+                <link rel="alternate" href="https://www.youtube.com/shorts/4OB80xxHKO0"/>
+                <published>2026-12-10T01:48:45Z</published>
+                <media:group>
+                  <media:description></media:description>
+                  <media:community>
+                    <media:starRating count="4" average="5.0"/>
+                    <media:statistics views="95"/>
+                  </media:community>
+                </media:group>
+              </entry>
+            </feed>
+            """;
+        String watchHtml = """
+            <html>
+              <meta name="description" content="Rich PS5 boss guide &amp; loadouts">
+              <script>"captionTracks":[{"languageCode":"en","baseUrl":"https://www.youtube.com/api/timedtext?v=CoHMn6F2cQk"}]</script>
+            </html>
+            """;
+        String timedTextXml = """
+            <transcript>
+              <text start="0.0" dur="4.0">Welcome back to the Horizon boss breakdown.</text>
+              <text start="65.0" dur="3.5">Freeze the Shellsnapper first.</text>
+            </transcript>
+            """;
+        String oembedJson = """
+            {"title":"Horizon Forbidden West Full Guide","author_name":"Bishal Kumar Shaw"}
+            """;
+
+        when(mockHttp.send(any(HttpRequest.class), any(HttpResponse.BodyHandler.class))).thenAnswer(inv -> {
+            HttpRequest req = inv.getArgument(0);
+            String uri = req.uri().toString();
+            HttpResponse<String> res = Mockito.mock(HttpResponse.class);
+            when(res.statusCode()).thenReturn(200);
+            if (uri.equals("https://www.youtube.com/@bkshaw1994")) {
+                when(res.body()).thenReturn(channelHtml);
+            } else if (uri.equals("https://www.youtube.com/@bkshaw1994/shorts")) {
+                when(res.body()).thenReturn(shortsTabHtml);
+            } else if (uri.contains("channel_id=UCJ2aOAXIj9Xd4wj5QukpEBg")) {
+                when(res.body()).thenReturn(mainRss);
+            } else if (uri.contains("playlist_id=UUSHJ2aOAXIj9Xd4wj5QukpEBg")) {
+                when(res.body()).thenReturn(uushRss);
+            } else if (uri.contains("oembed")) {
+                when(res.body()).thenReturn(oembedJson);
+            } else if (uri.contains("timedtext")) {
+                when(res.body()).thenReturn(timedTextXml);
+            } else if (uri.contains("watch?v=")) {
+                when(res.body()).thenReturn(watchHtml);
+            } else {
+                when(res.statusCode()).thenReturn(404);
+                when(res.body()).thenReturn("");
+            }
+            return res;
+        });
+
+        ChannelSnapshotDto snapshot = httpService.fetchChannelSnapshot("@bkshaw1994");
+        assertThat(snapshot.channelId()).isEqualTo("UCJ2aOAXIj9Xd4wj5QukpEBg");
+        assertThat(snapshot.channelTitle()).isEqualTo("Bishal Kumar Shaw & Co");
+        assertThat(snapshot.subscriberText()).isEqualTo("1.5K subscribers");
+        assertThat(snapshot.videoCount()).isEqualTo(2);
+        assertThat(snapshot.shortsCount()).isEqualTo(1);
+        assertThat(snapshot.longFormCount()).isEqualTo(1);
+
+        String auditPayload = httpService.buildChannelAuditPayload("@bkshaw1994", "Focus on PS5 viewers");
+        assertThat(auditPayload)
+            .contains("Channel Title: Bishal Kumar Shaw & Co")
+            .contains("Rockbreaker Takedown")
+            .contains("Format: Short")
+            .contains("Focus on PS5 viewers");
+
+        String videoPayload = httpService.buildIngestionPayload("https://www.youtube.com/watch?v=CoHMn6F2cQk", "Extra outline");
+        assertThat(videoPayload)
+            .contains("Video Title: Horizon Forbidden West Full Guide")
+            .contains("Video Metadata Description: Rich PS5 boss guide & loadouts")
+            .contains("[00:00] Welcome back to the Horizon boss breakdown.")
+            .contains("Extra outline");
+
+        ChannelVideoDto matchedDetails = httpService.fetchVideoDetails("CoHMn6F2cQk", "https://www.youtube.com/@bkshaw1994");
+        assertThat(matchedDetails.hasCaptions()).isTrue();
+        assertThat(matchedDetails.transcriptPreview()).contains("Freeze the Shellsnapper first.");
+        assertThat(matchedDetails.descriptionSnippet()).isEqualTo("Rich PS5 boss guide & loadouts");
+
+        ChannelVideoDto directFallback = httpService.fetchVideoDetails("OTHERVID123", null);
+        assertThat(directFallback.videoId()).isEqualTo("OTHERVID123");
+        assertThat(directFallback.title()).isEqualTo("Horizon Forbidden West Full Guide");
+        assertThat(directFallback.hasCaptions()).isTrue();
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void handlesHttpErrorsGracefullyWhenFetchingChannelAndVideo() throws Exception {
+        HttpClient failingHttp = Mockito.mock(HttpClient.class);
+        when(failingHttp.send(any(HttpRequest.class), any(HttpResponse.BodyHandler.class)))
+            .thenThrow(new IOException("network disabled"));
+        YoutubeIngestionService httpService = new YoutubeIngestionService(new ObjectMapper(), failingHttp);
+
+        ChannelSnapshotDto fallback = httpService.fetchChannelSnapshot("https://www.youtube.com/channel/UC1234567890abcdef");
+        assertThat(fallback.channelId()).isEqualTo("UC1234567890abcdef");
+        assertThat(fallback.videoCount()).isZero();
+
+        ChannelVideoDto videoFallback = httpService.fetchVideoDetails("LvK_GMColPE", "https://www.youtube.com/@bkshaw1994");
+        assertThat(videoFallback.title()).isEqualTo("YouTube Video (LvK_GMColPE)");
+        assertThat(videoFallback.hasCaptions()).isFalse();
     }
 }

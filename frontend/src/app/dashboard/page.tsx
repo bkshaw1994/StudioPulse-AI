@@ -23,10 +23,12 @@ import {
 } from "lucide-react";
 import { ChannelAnalyticsDashboard } from "@/components/ChannelAnalyticsDashboard";
 import { ChannelAuditCard } from "@/components/ChannelAuditCard";
+import { PaginationBar } from "@/components/PaginationBar";
 import { StudioShell } from "@/components/StudioShell";
 import { StudioOutputCards } from "@/components/StudioOutputCards";
 import { VersionDiffDrawer } from "@/components/VersionDiffDrawer";
 import { api, getStoredToken } from "@/lib/api";
+import { paginateItems } from "@/lib/pagination";
 import {
   AiStatusResponse,
   ChannelSnapshotDto,
@@ -91,8 +93,11 @@ export default function ChannelDashboardPage() {
   const [channelSnapshot, setChannelSnapshot] = useState<ChannelSnapshotDto | null>(null);
   const [loadingSnapshot, setLoadingSnapshot] = useState(false);
   const [rightView, setRightView] = useState<"analytics" | "audit" | "kit">("analytics");
+  const [historyPage, setHistoryPage] = useState(1);
   const [error, setError] = useState<string | null>(null);
   const autoFetchedRef = useRef(false);
+
+  const pagedHistory = paginateItems(runs, historyPage, 5);
 
   const fetchSnapshot = useCallback(async (projId: string, url?: string) => {
     setLoadingSnapshot(true);
@@ -860,17 +865,29 @@ export default function ChannelDashboardPage() {
             {runs.length === 0 ? (
               <p className="text-xs text-studio-muted">No AI audits or packaging runs yet.</p>
             ) : (
-              <div className="max-h-64 space-y-2 overflow-y-auto pr-1">
-                {runs.map((run) => (
-                  <div
-                    key={run.id}
-                    onClick={() => {
-                      setActiveRun(run);
-                      if (run.channelSnapshot) setChannelSnapshot(run.channelSnapshot);
-                      if (run.channelAudit) setRightView("audit");
-                      else if (run.publishingKit) setRightView("kit");
-                    }}
-                    className={`group flex cursor-pointer items-center justify-between gap-2 rounded-xl border p-2.5 text-xs transition ${
+              <div className="space-y-2.5">
+                <div className="space-y-2">
+                  {pagedHistory.items.map((run) => (
+                    <div
+                      key={run.id}
+                      role="button"
+                      tabIndex={0}
+                      onClick={() => {
+                        setActiveRun(run);
+                        if (run.channelSnapshot) setChannelSnapshot(run.channelSnapshot);
+                        if (run.channelAudit) setRightView("audit");
+                        else if (run.publishingKit) setRightView("kit");
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" || e.key === " ") {
+                          e.preventDefault();
+                          setActiveRun(run);
+                          if (run.channelSnapshot) setChannelSnapshot(run.channelSnapshot);
+                          if (run.channelAudit) setRightView("audit");
+                          else if (run.publishingKit) setRightView("kit");
+                        }
+                      }}
+                      className={`group flex cursor-pointer items-center justify-between gap-2 rounded-xl border p-2.5 text-xs transition ${
                       activeRun?.id === run.id
                         ? "border-studio-accent bg-studio-accent/10"
                         : "border-studio-border bg-studio-bg hover:border-studio-muted/50"
@@ -906,6 +923,16 @@ export default function ChannelDashboardPage() {
                     </button>
                   </div>
                 ))}
+                </div>
+                <PaginationBar
+                  compact
+                  page={pagedHistory.page}
+                  totalPages={pagedHistory.totalPages}
+                  totalItems={pagedHistory.totalItems}
+                  startIndex={pagedHistory.startIndex}
+                  endIndex={pagedHistory.endIndex}
+                  onPageChange={setHistoryPage}
+                />
               </div>
             )}
           </div>

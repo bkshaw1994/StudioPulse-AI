@@ -741,11 +741,22 @@ export default function ProjectStudioPage() {
                 {runs.map((run) => (
                   <div
                     key={run.id}
+                    role="button"
+                    tabIndex={0}
                     onClick={() => {
                       setActiveRun(run);
                       if (run.channelSnapshot) setChannelSnapshot(run.channelSnapshot);
                       if (run.channelAudit) setRightView("audit");
                       else if (run.publishingKit) setRightView("kit");
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        setActiveRun(run);
+                        if (run.channelSnapshot) setChannelSnapshot(run.channelSnapshot);
+                        if (run.channelAudit) setRightView("audit");
+                        else if (run.publishingKit) setRightView("kit");
+                      }
                     }}
                     className={`group flex cursor-pointer items-center justify-between gap-2 rounded-xl border p-2.5 text-xs transition ${
                       activeRun?.id === run.id

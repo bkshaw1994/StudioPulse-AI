@@ -1,16 +1,24 @@
 package ai.studiopulse.backend.controller;
 
+import ai.studiopulse.backend.dto.GenerationDtos.AiStatusResponse;
+import ai.studiopulse.backend.dto.GenerationDtos.ChannelSnapshotDto;
+import ai.studiopulse.backend.dto.GenerationDtos.ChannelVideoDto;
 import ai.studiopulse.backend.dto.GenerationDtos.ChapterItemDto;
 import ai.studiopulse.backend.dto.GenerationDtos.ExtractedContextDto;
 import ai.studiopulse.backend.dto.GenerationDtos.GenerationRunResponse;
+import ai.studiopulse.backend.dto.GenerationDtos.ModelOption;
 import ai.studiopulse.backend.dto.GenerationDtos.PublishingKitDto;
 import ai.studiopulse.backend.dto.GenerationDtos.RankedTitleDto;
 import ai.studiopulse.backend.dto.GenerationDtos.ShortsClipDto;
 import ai.studiopulse.backend.dto.GenerationDtos.SocialHookDto;
 import ai.studiopulse.backend.dto.GenerationDtos.ThumbnailCritiqueDto;
+import ai.studiopulse.backend.dto.ThumbnailStudioDtos.GeneratedThumbnailImageResponse;
+import ai.studiopulse.backend.dto.ThumbnailStudioDtos.ThumbnailRecommendationResponse;
 import ai.studiopulse.backend.entity.GenerationRunType;
 import ai.studiopulse.backend.service.AiOrchestratorService;
 import ai.studiopulse.backend.service.AiOrchestratorService.GenerationOutcome;
+import ai.studiopulse.backend.service.ThumbnailStudioService;
+import ai.studiopulse.backend.service.YoutubeIngestionService;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
@@ -57,6 +65,12 @@ class ApiIntegrationTest {
 
     @MockitoBean
     private AiOrchestratorService orchestratorService;
+
+    @MockitoBean
+    private YoutubeIngestionService youtubeIngestionService;
+
+    @MockitoBean
+    private ThumbnailStudioService thumbnailStudioService;
 
     @Test
     void healthAndSwaggerEndpointsArePublic() throws Exception {
@@ -124,6 +138,9 @@ class ApiIntegrationTest {
         mockMvc.perform(get("/api/channel")
                 .header("Authorization", "Bearer " + tokenB))
             .andExpect(status().isNoContent());
+
+        when(youtubeIngestionService.normalizeChannelUrl("https://youtube.com/@bkshaw1994?si=6CnLuMES44XjSp_e"))
+            .thenReturn("https://www.youtube.com/@bkshaw1994");
 
         mockMvc.perform(put("/api/channel")
                 .header("Authorization", "Bearer " + tokenB)
@@ -339,6 +356,279 @@ class ApiIntegrationTest {
                     {"refreshToken":"%s"}
                     """.formatted(loginRefresh)))
             .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void coversChannelProjectsAiThumbnailYoutubeAndGlobalExceptionHandlers() throws Exception {
+        String token = registerAndGetToken("Full Stack Tester", "fullstack@studiopulse.ai", "password123");
+
+        // Unauthenticated 401 & invalid JWT 401
+        mockMvc.perform(get("/api/projects"))
+            .andExpect(status().isUnauthorized())
+            .andExpect(jsonPath("$.title").value("Unauthorized"));
+
+        mockMvc.perform(get("/api/projects")
+                .header("Authorization", "Bearer invalid.jwt.token"))
+            .andExpect(status().isUnauthorized());
+
+        // GlobalExceptionHandler: duplicate register (409), wrong password (401), validation error (400), invalid UUID (400)
+        mockMvc.perform(post("/api/auth/register")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                    {"fullName":"Dup","email":"fullstack@studiopulse.ai","password":"password123"}
+                    """))
+            .andExpect(status().isConflict());
+
+        mockMvc.perform(post("/api/auth/login")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                    {"email":"fullstack@studiopulse.ai","password":"wrongpassword"}
+                    """))
+            .andExpect(status().isUnauthorized())
+            .andExpect(jsonPath("$.title").value("Authentication Failed"));
+
+        mockMvc.perform(post("/api/auth/register")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                    {"email":"not-an-email","password":"123"}
+                    """))
+            .andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.title").value("Validation Error"));
+
+        mockMvc.perform(get("/api/projects/not-a-uuid")
+                .header("Authorization", "Bearer " + token))
+            .andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.title").value("Invalid Parameter"));
+
+        // ChannelController: initially 204, then PUT /api/channel, then GET 200 and GET video details
+        mockMvc.perform(get("/api/channel").header("Authorization", "Bearer " + token))
+            .andExpect(status().isNoContent());
+
+        when(youtubeIngestionService.normalizeChannelUrl("@bkshaw1994")).thenReturn("https://www.youtube.com/@bkshaw1994");
+        ChannelVideoDto sampleVideo = new ChannelVideoDto(
+            "4OB80xxHKO0", "Rockbreaker Takedown", "https://www.youtube.com/shorts/4OB80xxHKO0",
+            "https://i.ytimg.com/vi/4OB80xxHKO0/hqdefault.jpg", "2026-12-10T01:48:45Z",
+            120, 5.0, 5, "PS5 Short", true, 20
+        );
+        ChannelSnapshotDto snapshot = new ChannelSnapshotDto(
+            "UCJ2a", "BK Gaming", "https://www.youtube.com/@bkshaw1994", null,
+            "1.5K subscribers", "PS5 gaming", 1, 120, 120.0, 120L, 120L, "Rockbreaker Takedown",
+            1.0, 1, 0, List.of(sampleVideo)
+        );
+        when(youtubeIngestionService.fetchChannelSnapshot("https://www.youtube.com/@bkshaw1994")).thenReturn(snapshot);
+        when(youtubeIngestionService.fetchVideoDetails("4OB80xxHKO0", "https://www.youtube.com/@bkshaw1994"))
+            .thenReturn(sampleVideo);
+
+        MvcResult connectRes = mockMvc.perform(put("/api/channel")
+                .header("Authorization", "Bearer " + token)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                    {"channelUrl":"@bkshaw1994","notes":"Grow PS5 views"}
+                    """))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.title").value("@bkshaw1994"))
+            .andReturn();
+        String channelProjId = objectMapper.readTree(connectRes.getResponse().getContentAsString()).get("id").asText();
+
+        mockMvc.perform(get("/api/channel").header("Authorization", "Bearer " + token))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.youtubeUrl").value("https://www.youtube.com/@bkshaw1994"));
+
+        mockMvc.perform(get("/api/channel/videos/4OB80xxHKO0").header("Authorization", "Bearer " + token))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.shortVideo").value(true));
+
+        // ProjectController GET/PUT/stats/runs/channel-analytics/DELETE
+        mockMvc.perform(get("/api/projects").header("Authorization", "Bearer " + token))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$[0].id").value(channelProjId));
+
+        mockMvc.perform(get("/api/projects/" + channelProjId).header("Authorization", "Bearer " + token))
+            .andExpect(status().isOk());
+
+        mockMvc.perform(put("/api/projects/" + channelProjId)
+                .header("Authorization", "Bearer " + token)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                    {"title":"Updated Channel","description":"Updated","sourceType":"CHANNEL_AUDIT","youtubeUrl":"https://www.youtube.com/@bkshaw1994","defaultTone":"Hype","defaultAudience":"Gamers"}
+                    """))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.title").value("Updated Channel"));
+
+        mockMvc.perform(get("/api/projects/stats").header("Authorization", "Bearer " + token))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.totalProjects").value(1));
+
+        mockMvc.perform(get("/api/projects/" + channelProjId + "/runs").header("Authorization", "Bearer " + token))
+            .andExpect(status().isOk());
+
+        mockMvc.perform(get("/api/projects/" + channelProjId + "/channel-analytics").header("Authorization", "Bearer " + token))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.shortsCount").value(1));
+
+        // AiController endpoints (/models, /channel-audit, /generate-media, /generate/async, /jobs/{id})
+        when(orchestratorService.getAiStatus()).thenReturn(new AiStatusResponse(
+            true, AiOrchestratorService.MODEL_PRIMARY, AiOrchestratorService.MODEL_FAST,
+            List.of(new ModelOption(AiOrchestratorService.MODEL_PRIMARY, "Gemini 4 Hydrogen", "Primary", "Reasoning"))
+        ));
+        mockMvc.perform(get("/api/ai/models").header("Authorization", "Bearer " + token))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.configured").value(true));
+
+        UUID runId = UUID.randomUUID();
+        GenerationRunResponse mockRun = new GenerationRunResponse(
+            runId, UUID.fromString(channelProjId), null, GenerationRunType.CHANNEL_AUDIT,
+            "Audit payload", AiOrchestratorService.MODEL_PRIMARY, "Hype",
+            new ExtractedContextDto("Topic", List.of("F1"), List.of("PS5"), List.of("00:00")),
+            null, null, snapshot, 100, 50, 150, 200L, new BigDecimal("0.001"), false, Instant.now()
+        );
+        when(orchestratorService.generatePublishingKit(any(), any())).thenReturn(new GenerationOutcome(mockRun, false));
+        when(orchestratorService.generatePublishingKitWithMedia(any(), any(), any())).thenReturn(new GenerationOutcome(mockRun, false));
+        when(orchestratorService.generatePublishingKitWithStageCallback(any(), any(), any())).thenReturn(new GenerationOutcome(mockRun, false));
+
+        mockMvc.perform(post("/api/ai/channel-audit")
+                .header("Authorization", "Bearer " + token)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                    {"projectId":"%s","youtubeUrl":"https://www.youtube.com/@bkshaw1994"}
+                    """.formatted(channelProjId)))
+            .andExpect(status().isCreated())
+            .andExpect(header().string("X-Cache", "MISS"));
+
+        MockMultipartFile clip = new MockMultipartFile("mediaClip", "clip.mp3", "audio/mp3", new byte[] {1, 2, 3});
+        mockMvc.perform(multipart("/api/ai/generate-media")
+                .file(clip)
+                .param("projectId", channelProjId)
+                .param("rawContent", "Clip commentary")
+                .header("Authorization", "Bearer " + token))
+            .andExpect(status().isCreated());
+
+        MvcResult asyncRes = mockMvc.perform(post("/api/ai/generate/async")
+                .header("Authorization", "Bearer " + token)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                    {"projectId":"%s","mode":"TEXT","rawContent":"Transcript payload for async background job test."}
+                    """.formatted(channelProjId)))
+            .andExpect(status().isAccepted())
+            .andReturn();
+        String jobId = objectMapper.readTree(asyncRes.getResponse().getContentAsString()).get("jobId").asText();
+
+        mockMvc.perform(get("/api/ai/jobs/" + jobId).header("Authorization", "Bearer " + token))
+            .andExpect(status().isOk());
+
+        MockMultipartFile thumbImg = new MockMultipartFile("image", "thumb.png", "image/png", new byte[] {1, 2, 3, 4});
+        when(orchestratorService.critiqueThumbnail(any(), any(), any(), any(), any(), any()))
+            .thenReturn(new GenerationOutcome(mockRun, false));
+        mockMvc.perform(multipart("/api/ai/thumbnail-critique")
+                .file(thumbImg)
+                .param("projectId", channelProjId)
+                .param("titleCandidates", "Boss Title 1", "Boss Title 2")
+                .header("Authorization", "Bearer " + token))
+            .andExpect(status().isCreated());
+
+        // Missing required servlet parameter -> 400 MissingServletRequestParameterException
+        mockMvc.perform(multipart("/api/ai/generate-media")
+                .file(clip)
+                .header("Authorization", "Bearer " + token))
+            .andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.title").value("Missing Parameter"));
+
+        // Generic unhandled exception -> 500 Internal Server Error
+        when(orchestratorService.getAiStatus()).thenThrow(new RuntimeException("unexpected crash"));
+        mockMvc.perform(get("/api/ai/models").header("Authorization", "Bearer " + token))
+            .andExpect(status().isInternalServerError())
+            .andExpect(jsonPath("$.title").value("Internal Server Error"));
+
+        // Unconnected YouTube direct-publish endpoints exercise controller + ProblemDetail handling
+        mockMvc.perform(get("/api/youtube/videos/4OB80xxHKO0/live").header("Authorization", "Bearer " + token))
+            .andExpect(status().isBadRequest());
+        mockMvc.perform(put("/api/youtube/videos/4OB80xxHKO0")
+                .header("Authorization", "Bearer " + token)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                    {"title":"Updated Title","description":"Desc","tags":["ps5"]}
+                    """))
+            .andExpect(status().isBadRequest());
+        mockMvc.perform(post("/api/youtube/videos/4OB80xxHKO0/thumbnail")
+                .header("Authorization", "Bearer " + token)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                    {"imageDataUrl":"data:image/png;base64,AA=="}
+                    """))
+            .andExpect(status().isBadRequest());
+        mockMvc.perform(post("/api/youtube/videos/4OB80xxHKO0/rollback/" + UUID.randomUUID())
+                .header("Authorization", "Bearer " + token))
+            .andExpect(status().isNotFound());
+        mockMvc.perform(post("/api/youtube/revisions/" + UUID.randomUUID() + "/refresh-impact")
+                .header("Authorization", "Bearer " + token))
+            .andExpect(status().isNotFound());
+
+        // Run lookup & delete 404 check
+        mockMvc.perform(get("/api/ai/runs/" + runId).header("Authorization", "Bearer " + token))
+            .andExpect(status().isNotFound());
+        mockMvc.perform(delete("/api/ai/runs/" + runId).header("Authorization", "Bearer " + token))
+            .andExpect(status().isNotFound());
+
+        // ThumbnailStudioController
+        when(thumbnailStudioService.recommendThumbnails(any(), any())).thenReturn(new ThumbnailRecommendationResponse(
+            "4OB80xxHKO0", "Rockbreaker Takedown", "", true, 84, 82, 80, 85, 86,
+            List.of(), List.of("Zoom in"), List.of("Add ring"), "Solid", List.of(), "gemini-4-hydrogen", 120L
+        ));
+        mockMvc.perform(post("/api/thumbnails/recommend")
+                .header("Authorization", "Bearer " + token)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                    {"videoId":"4OB80xxHKO0","customFocus":"Focus weak point"}
+                    """))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.overallScore").value(84));
+
+        when(thumbnailStudioService.generateThumbnailImage(any(), any())).thenReturn(new GeneratedThumbnailImageResponse(
+            "4OB80xxHKO0", "data:image/png;base64,AA==", "image/png", 1280, 720, "STUDIO_HD_COMPOSITE", "composite", "HD 1280x720"
+        ));
+        mockMvc.perform(post("/api/thumbnails/generate")
+                .header("Authorization", "Bearer " + token)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                    {"videoId":"4OB80xxHKO0","prompt":"Boss glow","overlayText":"ONE SHOT"}
+                    """))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.width").value(1280));
+
+        // YoutubePublishController
+        mockMvc.perform(get("/api/youtube/status").header("Authorization", "Bearer " + token))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.connected").value(false));
+
+        mockMvc.perform(put("/api/youtube/oauth/credentials")
+                .header("Authorization", "Bearer " + token)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                    {"clientId":"123456-test.apps.googleusercontent.com","clientSecret":"GOCSPX-testsecret"}
+                    """))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.hasCustomClientCredentials").value(true));
+
+        mockMvc.perform(post("/api/youtube/oauth/authorize-url").header("Authorization", "Bearer " + token))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.authorizeUrl").isNotEmpty());
+
+        mockMvc.perform(get("/api/youtube/oauth/callback").param("error", "access_denied"))
+            .andExpect(status().isFound());
+
+        mockMvc.perform(get("/api/youtube/revisions").header("Authorization", "Bearer " + token))
+            .andExpect(status().isOk());
+
+        mockMvc.perform(delete("/api/youtube/oauth").header("Authorization", "Bearer " + token))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.hasCustomClientCredentials").value(false));
+
+        // Delete project cleanup & 404 check
+        mockMvc.perform(delete("/api/projects/" + channelProjId).header("Authorization", "Bearer " + token))
+            .andExpect(status().isNoContent());
+
+        mockMvc.perform(get("/api/projects/" + channelProjId).header("Authorization", "Bearer " + token))
+            .andExpect(status().isNotFound());
     }
 
     private String registerAndGetToken(String fullName, String email, String password) throws Exception {

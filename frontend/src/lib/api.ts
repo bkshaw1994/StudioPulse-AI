@@ -1,4 +1,4 @@
-import {
+import type {
   AiJobStatusResponse,
   AiStatusResponse,
   ApiKeyStatusResponse,
@@ -20,7 +20,7 @@ import {
   UserSummary,
   VideoRevisionResponse,
   YoutubeConnectionStatusResponse,
-} from "@/types/api";
+} from "../types/api";
 
 const API_BASE_URL =
   process.env.NEXT_PUBLIC_API_URL?.replace(/\/+$/, "") || "http://localhost:8080";

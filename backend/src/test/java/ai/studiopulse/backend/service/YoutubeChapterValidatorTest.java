@@ -57,4 +57,35 @@ class YoutubeChapterValidatorTest {
         assertThat(repaired.get(0).timestamp()).isEqualTo("00:00");
         assertThatCode(() -> validator.validateStrict(repaired)).doesNotThrowAnyException();
     }
+
+    @Test
+    void validatesEdgeCasesFormatsHoursAndSkipsInvalidEntries() {
+        assertThatThrownBy(() -> validator.validateStrict(List.of(
+            new ChapterItemDto("00:00", "A", "S")
+        ))).isInstanceOf(BadRequestException.class);
+
+        assertThatThrownBy(() -> validator.validateStrict(List.of(
+            new ChapterItemDto("00:00", "A", "S"),
+            new ChapterItemDto("01:00", "B", "S"),
+            new ChapterItemDto("00:50", "C", "S")
+        ))).isInstanceOf(BadRequestException.class);
+
+        assertThatThrownBy(() -> validator.parseTimestampSeconds("")).isInstanceOf(BadRequestException.class);
+        assertThatThrownBy(() -> validator.parseTimestampSeconds("bad-time")).isInstanceOf(BadRequestException.class);
+        assertThatThrownBy(() -> validator.parseTimestampSeconds("01:65:10")).isInstanceOf(BadRequestException.class);
+        assertThatThrownBy(() -> validator.parseTimestampSeconds("05:75")).isInstanceOf(BadRequestException.class);
+
+        assertThat(validator.formatTimestamp(3665)).isEqualTo("01:01:05");
+        assertThat(validator.formatTimestamp(-5)).isEqualTo("00:00");
+
+        List<ChapterItemDto> normalized = validator.enforceAndNormalize(java.util.Arrays.asList(
+            null,
+            new ChapterItemDto("bad", "Intro Fallback", null),
+            new ChapterItemDto("01:05:10", "  Deep Dive  ", "Detailed"),
+            new ChapterItemDto("00:20", "  ", "Skipped blank title")
+        ));
+        assertThat(normalized).hasSize(3);
+        assertThat(normalized.get(0).timestamp()).isEqualTo("00:00");
+        assertThat(normalized.get(1).timestamp()).isEqualTo("01:05:10");
+    }
 }

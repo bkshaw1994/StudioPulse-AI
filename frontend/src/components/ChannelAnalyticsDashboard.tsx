@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   BarChart3,
   Calendar,
@@ -17,6 +17,8 @@ import {
   Users,
   Wand2,
 } from "lucide-react";
+import { PaginationBar } from "@/components/PaginationBar";
+import { paginateItems } from "@/lib/pagination";
 import { ChannelSnapshotDto, ChannelVideoDto } from "@/types/api";
 
 interface ChannelAnalyticsDashboardProps {
@@ -40,6 +42,8 @@ export function ChannelAnalyticsDashboard({
   const [searchQuery, setSearchQuery] = useState("");
   const [sortBy, setSortBy] = useState<SortKey>("newest");
   const [formatFilter, setFormatFilter] = useState<FormatFilter>("all");
+  const [currentPage, setCurrentPage] = useState(1);
+  const [pageSize, setPageSize] = useState(6);
 
   // Chronological order (oldest -> newest) for time-series charts
   const chronologicalVideos = useMemo(() => {
@@ -96,6 +100,15 @@ export function ChannelAnalyticsDashboard({
 
   const maxViews = Math.max(1, snapshot.maxViews);
   const avgViews = Math.max(1, snapshot.averageViews);
+
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [searchQuery, formatFilter, sortBy, snapshot.channelId, snapshot.videos.length]);
+
+  const pagedVideos = useMemo(
+    () => paginateItems(filteredVideos, currentPage, pageSize),
+    [filteredVideos, currentPage, pageSize]
+  );
   const maxCumulative = Math.max(
     1,
     cumulativeSeries.length > 0 ? cumulativeSeries[cumulativeSeries.length - 1].cumulative : 1
@@ -627,7 +640,7 @@ export function ChannelAnalyticsDashboard({
             </div>
 
             <div className="space-y-2.5">
-              {filteredVideos.map((video) => {
+              {pagedVideos.items.map((video) => {
                 const deltaPct = Math.round(
                   ((video.views - snapshot.averageViews) / avgViews) * 100
                 );
@@ -723,6 +736,21 @@ export function ChannelAnalyticsDashboard({
                 );
               })}
             </div>
+
+            <PaginationBar
+              page={pagedVideos.page}
+              totalPages={pagedVideos.totalPages}
+              totalItems={pagedVideos.totalItems}
+              startIndex={pagedVideos.startIndex}
+              endIndex={pagedVideos.endIndex}
+              pageSize={pagedVideos.pageSize}
+              pageSizeOptions={[6, 10, 20]}
+              onPageChange={setCurrentPage}
+              onPageSizeChange={(next) => {
+                setPageSize(next);
+                setCurrentPage(1);
+              }}
+            />
           </section>
           )}
         </>

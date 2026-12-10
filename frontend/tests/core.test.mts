@@ -1,0 +1,321 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { buildPageWindow, paginateItems } from "../src/lib/pagination.ts";
+import {
+  ApiError,
+  api,
+  clearAuthSession,
+  getStoredRefreshToken,
+  getStoredToken,
+  setStoredToken,
+  storeAuthSession,
+} from "../src/lib/api.ts";
+
+function installMockBrowser(initialPath = "/dashboard") {
+  const store = new Map<string, string>();
+  const mockLocation = { pathname: initialPath, href: initialPath };
+  const localStorage = {
+    getItem: (k: string) => (store.has(k) ? store.get(k)! : null),
+    setItem: (k: string, v: string) => {
+      store.set(k, String(v));
+    },
+    removeItem: (k: string) => {
+      store.delete(k);
+    },
+  };
+  (globalThis as Record<string, unknown>).window = {
+    localStorage,
+    location: mockLocation,
+  };
+  return { store, mockLocation };
+}
+
+test("paginateItems slices items, clamps out-of-range pages, and handles empty lists", () => {
+  const empty = paginateItems([], 3, 6);
+  assert.deepEqual(empty, {
+    items: [],
+    page: 1,
+    pageSize: 6,
+    totalItems: 0,
+    totalPages: 1,
+    startIndex: 0,
+    endIndex: 0,
+  });
+
+  const items = Array.from({ length: 14 }, (_, i) => `v-${i + 1}`);
+  const page1 = paginateItems(items, 1, 6);
+  assert.equal(page1.totalPages, 3);
+  assert.equal(page1.startIndex, 1);
+  assert.equal(page1.endIndex, 6);
+  assert.deepEqual(page1.items, ["v-1", "v-2", "v-3", "v-4", "v-5", "v-6"]);
+
+  const clamped = paginateItems(items, 99, 6);
+  assert.equal(clamped.page, 3);
+  assert.equal(clamped.startIndex, 13);
+  assert.equal(clamped.endIndex, 14);
+  assert.deepEqual(clamped.items, ["v-13", "v-14"]);
+});
+
+test("buildPageWindow computes compact page button ranges", () => {
+  assert.deepEqual(buildPageWindow(1, 3), [1, 2, 3]);
+  assert.deepEqual(buildPageWindow(1, 9), [1, 2, 3, 4, 5]);
+  assert.deepEqual(buildPageWindow(5, 9), [3, 4, 5, 6, 7]);
+  assert.deepEqual(buildPageWindow(9, 9), [5, 6, 7, 8, 9]);
+});
+
+test("auth storage helpers store, clear, and read access + refresh tokens", () => {
+  installMockBrowser();
+  assert.equal(getStoredToken(), null);
+
+  setStoredToken("access-1");
+  assert.equal(getStoredToken(), "access-1");
+
+  storeAuthSession({
+    token: "access-2",
+    refreshToken: "refresh-2",
+    tokenType: "Bearer",
+    expiresInMs: 900000,
+    refreshExpiresInMs: 604800000,
+    user: { id: "u1", email: "a@b.com", fullName: "A", createdAt: "2026-12-10T00:00:00Z" },
+  });
+  assert.equal(getStoredToken(), "access-2");
+  assert.equal(getStoredRefreshToken(), "refresh-2");
+
+  clearAuthSession();
+  assert.equal(getStoredToken(), null);
+  assert.equal(getStoredRefreshToken(), null);
+
+  setStoredToken("temp");
+  setStoredToken(null);
+  assert.equal(getStoredToken(), null);
+});
+
+test("api client transparently refreshes expired JWT on 401 and deduplicates concurrent refreshes", async () => {
+  const { mockLocation } = installMockBrowser("/dashboard");
+  storeAuthSession({
+    token: "expired-jwt",
+    refreshToken: "valid-refresh-1",
+    tokenType: "Bearer",
+    expiresInMs: 900000,
+    refreshExpiresInMs: 604800000,
+    user: { id: "u1", email: "a@b.com", fullName: "A", createdAt: "2026-12-10T00:00:00Z" },
+  });
+
+  let refreshCalls = 0;
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+    const url = String(input);
+    if (url.endsWith("/api/auth/refresh")) {
+      refreshCalls++;
+      return new Response(
+        JSON.stringify({
+          token: "fresh-jwt",
+          refreshToken: "valid-refresh-2",
+          tokenType: "Bearer",
+          expiresInMs: 900000,
+          refreshExpiresInMs: 604800000,
+          user: { id: "u1", email: "a@b.com", fullName: "A", createdAt: "2026-12-10T00:00:00Z" },
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    }
+
+    const authHeader = new Headers(init?.headers).get("Authorization");
+    if (authHeader === "Bearer expired-jwt") {
+      return new Response(JSON.stringify({ title: "Unauthorized", detail: "Expired" }), { status: 401 });
+    }
+    if (url.endsWith("/api/channel")) {
+      return new Response(null, { status: 204 });
+    }
+    return new Response(
+      JSON.stringify({ id: "u1", email: "a@b.com", fullName: "A", createdAt: "2026-12-10T00:00:00Z" }),
+      { status: 200, headers: { "Content-Type": "application/json" } }
+    );
+  }) as typeof fetch;
+
+  try {
+    const [me, chan] = await Promise.all([api.me(), api.getMyChannel()]);
+    assert.equal(me.email, "a@b.com");
+    assert.equal(chan, null);
+    assert.equal(refreshCalls, 1);
+    assert.equal(getStoredToken(), "fresh-jwt");
+    assert.equal(getStoredRefreshToken(), "valid-refresh-2");
+    assert.equal(mockLocation.href, "/dashboard");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("api client redirects to login on unrecoverable 401 and surfaces ProblemDetail field errors", async () => {
+  const { mockLocation } = installMockBrowser("/video-analytics");
+  storeAuthSession({
+    token: "expired-jwt",
+    refreshToken: "revoked-refresh",
+    tokenType: "Bearer",
+    expiresInMs: 900000,
+    refreshExpiresInMs: 604800000,
+    user: { id: "u1", email: "a@b.com", fullName: "A", createdAt: "2026-12-10T00:00:00Z" },
+  });
+
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: string | URL | Request) => {
+    const url = String(input);
+    if (url.endsWith("/api/auth/refresh")) {
+      return new Response(JSON.stringify({ title: "Unauthorized" }), { status: 401 });
+    }
+    if (url.endsWith("/api/projects")) {
+      return new Response(
+        JSON.stringify({
+          title: "Validation Error",
+          detail: "Invalid payload",
+          errors: { title: "Title is required" },
+        }),
+        { status: 400 }
+      );
+    }
+    if (url.endsWith("/api/auth/logout")) {
+      return new Response(null, { status: 204 });
+    }
+    return new Response(JSON.stringify({ title: "Unauthorized", detail: "Token expired" }), { status: 401 });
+  }) as typeof fetch;
+
+  try {
+    await assert.rejects(() => api.me(), ApiError);
+    assert.equal(mockLocation.href, "/login?reason=session_expired");
+    assert.equal(getStoredToken(), null);
+
+    await assert.rejects(
+      () => api.createProject({ title: "" }),
+      (err: ApiError) => err.status === 400 && err.message.includes("Title is required")
+    );
+
+    setStoredToken("t");
+    await api.logout();
+    assert.equal(getStoredToken(), null);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("api client exercises all workspace, AI, thumbnail, YouTube Publish, and SSE endpoints", async () => {
+  installMockBrowser("/dashboard");
+  storeAuthSession({
+    token: "valid-jwt",
+    refreshToken: "refresh-token",
+    tokenType: "Bearer",
+    expiresInMs: 900000,
+    refreshExpiresInMs: 604800000,
+    user: { id: "u1", email: "a@b.com", fullName: "A", createdAt: "2026-12-10T00:00:00Z" },
+  });
+
+  const calledUrls: string[] = [];
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: string | URL | Request) => {
+    const url = String(input);
+    calledUrls.push(url);
+    if (url.endsWith("/api/auth/refresh")) {
+      return new Response(
+        JSON.stringify({
+          token: "rotated-jwt",
+          refreshToken: "rotated-refresh",
+          tokenType: "Bearer",
+          expiresInMs: 900000,
+          refreshExpiresInMs: 604800000,
+          user: { id: "u1", email: "a@b.com", fullName: "A", createdAt: "2026-12-10T00:00:00Z" },
+        }),
+        { status: 200 }
+      );
+    }
+    if (url.endsWith("/api/ai/generate/stream")) {
+      const sseBody = [
+        'event: stage\ndata: {"stage":"STAGE:EXTRACTING"}\n\n',
+        'event: stage\ndata: {"stage":"STAGE:DRAFTING"}\n\n',
+        'event: done\ndata: {"cacheHit":true,"run":{"id":"r1","projectId":"p1","parentRunId":null,"runType":"PUBLISHING_KIT","inputPayload":"x","modelUsed":"m","tone":"t","extractedContext":null,"publishingKit":null,"channelAudit":null,"channelSnapshot":null,"promptTokens":1,"outputTokens":1,"totalTokens":2,"latencyMs":10,"estimatedCostUsd":0,"cacheHit":true,"createdAt":"2026-12-10T00:00:00Z"}}\n\n',
+      ].join("");
+      return new Response(sseBody, { status: 200, headers: { "Content-Type": "text/event-stream" } });
+    }
+    if (url.endsWith("/api/projects/p1") || url.endsWith("/api/ai/runs/r1")) {
+      return new Response(null, { status: 204 });
+    }
+    return new Response(JSON.stringify({ ok: true }), { status: 200 });
+  }) as typeof fetch;
+
+  try {
+    await api.health();
+    await api.register({ fullName: "U", email: "u@e.com", password: "password123" });
+    await api.login({ email: "u@e.com", password: "password123" });
+    assert.equal(await api.refreshSession(), true);
+    await api.connectMyChannel({ channelUrl: "@bkshaw1994", notes: "n", tone: "Hype", audience: "Gamers" });
+    await api.getChannelVideo("4OB80xxHKO0");
+    await api.getApiKeyStatus();
+    await api.saveApiKey("AIzaTest1234");
+    await api.deleteApiKey();
+    await api.listProjects();
+    await api.getProject("p1");
+    await api.getDashboardStats();
+    await api.updateProject("p1", { title: "Updated" });
+    await api.deleteProject("p1");
+    await api.listProjectRuns("p1");
+    await api.getChannelAnalytics("p1", "@bkshaw1994");
+    await api.getChannelAnalytics("p1");
+    await api.getAiStatus();
+    await api.generate({ projectId: "p1", mode: "TEXT", rawContent: "sample transcript" });
+
+    const dummyBlob = new Blob(["hello"], { type: "audio/mp3" }) as File;
+    await api.generateWithMedia({
+      projectId: "p1",
+      youtubeUrl: "https://youtu.be/abc123",
+      rawContent: "notes",
+      tone: "Crisp",
+      model: "gemini-4-hydrogen",
+      mediaClip: dummyBlob,
+    });
+
+    const imgBlob = new Blob(["png"], { type: "image/png" }) as File;
+    await api.critiqueThumbnail({
+      projectId: "p1",
+      image: imgBlob,
+      titleCandidates: ["Title 1", "  "],
+      tone: "Hype",
+      model: "gemini-4-hydrogen",
+    });
+
+    await api.regenerateSection("r1", { section: "TITLES", modifier: "PUNCHIER" });
+    await api.deleteRun("r1");
+
+    const stages: string[] = [];
+    let doneRunId = "";
+    await api.streamGenerate(
+      { projectId: "p1", mode: "TEXT", rawContent: "stream test" },
+      {
+        onStage: (s) => stages.push(s),
+        onDone: (run, cacheHit) => {
+          assert.equal(cacheHit, true);
+          doneRunId = run.id;
+        },
+        onError: (msg) => assert.fail(`Unexpected error: ${msg}`),
+      }
+    );
+    assert.deepEqual(stages, ["STAGE:EXTRACTING", "STAGE:DRAFTING"]);
+    assert.equal(doneRunId, "r1");
+
+    await api.getYoutubePublishStatus();
+    await api.saveYoutubeOauthCredentials({ clientId: "cid", clientSecret: "csec" });
+    await api.getYoutubeOauthAuthorizeUrl();
+    await api.disconnectYoutubeOauth();
+    await api.getLiveYoutubeVideo("4OB80xxHKO0");
+    await api.updateYoutubeVideo("4OB80xxHKO0", { title: "T", description: "D", tags: ["ps5"] });
+    await api.uploadYoutubeThumbnail("4OB80xxHKO0", "data:image/png;base64,AA==");
+    await api.rollbackYoutubeRevision("4OB80xxHKO0", "rev-1");
+    await api.listYoutubeRevisions();
+    await api.refreshYoutubeRevisionImpact("rev-1");
+    await api.startAsyncGeneration({ projectId: "p1", mode: "TEXT", rawContent: "async" });
+    await api.getAsyncJobStatus("job-1");
+    await api.recommendThumbnails({ videoId: "4OB80xxHKO0", customFocus: "boss" });
+    await api.generateThumbnailImage({ videoId: "4OB80xxHKO0", prompt: "glowing eye" });
+
+    assert.ok(calledUrls.length >= 30);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
