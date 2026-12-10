@@ -1,0 +1,105 @@
+package ai.studiopulse.backend.controller;
+
+import ai.studiopulse.backend.dto.YoutubePublishDtos.LiveYoutubeVideoResponse;
+import ai.studiopulse.backend.dto.YoutubePublishDtos.OauthUrlResponse;
+import ai.studiopulse.backend.dto.YoutubePublishDtos.SaveYoutubeOauthCredentialsRequest;
+import ai.studiopulse.backend.dto.YoutubePublishDtos.UpdateYoutubeVideoRequest;
+import ai.studiopulse.backend.dto.YoutubePublishDtos.UpdateYoutubeVideoResponse;
+import ai.studiopulse.backend.dto.YoutubePublishDtos.YoutubeConnectionStatusResponse;
+import ai.studiopulse.backend.security.CustomUserDetails;
+import ai.studiopulse.backend.service.YoutubePublishService;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.validation.Valid;
+import lombok.RequiredArgsConstructor;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+
+import java.net.URI;
+
+@RestController
+@RequestMapping("/api/youtube")
+@RequiredArgsConstructor
+@Tag(
+    name = "YouTube Direct Publish (Beta)",
+    description = "Beta YouTube Data API v3 OAuth integration for pushing video title, description, chapters, and tags directly to YouTube"
+)
+public class YoutubePublishController {
+
+    private final YoutubePublishService youtubePublishService;
+
+    @GetMapping("/status")
+    @Operation(summary = "Get the signed-in user's YouTube Direct Publish (Beta) OAuth connection status")
+    public ResponseEntity<YoutubeConnectionStatusResponse> getStatus(
+        @AuthenticationPrincipal CustomUserDetails principal
+    ) {
+        return ResponseEntity.ok(youtubePublishService.getStatus(principal.getId()));
+    }
+
+    @PutMapping("/oauth/credentials")
+    @Operation(summary = "Save encrypted custom Google Cloud OAuth Client ID and Secret for YouTube Direct Publish (Beta)")
+    public ResponseEntity<YoutubeConnectionStatusResponse> saveOauthCredentials(
+        @Valid @RequestBody SaveYoutubeOauthCredentialsRequest request,
+        @AuthenticationPrincipal CustomUserDetails principal
+    ) {
+        return ResponseEntity.ok(youtubePublishService.saveOauthCredentials(principal.getId(), request));
+    }
+
+    @PostMapping("/oauth/authorize-url")
+    @Operation(summary = "Generate a Google OAuth 2.0 consent URL for YouTube Direct Publish (Beta)")
+    public ResponseEntity<OauthUrlResponse> createAuthorizeUrl(
+        @AuthenticationPrincipal CustomUserDetails principal
+    ) {
+        return ResponseEntity.ok(youtubePublishService.createAuthorizeUrl(principal.getId()));
+    }
+
+    @GetMapping("/oauth/callback")
+    @Operation(summary = "Handle Google OAuth 2.0 callback, encrypt tokens, and redirect back to the Beta tab")
+    public ResponseEntity<Void> handleOauthCallback(
+        @RequestParam(value = "code", required = false) String code,
+        @RequestParam(value = "state", required = false) String state,
+        @RequestParam(value = "error", required = false) String error
+    ) {
+        String redirectUrl = youtubePublishService.handleOauthCallback(code, state, error);
+        return ResponseEntity.status(HttpStatus.FOUND)
+            .location(URI.create(redirectUrl))
+            .build();
+    }
+
+    @DeleteMapping("/oauth")
+    @Operation(summary = "Disconnect YouTube OAuth and wipe stored credentials")
+    public ResponseEntity<YoutubeConnectionStatusResponse> disconnect(
+        @AuthenticationPrincipal CustomUserDetails principal
+    ) {
+        return ResponseEntity.ok(youtubePublishService.disconnect(principal.getId()));
+    }
+
+    @GetMapping("/videos/{videoId}/live")
+    @Operation(summary = "Fetch live video snippet metadata directly from YouTube Data API v3 (Beta)")
+    public ResponseEntity<LiveYoutubeVideoResponse> getLiveVideoSnippet(
+        @PathVariable String videoId,
+        @AuthenticationPrincipal CustomUserDetails principal
+    ) {
+        return ResponseEntity.ok(youtubePublishService.fetchLiveVideoSnippet(videoId, principal.getId()));
+    }
+
+    @PutMapping("/videos/{videoId}")
+    @Operation(summary = "Directly update a YouTube video's title, description, and tags via YouTube Data API v3 (Beta)")
+    public ResponseEntity<UpdateYoutubeVideoResponse> updateVideo(
+        @PathVariable String videoId,
+        @Valid @RequestBody UpdateYoutubeVideoRequest request,
+        @AuthenticationPrincipal CustomUserDetails principal
+    ) {
+        return ResponseEntity.ok(youtubePublishService.updateYoutubeVideo(videoId, request, principal.getId()));
+    }
+}

@@ -1,0 +1,308 @@
+export type SourceType = "TEXT" | "YOUTUBE_URL" | "CHANNEL_AUDIT" | "THUMBNAIL";
+export type GenerationRunType =
+  | "PUBLISHING_KIT"
+  | "YOUTUBE_URL"
+  | "CHANNEL_AUDIT"
+  | "THUMBNAIL_CRITIQUE"
+  | "SECTION_REGEN"
+  | "TAG_EXTRACTION";
+
+export type SectionType = "TITLES" | "DESCRIPTION" | "SHORTS" | "HOOKS";
+export type ModifierType = "DEFAULT" | "PUNCHIER" | "SHORTER" | "MORE_TECHNICAL";
+
+export interface UserSummary {
+  id: string;
+  email: string;
+  fullName: string;
+  createdAt: string;
+}
+
+export interface AuthResponse {
+  token: string;
+  tokenType: string;
+  expiresInMs: number;
+  user: UserSummary;
+}
+
+export interface ApiKeyStatusResponse {
+  hasByokKey: boolean;
+  maskedKey: string | null;
+  serverFallbackAvailable: boolean;
+  dailyFreeRunsUsed: number;
+  dailyFreeRunsLimit: number;
+  quotaResetDate: string;
+}
+
+export interface ProjectResponse {
+  id: string;
+  title: string;
+  description: string | null;
+  sourceType: SourceType;
+  youtubeUrl: string | null;
+  defaultTone: string;
+  defaultAudience: string;
+  generationCount: number;
+  totalTokensUsed: number;
+  totalEstimatedCostUsd: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface DashboardStatsResponse {
+  totalProjects: number;
+  totalGenerations: number;
+  totalTokensUsed: number;
+  totalEstimatedCostUsd: number;
+  cacheHits: number;
+  cacheHitRatePercent: number;
+}
+
+export interface ExtractedContextDto {
+  coreTopic: string;
+  keyFacts: string[];
+  entities: string[];
+  rawTimestamps: string[];
+}
+
+export interface RankedTitleDto {
+  title: string;
+  retentionScore: number;
+  rationale: string;
+}
+
+export interface ChapterItemDto {
+  timestamp: string;
+  title: string;
+  summary: string;
+}
+
+export interface ShortsClipDto {
+  timeRange: string;
+  title: string;
+  hookLine: string;
+  verticalCropNotes: string;
+  onScreenText: string;
+}
+
+export interface SocialHookDto {
+  platform: string;
+  hook: string;
+  cta: string;
+}
+
+export interface ThumbnailCritiqueDto {
+  mobileLegibilityScore: number;
+  visualClutterScore: number;
+  focalContrastScore: number;
+  curiosityGapScore: number;
+  overallScore: number;
+  redundantTextWarnings: string[];
+  recommendations: string[];
+  summary: string;
+}
+
+export interface TitleUpgradeDto {
+  currentTitle: string;
+  upgradedTitle: string;
+  reason: string;
+}
+
+export interface InteractionBoosterDto {
+  tactic: string;
+  templateOrExample: string;
+  expectedImpact: string;
+}
+
+export interface ChannelProfileUpdatesDto {
+  suggestedBannerTagline: string;
+  updatedAboutBio: string;
+  channelKeywords: string[];
+  recommendedCadence: string;
+}
+
+export interface VideoIdeaDto {
+  title: string;
+  hook: string;
+  format: string;
+  whyItEngages: string;
+}
+
+export interface GrowthPlaybookDto {
+  increaseViewsIdeas: string[];
+  increaseLikesIdeas: string[];
+  increaseSubscribersIdeas: string[];
+}
+
+export interface ChannelVideoDto {
+  videoId: string;
+  title: string;
+  url: string;
+  thumbnailUrl: string;
+  publishedAt: string;
+  views: number;
+  ratingAverage: number;
+  ratingCount: number;
+  descriptionSnippet: string;
+  shortVideo: boolean;
+  titleLength: number;
+}
+
+export interface ChannelSnapshotDto {
+  channelId: string | null;
+  channelTitle: string;
+  channelUrl: string;
+  avatarUrl: string | null;
+  subscriberText: string | null;
+  channelDescription: string | null;
+  videoCount: number;
+  totalViews: number;
+  averageViews: number;
+  medianViews: number;
+  maxViews: number;
+  topVideoTitle: string;
+  averageDaysBetweenUploads: number;
+  shortsCount: number;
+  longFormCount: number;
+  videos: ChannelVideoDto[];
+}
+
+export interface ChannelAuditDto {
+  channelName: string;
+  detectedNiche: string;
+  overallHealthScore: number;
+  engagementScore: number;
+  packagingScore: number;
+  consistencyScore: number;
+  whatIsWorking: string[];
+  criticalGaps: string[];
+  titleUpgrades: TitleUpgradeDto[];
+  interactionBoosters: InteractionBoosterDto[];
+  profileUpdates: ChannelProfileUpdatesDto;
+  nextVideoIdeas: VideoIdeaDto[];
+  growthPlaybook?: GrowthPlaybookDto | null;
+  executiveSummary: string;
+}
+
+export interface PublishingKitDto {
+  seoTitles: RankedTitleDto[];
+  seoDescription: string;
+  chapters: ChapterItemDto[];
+  shortsClips: ShortsClipDto[];
+  tags: string[];
+  socialHooks: SocialHookDto[];
+  primaryCategory: string;
+  targetKeywords: string[];
+  criticSummary: string;
+  thumbnailCritique: ThumbnailCritiqueDto | null;
+}
+
+export interface GenerationRunResponse {
+  id: string;
+  projectId: string;
+  parentRunId: string | null;
+  runType: GenerationRunType;
+  inputPayload: string;
+  modelUsed: string;
+  tone: string | null;
+  extractedContext: ExtractedContextDto | null;
+  publishingKit: PublishingKitDto | null;
+  channelAudit: ChannelAuditDto | null;
+  channelSnapshot: ChannelSnapshotDto | null;
+  promptTokens: number;
+  outputTokens: number;
+  totalTokens: number;
+  latencyMs: number;
+  estimatedCostUsd: number;
+  cacheHit: boolean;
+  createdAt: string;
+}
+
+export interface ModelOption {
+  id: string;
+  label: string;
+  tier: string;
+  description: string;
+}
+
+export interface AiStatusResponse {
+  configured: boolean;
+  primaryModel: string;
+  fastModel: string;
+  models: ModelOption[];
+}
+
+export interface YoutubeConnectionStatusResponse {
+  connected: boolean;
+  oauthConfigured: boolean;
+  hasCustomClientCredentials: boolean;
+  customClientIdMasked: string | null;
+  connectedChannelTitle: string | null;
+  redirectUri: string;
+}
+
+export interface OauthUrlResponse {
+  authorizeUrl: string;
+}
+
+export interface LiveYoutubeVideoResponse {
+  videoId: string;
+  title: string;
+  description: string;
+  tags: string[];
+  categoryId: string;
+  defaultLanguage: string | null;
+  privacyStatus: string;
+}
+
+export interface UpdateYoutubeVideoResponse {
+  videoId: string;
+  title: string;
+  description: string;
+  tags: string[];
+  categoryId: string;
+  updatedAt: string;
+  youtubeStudioUrl: string;
+  watchUrl: string;
+}
+
+export interface ThumbnailConceptDto {
+  conceptName: string;
+  overlayText: string;
+  badgeText: string;
+  focalSubject: string;
+  colorPaletteHex: string;
+  accentColorHex: string;
+  compositionGuide: string;
+  engagementRationale: string;
+  imagePrompt: string;
+}
+
+export interface ThumbnailRecommendationResponse {
+  videoId: string;
+  videoTitle: string;
+  currentThumbnailUrl: string;
+  analyzedWithVision: boolean;
+  overallScore: number;
+  mobileLegibilityScore: number;
+  visualClutterScore: number;
+  focalContrastScore: number;
+  curiosityGapScore: number;
+  redundantTextWarnings: string[];
+  updateRecommendations: string[];
+  engagementBoosters: string[];
+  summary: string;
+  concepts: ThumbnailConceptDto[];
+  modelUsed: string;
+  latencyMs: number;
+}
+
+export interface GeneratedThumbnailImageResponse {
+  videoId: string;
+  imageDataUrl: string;
+  mimeType: string;
+  width: number;
+  height: number;
+  generatorEngine: string;
+  modelUsed: string;
+  note: string;
+}

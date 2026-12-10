@@ -1,0 +1,10 @@
+.env
+backend/.env
+frontend/.env.local
+backend/target/
+frontend/node_modules/
+frontend/.next/
+frontend/tsconfig.tsbuildinfo
+*.tsbuildinfo
+*.log
+.DS_Store

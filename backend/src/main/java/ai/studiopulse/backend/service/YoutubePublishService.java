@@ -1,0 +1,728 @@
+package ai.studiopulse.backend.service;
+
+import ai.studiopulse.backend.config.AppProperties;
+import ai.studiopulse.backend.dto.YoutubePublishDtos.LiveYoutubeVideoResponse;
+import ai.studiopulse.backend.dto.YoutubePublishDtos.OauthUrlResponse;
+import ai.studiopulse.backend.dto.YoutubePublishDtos.SaveYoutubeOauthCredentialsRequest;
+import ai.studiopulse.backend.dto.YoutubePublishDtos.UpdateYoutubeVideoRequest;
+import ai.studiopulse.backend.dto.YoutubePublishDtos.UpdateYoutubeVideoResponse;
+import ai.studiopulse.backend.dto.YoutubePublishDtos.YoutubeConnectionStatusResponse;
+import ai.studiopulse.backend.entity.User;
+import ai.studiopulse.backend.exception.AiServiceException;
+import ai.studiopulse.backend.exception.BadRequestException;
+import ai.studiopulse.backend.exception.ResourceNotFoundException;
+import ai.studiopulse.backend.repository.UserRepository;
+import ai.studiopulse.backend.service.ApiKeyEncryptionService.EncryptedPayload;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.net.URI;
+import java.net.URLEncoder;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+
+@Slf4j
+@Service
+public class YoutubePublishService {
+
+    private static final String OAUTH_STATE_PREFIX = "youtube:oauth:state:";
+    private static final Duration STATE_TTL = Duration.ofMinutes(10);
+    private static final String GOOGLE_AUTH_ENDPOINT = "https://accounts.google.com/o/oauth2/v2/auth";
+    private static final String GOOGLE_TOKEN_ENDPOINT = "https://oauth2.googleapis.com/token";
+    private static final String YOUTUBE_CHANNELS_ENDPOINT = "https://www.googleapis.com/youtube/v3/channels";
+    private static final String YOUTUBE_VIDEOS_ENDPOINT = "https://www.googleapis.com/youtube/v3/videos";
+    private static final String YOUTUBE_FORCE_SSL_SCOPE = "https://www.googleapis.com/auth/youtube.force-ssl";
+
+    private final UserRepository userRepository;
+    private final ApiKeyEncryptionService encryptionService;
+    private final AppProperties appProperties;
+    private final ObjectMapper objectMapper;
+    private final StringRedisTemplate redisTemplate;
+    private final HttpTransport httpTransport;
+
+    private final Map<String, LocalStateEntry> localStateFallback = new ConcurrentHashMap<>();
+
+    public interface HttpTransport {
+        TransportResponse execute(HttpRequest request);
+    }
+
+    public record TransportResponse(int statusCode, String body) {}
+
+    record StoredYoutubeOauth(
+        String clientId,
+        String clientSecret,
+        String refreshToken,
+        String accessToken,
+        Instant expiresAt,
+        String channelId,
+        String channelTitle
+    ) {}
+
+    private record OauthClientPair(String clientId, String clientSecret) {}
+    private record LocalStateEntry(UUID userId, Instant expiresAt) {}
+
+    @Autowired
+    public YoutubePublishService(
+        UserRepository userRepository,
+        ApiKeyEncryptionService encryptionService,
+        AppProperties appProperties,
+        ObjectMapper objectMapper,
+        StringRedisTemplate redisTemplate
+    ) {
+        this(userRepository, encryptionService, appProperties, objectMapper, redisTemplate, null);
+    }
+
+    YoutubePublishService(
+        UserRepository userRepository,
+        ApiKeyEncryptionService encryptionService,
+        AppProperties appProperties,
+        ObjectMapper objectMapper,
+        StringRedisTemplate redisTemplate,
+        HttpTransport customTransport
+    ) {
+        this.userRepository = userRepository;
+        this.encryptionService = encryptionService;
+        this.appProperties = appProperties;
+        this.objectMapper = objectMapper;
+        this.redisTemplate = redisTemplate;
+        this.httpTransport = customTransport != null ? customTransport : new JavaHttpTransport();
+    }
+
+    @Transactional(readOnly = true)
+    public YoutubeConnectionStatusResponse getStatus(UUID userId) {
+        User user = findUser(userId);
+        StoredYoutubeOauth stored = decryptOauth(user);
+        boolean hasCustomClient = stored != null && hasText(stored.clientId()) && hasText(stored.clientSecret());
+        boolean oauthConfigured = hasCustomClient || hasServerOauthCredentials();
+        boolean connected = stored != null && hasText(stored.refreshToken());
+
+        String maskedClientId = hasCustomClient ? maskClientId(stored.clientId()) : null;
+        return new YoutubeConnectionStatusResponse(
+            connected,
+            oauthConfigured,
+            hasCustomClient,
+            maskedClientId,
+            user.getYoutubeOauthChannelTitle(),
+            getRedirectUri()
+        );
+    }
+
+    @Transactional
+    public YoutubeConnectionStatusResponse saveOauthCredentials(
+        UUID userId,
+        SaveYoutubeOauthCredentialsRequest request
+    ) {
+        User user = findUser(userId);
+        StoredYoutubeOauth existing = decryptOauth(user);
+
+        StoredYoutubeOauth updated = new StoredYoutubeOauth(
+            request.clientId().trim(),
+            request.clientSecret().trim(),
+            existing != null ? existing.refreshToken() : null,
+            existing != null ? existing.accessToken() : null,
+            existing != null ? existing.expiresAt() : null,
+            existing != null ? existing.channelId() : null,
+            existing != null ? existing.channelTitle() : user.getYoutubeOauthChannelTitle()
+        );
+        saveEncryptedOauth(user, updated);
+        userRepository.save(user);
+        log.info("Saved encrypted custom YouTube OAuth client credentials for user {}", userId);
+        return getStatus(userId);
+    }
+
+    @Transactional
+    public YoutubeConnectionStatusResponse disconnect(UUID userId) {
+        User user = findUser(userId);
+        user.setEncryptedYoutubeOauth(null);
+        user.setYoutubeOauthIv(null);
+        user.setYoutubeOauthChannelTitle(null);
+        userRepository.save(user);
+        log.info("Disconnected YouTube OAuth credentials for user {}", userId);
+        return getStatus(userId);
+    }
+
+    @Transactional(readOnly = true)
+    public OauthUrlResponse createAuthorizeUrl(UUID userId) {
+        User user = findUser(userId);
+        StoredYoutubeOauth stored = decryptOauth(user);
+        OauthClientPair clientPair = resolveOauthClient(stored);
+
+        String state = UUID.randomUUID().toString();
+        storeOauthState(state, userId);
+
+        String url = GOOGLE_AUTH_ENDPOINT
+            + "?client_id=" + urlEncode(clientPair.clientId())
+            + "&redirect_uri=" + urlEncode(getRedirectUri())
+            + "&response_type=code"
+            + "&scope=" + urlEncode(YOUTUBE_FORCE_SSL_SCOPE)
+            + "&access_type=offline"
+            + "&prompt=consent"
+            + "&include_granted_scopes=true"
+            + "&state=" + urlEncode(state);
+
+        return new OauthUrlResponse(url);
+    }
+
+    @Transactional
+    public String handleOauthCallback(String code, String state, String errorParam) {
+        String frontendBase = getFrontendBaseUrl();
+        if (hasText(errorParam)) {
+            return frontendBase + "/youtube-publish?oauthError=" + urlEncode("Google OAuth declined: " + errorParam);
+        }
+        if (!hasText(code) || !hasText(state)) {
+            return frontendBase + "/youtube-publish?oauthError=" + urlEncode("Missing OAuth code or state parameter.");
+        }
+
+        UUID userId = consumeOauthState(state.trim());
+        if (userId == null) {
+            return frontendBase + "/youtube-publish?oauthError=" + urlEncode("OAuth session expired. Please try connecting again.");
+        }
+
+        try {
+            User user = findUser(userId);
+            StoredYoutubeOauth existing = decryptOauth(user);
+            OauthClientPair clientPair = resolveOauthClient(existing);
+
+            String formBody = "code=" + urlEncode(code.trim())
+                + "&client_id=" + urlEncode(clientPair.clientId())
+                + "&client_secret=" + urlEncode(clientPair.clientSecret())
+                + "&redirect_uri=" + urlEncode(getRedirectUri())
+                + "&grant_type=authorization_code";
+
+            HttpRequest tokenRequest = HttpRequest.newBuilder()
+                .uri(URI.create(GOOGLE_TOKEN_ENDPOINT))
+                .header("Content-Type", "application/x-www-form-urlencoded")
+                .timeout(Duration.ofSeconds(15))
+                .POST(HttpRequest.BodyPublishers.ofString(formBody))
+                .build();
+
+            TransportResponse tokenRes = httpTransport.execute(tokenRequest);
+            if (tokenRes.statusCode() < 200 || tokenRes.statusCode() >= 300) {
+                return frontendBase + "/youtube-publish?oauthError=" + urlEncode(
+                    "Token exchange failed: " + extractGoogleError(tokenRes.body())
+                );
+            }
+
+            JsonNode tokenJson = parseJson(tokenRes.body(), "Google token response");
+            String accessToken = tokenJson.path("access_token").asText("");
+            String refreshToken = tokenJson.path("refresh_token").asText("");
+            long expiresIn = tokenJson.path("expires_in").asLong(3500L);
+
+            if (!hasText(refreshToken) && existing != null && hasText(existing.refreshToken())) {
+                refreshToken = existing.refreshToken();
+            }
+            if (!hasText(accessToken)) {
+                return frontendBase + "/youtube-publish?oauthError=" + urlEncode("Google did not return an access token.");
+            }
+            if (!hasText(refreshToken)) {
+                return frontendBase + "/youtube-publish?oauthError=" + urlEncode(
+                    "Google did not return a refresh token. Revoke app access in your Google Account permissions and reconnect."
+                );
+            }
+
+            ChannelIdentity identity = fetchMineChannelIdentity(accessToken);
+            Instant expiresAt = Instant.now().plusSeconds(Math.max(60L, expiresIn - 60L));
+
+            StoredYoutubeOauth updated = new StoredYoutubeOauth(
+                existing != null ? existing.clientId() : null,
+                existing != null ? existing.clientSecret() : null,
+                refreshToken,
+                accessToken,
+                expiresAt,
+                identity.channelId(),
+                identity.channelTitle()
+            );
+            user.setYoutubeOauthChannelTitle(identity.channelTitle());
+            saveEncryptedOauth(user, updated);
+            userRepository.save(user);
+
+            log.info("Connected YouTube OAuth channel '{}' for user {}", identity.channelTitle(), userId);
+            return frontendBase + "/youtube-publish?connected=1";
+        } catch (Exception ex) {
+            log.warn("YouTube OAuth callback failed: {}", ex.getMessage(), ex);
+            return frontendBase + "/youtube-publish?oauthError=" + urlEncode(ex.getMessage());
+        }
+    }
+
+    @Transactional
+    public LiveYoutubeVideoResponse fetchLiveVideoSnippet(String videoId, UUID userId) {
+        validateVideoId(videoId);
+        User user = findUser(userId);
+        StoredYoutubeOauth oauth = ensureValidAccessToken(user);
+        return queryVideoSnippet(videoId.trim(), oauth.accessToken());
+    }
+
+    @Transactional
+    public UpdateYoutubeVideoResponse updateYoutubeVideo(
+        String videoId,
+        UpdateYoutubeVideoRequest request,
+        UUID userId
+    ) {
+        validateVideoId(videoId);
+        String cleanVideoId = videoId.trim();
+
+        User user = findUser(userId);
+        StoredYoutubeOauth oauth = ensureValidAccessToken(user);
+
+        // Fetch existing snippet so required YouTube fields like categoryId & defaultLanguage are preserved
+        LiveYoutubeVideoResponse current = queryVideoSnippet(cleanVideoId, oauth.accessToken());
+        String resolvedCategoryId = hasText(request.categoryId())
+            ? request.categoryId().trim()
+            : (hasText(current.categoryId()) ? current.categoryId() : "20");
+
+        String cleanTitle = request.title().trim();
+        if (cleanTitle.length() > 100) {
+            cleanTitle = cleanTitle.substring(0, 100);
+        }
+
+        String cleanDescription = request.description() != null ? request.description().trim() : "";
+        if (cleanDescription.length() > 5000) {
+            cleanDescription = cleanDescription.substring(0, 5000);
+        }
+
+        List<String> sanitizedTags = sanitizeTags(request.tags());
+        Map<String, Object> body = buildUpdatePayload(
+            cleanVideoId,
+            cleanTitle,
+            cleanDescription,
+            sanitizedTags,
+            resolvedCategoryId,
+            current.defaultLanguage()
+        );
+
+        String jsonBody = writeJson(body);
+        HttpRequest putRequest = HttpRequest.newBuilder()
+            .uri(URI.create(YOUTUBE_VIDEOS_ENDPOINT + "?part=snippet"))
+            .header("Authorization", "Bearer " + oauth.accessToken())
+            .header("Content-Type", "application/json")
+            .timeout(Duration.ofSeconds(15))
+            .PUT(HttpRequest.BodyPublishers.ofString(jsonBody))
+            .build();
+
+        TransportResponse response = httpTransport.execute(putRequest);
+        if (response.statusCode() < 200 || response.statusCode() >= 300) {
+            throw new AiServiceException(
+                HttpStatus.BAD_GATEWAY,
+                "YouTube Update Failed",
+                "YouTube API rejected the update (" + response.statusCode() + "): " + extractGoogleError(response.body())
+            );
+        }
+
+        JsonNode updatedRoot = parseJson(response.body(), "YouTube videos.update response");
+        JsonNode snippet = updatedRoot.path("snippet");
+        List<String> returnedTags = readStringArray(snippet.path("tags"));
+
+        log.info("Updated live YouTube video {} for user {} via Direct Publish Beta", cleanVideoId, userId);
+
+        return new UpdateYoutubeVideoResponse(
+            updatedRoot.path("id").asText(cleanVideoId),
+            snippet.path("title").asText(cleanTitle),
+            snippet.path("description").asText(cleanDescription),
+            returnedTags.isEmpty() ? sanitizedTags : returnedTags,
+            snippet.path("categoryId").asText(resolvedCategoryId),
+            Instant.now(),
+            "https://studio.youtube.com/video/" + cleanVideoId + "/edit",
+            "https://www.youtube.com/watch?v=" + cleanVideoId
+        );
+    }
+
+    static List<String> sanitizeTags(List<String> rawTags) {
+        if (rawTags == null || rawTags.isEmpty()) {
+            return List.of();
+        }
+        Set<String> seenLower = new LinkedHashSet<>();
+        List<String> cleaned = new ArrayList<>();
+        int totalChars = 0;
+
+        for (String tag : rawTags) {
+            if (tag == null) continue;
+            String normalized = tag.trim().replaceAll("^#+", "").replaceAll("[<>]", "");
+            if (normalized.isBlank()) continue;
+            if (normalized.length() > 60) {
+                normalized = normalized.substring(0, 60).trim();
+            }
+            String key = normalized.toLowerCase(Locale.ROOT);
+            if (seenLower.contains(key)) continue;
+
+            // YouTube counts quotes/commas toward the 500-char tags limit; keep <= 470 chars safely
+            int projected = totalChars + (cleaned.isEmpty() ? 0 : 1) + normalized.length();
+            if (projected > 470) break;
+
+            seenLower.add(key);
+            cleaned.add(normalized);
+            totalChars = projected;
+        }
+        return cleaned;
+    }
+
+    static Map<String, Object> buildUpdatePayload(
+        String videoId,
+        String title,
+        String description,
+        List<String> tags,
+        String categoryId,
+        String defaultLanguage
+    ) {
+        Map<String, Object> snippet = new LinkedHashMap<>();
+        snippet.put("title", title);
+        snippet.put("description", description);
+        snippet.put("categoryId", categoryId);
+        if (tags != null && !tags.isEmpty()) {
+            snippet.put("tags", tags);
+        }
+        if (hasText(defaultLanguage)) {
+            snippet.put("defaultLanguage", defaultLanguage.trim());
+        }
+
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("id", videoId);
+        payload.put("snippet", snippet);
+        return payload;
+    }
+
+    private LiveYoutubeVideoResponse queryVideoSnippet(String videoId, String accessToken) {
+        String url = YOUTUBE_VIDEOS_ENDPOINT
+            + "?part=snippet,status&id=" + urlEncode(videoId);
+
+        HttpRequest getRequest = HttpRequest.newBuilder()
+            .uri(URI.create(url))
+            .header("Authorization", "Bearer " + accessToken)
+            .timeout(Duration.ofSeconds(12))
+            .GET()
+            .build();
+
+        TransportResponse response = httpTransport.execute(getRequest);
+        if (response.statusCode() < 200 || response.statusCode() >= 300) {
+            throw new AiServiceException(
+                HttpStatus.BAD_GATEWAY,
+                "YouTube Fetch Failed",
+                "Failed to fetch live YouTube video details (" + response.statusCode() + "): " + extractGoogleError(response.body())
+            );
+        }
+
+        JsonNode root = parseJson(response.body(), "YouTube videos.list response");
+        JsonNode items = root.path("items");
+        if (!items.isArray() || items.isEmpty()) {
+            throw new ResourceNotFoundException("Video ID '" + videoId + "' was not found on YouTube.");
+        }
+
+        JsonNode item = items.get(0);
+        JsonNode snippet = item.path("snippet");
+        JsonNode status = item.path("status");
+
+        return new LiveYoutubeVideoResponse(
+            item.path("id").asText(videoId),
+            snippet.path("title").asText(""),
+            snippet.path("description").asText(""),
+            readStringArray(snippet.path("tags")),
+            snippet.path("categoryId").asText("20"),
+            snippet.path("defaultLanguage").asText(null),
+            status.path("privacyStatus").asText("unknown")
+        );
+    }
+
+    private StoredYoutubeOauth ensureValidAccessToken(User user) {
+        StoredYoutubeOauth stored = decryptOauth(user);
+        if (stored == null || !hasText(stored.refreshToken())) {
+            throw new BadRequestException(
+                "YouTube account is not connected yet. Connect your YouTube channel via OAuth in the Direct Publish (Beta) tab first."
+            );
+        }
+
+        if (hasText(stored.accessToken())
+            && stored.expiresAt() != null
+            && stored.expiresAt().isAfter(Instant.now().plusSeconds(30))) {
+            return stored;
+        }
+
+        OauthClientPair clientPair = resolveOauthClient(stored);
+        String formBody = "client_id=" + urlEncode(clientPair.clientId())
+            + "&client_secret=" + urlEncode(clientPair.clientSecret())
+            + "&refresh_token=" + urlEncode(stored.refreshToken())
+            + "&grant_type=refresh_token";
+
+        HttpRequest refreshRequest = HttpRequest.newBuilder()
+            .uri(URI.create(GOOGLE_TOKEN_ENDPOINT))
+            .header("Content-Type", "application/x-www-form-urlencoded")
+            .timeout(Duration.ofSeconds(12))
+            .POST(HttpRequest.BodyPublishers.ofString(formBody))
+            .build();
+
+        TransportResponse refreshResponse = httpTransport.execute(refreshRequest);
+        if (refreshResponse.statusCode() < 200 || refreshResponse.statusCode() >= 300) {
+            throw new AiServiceException(
+                HttpStatus.BAD_GATEWAY,
+                "YouTube Session Expired",
+                "Unable to refresh your Google OAuth token (" + extractGoogleError(refreshResponse.body()) + "). Please reconnect YouTube."
+            );
+        }
+
+        JsonNode json = parseJson(refreshResponse.body(), "Google token refresh response");
+        String newAccessToken = json.path("access_token").asText("");
+        long expiresIn = json.path("expires_in").asLong(3500L);
+        if (!hasText(newAccessToken)) {
+            throw new AiServiceException(
+                HttpStatus.BAD_GATEWAY,
+                "YouTube Session Expired",
+                "Google did not return a refreshed access token. Please reconnect YouTube."
+            );
+        }
+
+        StoredYoutubeOauth refreshed = new StoredYoutubeOauth(
+            stored.clientId(),
+            stored.clientSecret(),
+            stored.refreshToken(),
+            newAccessToken,
+            Instant.now().plusSeconds(Math.max(60L, expiresIn - 60L)),
+            stored.channelId(),
+            stored.channelTitle()
+        );
+        saveEncryptedOauth(user, refreshed);
+        userRepository.save(user);
+        return refreshed;
+    }
+
+    private record ChannelIdentity(String channelId, String channelTitle) {}
+
+    private ChannelIdentity fetchMineChannelIdentity(String accessToken) {
+        try {
+            HttpRequest request = HttpRequest.newBuilder()
+                .uri(URI.create(YOUTUBE_CHANNELS_ENDPOINT + "?part=snippet&mine=true"))
+                .header("Authorization", "Bearer " + accessToken)
+                .timeout(Duration.ofSeconds(10))
+                .GET()
+                .build();
+
+            TransportResponse response = httpTransport.execute(request);
+            if (response.statusCode() >= 200 && response.statusCode() < 300) {
+                JsonNode root = parseJson(response.body(), "YouTube channels.list response");
+                JsonNode items = root.path("items");
+                if (items.isArray() && !items.isEmpty()) {
+                    JsonNode first = items.get(0);
+                    return new ChannelIdentity(
+                        first.path("id").asText(null),
+                        first.path("snippet").path("title").asText("Connected YouTube Channel")
+                    );
+                }
+            }
+        } catch (Exception ex) {
+            log.debug("Unable to resolve YouTube channel title on callback: {}", ex.getMessage());
+        }
+        return new ChannelIdentity(null, "Connected YouTube Channel");
+    }
+
+    private OauthClientPair resolveOauthClient(StoredYoutubeOauth stored) {
+        if (stored != null && hasText(stored.clientId()) && hasText(stored.clientSecret())) {
+            return new OauthClientPair(stored.clientId().trim(), stored.clientSecret().trim());
+        }
+        if (hasServerOauthCredentials()) {
+            return new OauthClientPair(
+                appProperties.getYoutubeOauth().getClientId().trim(),
+                appProperties.getYoutubeOauth().getClientSecret().trim()
+            );
+        }
+        throw new BadRequestException(
+            "Google OAuth Client ID and Client Secret are not configured yet. Add your Google Cloud OAuth credentials in the Direct Publish (Beta) tab."
+        );
+    }
+
+    private boolean hasServerOauthCredentials() {
+        return appProperties.getYoutubeOauth() != null
+            && hasText(appProperties.getYoutubeOauth().getClientId())
+            && hasText(appProperties.getYoutubeOauth().getClientSecret());
+    }
+
+    private String getRedirectUri() {
+        return appProperties.getYoutubeOauth() != null && hasText(appProperties.getYoutubeOauth().getRedirectUri())
+            ? appProperties.getYoutubeOauth().getRedirectUri().trim()
+            : "http://localhost:8080/api/youtube/oauth/callback";
+    }
+
+    private String getFrontendBaseUrl() {
+        String raw = appProperties.getYoutubeOauth() != null && hasText(appProperties.getYoutubeOauth().getFrontendUrl())
+            ? appProperties.getYoutubeOauth().getFrontendUrl().trim()
+            : "http://localhost:3000";
+        return raw.replaceAll("/+$", "");
+    }
+
+    private void storeOauthState(String state, UUID userId) {
+        boolean savedInRedis = false;
+        if (redisTemplate != null) {
+            try {
+                redisTemplate.opsForValue().set(OAUTH_STATE_PREFIX + state, userId.toString(), STATE_TTL);
+                savedInRedis = true;
+            } catch (Exception ex) {
+                log.warn("Redis unavailable for YouTube OAuth state, using local fallback: {}", ex.getMessage());
+            }
+        }
+        if (!savedInRedis) {
+            localStateFallback.put(state, new LocalStateEntry(userId, Instant.now().plus(STATE_TTL)));
+        }
+    }
+
+    private UUID consumeOauthState(String state) {
+        if (redisTemplate != null) {
+            try {
+                String key = OAUTH_STATE_PREFIX + state;
+                String raw = redisTemplate.opsForValue().getAndDelete(key);
+                if (hasText(raw)) {
+                    return UUID.fromString(raw);
+                }
+            } catch (Exception ex) {
+                log.warn("Redis state lookup failed, checking local fallback: {}", ex.getMessage());
+            }
+        }
+        LocalStateEntry local = localStateFallback.remove(state);
+        if (local != null && local.expiresAt().isAfter(Instant.now())) {
+            return local.userId();
+        }
+        return null;
+    }
+
+    private StoredYoutubeOauth decryptOauth(User user) {
+        if (!hasText(user.getEncryptedYoutubeOauth()) || !hasText(user.getYoutubeOauthIv())) {
+            return null;
+        }
+        String json = encryptionService.decrypt(user.getEncryptedYoutubeOauth(), user.getYoutubeOauthIv());
+        return parseJson(json, StoredYoutubeOauth.class);
+    }
+
+    private void saveEncryptedOauth(User user, StoredYoutubeOauth oauth) {
+        EncryptedPayload payload = encryptionService.encrypt(writeJson(oauth));
+        user.setEncryptedYoutubeOauth(payload.cipherText());
+        user.setYoutubeOauthIv(payload.iv());
+    }
+
+    private User findUser(UUID userId) {
+        return userRepository.findById(userId)
+            .orElseThrow(() -> new ResourceNotFoundException("User account not found"));
+    }
+
+    private JsonNode parseJson(String body, String context) {
+        try {
+            return objectMapper.readTree(body);
+        } catch (JsonProcessingException ex) {
+            throw new AiServiceException(
+                HttpStatus.BAD_GATEWAY,
+                "Invalid Upstream JSON",
+                "Failed to parse " + context,
+                ex
+            );
+        }
+    }
+
+    private <T> T parseJson(String body, Class<T> type) {
+        try {
+            return objectMapper.readValue(body, type);
+        } catch (JsonProcessingException ex) {
+            throw new IllegalStateException("Failed to deserialize encrypted YouTube OAuth state", ex);
+        }
+    }
+
+    private String writeJson(Object value) {
+        try {
+            return objectMapper.writeValueAsString(value);
+        } catch (JsonProcessingException ex) {
+            throw new IllegalStateException("Failed to serialize YouTube payload", ex);
+        }
+    }
+
+    private List<String> readStringArray(JsonNode node) {
+        if (node == null || !node.isArray()) {
+            return List.of();
+        }
+        List<String> list = new ArrayList<>();
+        node.forEach(item -> {
+            if (item != null && !item.asText("").isBlank()) {
+                list.add(item.asText());
+            }
+        });
+        return list;
+    }
+
+    private String extractGoogleError(String body) {
+        if (!hasText(body)) {
+            return "Empty upstream error response";
+        }
+        try {
+            JsonNode root = objectMapper.readTree(body);
+            if (root.has("error_description")) {
+                return root.get("error_description").asText();
+            }
+            if (root.has("error")) {
+                JsonNode err = root.get("error");
+                if (err.isObject() && err.has("message")) {
+                    return err.get("message").asText();
+                }
+                return err.asText();
+            }
+        } catch (Exception ignored) {
+            // Fall through to raw truncated text
+        }
+        return body.length() > 220 ? body.substring(0, 220) : body;
+    }
+
+    private static void validateVideoId(String videoId) {
+        if (videoId == null || !videoId.trim().matches("^[A-Za-z0-9_-]{6,15}$")) {
+            throw new BadRequestException("Invalid YouTube video ID");
+        }
+    }
+
+    private static String maskClientId(String clientId) {
+        String trimmed = clientId.trim();
+        if (trimmed.length() <= 10) {
+            return "..." + trimmed;
+        }
+        return trimmed.substring(0, 6) + "..." + trimmed.substring(trimmed.length() - 8);
+    }
+
+    private static String urlEncode(String val) {
+        return URLEncoder.encode(val != null ? val : "", StandardCharsets.UTF_8);
+    }
+
+    private static boolean hasText(String s) {
+        return s != null && !s.isBlank();
+    }
+
+    private static final class JavaHttpTransport implements HttpTransport {
+        private final HttpClient client = HttpClient.newBuilder()
+            .connectTimeout(Duration.ofSeconds(10))
+            .followRedirects(HttpClient.Redirect.NORMAL)
+            .build();
+
+        @Override
+        public TransportResponse execute(HttpRequest request) {
+            try {
+                HttpResponse<String> response = client.send(request, HttpResponse.BodyHandlers.ofString());
+                return new TransportResponse(response.statusCode(), response.body());
+            } catch (Exception ex) {
+                throw new AiServiceException(
+                    HttpStatus.BAD_GATEWAY,
+                    "YouTube Network Error",
+                    "Failed to contact Google/YouTube API: " + ex.getMessage(),
+                    ex
+                );
+            }
+        }
+    }
+}

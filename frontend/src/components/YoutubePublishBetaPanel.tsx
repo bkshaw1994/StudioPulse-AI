@@ -1,0 +1,721 @@
+"use client";
+
+import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
+import {
+  AlertTriangle,
+  CheckCircle2,
+  ExternalLink,
+  FlaskConical,
+  KeyRound,
+  Link2,
+  Loader2,
+  RefreshCw,
+  Send,
+  ShieldAlert,
+  Sparkles,
+  Trash2,
+} from "lucide-react";
+import { CopyButton } from "@/components/CopyButton";
+import { api } from "@/lib/api";
+import {
+  ChannelVideoDto,
+  LiveYoutubeVideoResponse,
+  PublishingKitDto,
+  UpdateYoutubeVideoResponse,
+  YoutubeConnectionStatusResponse,
+} from "@/types/api";
+
+interface YoutubePublishBetaPanelProps {
+  initialVideo?: ChannelVideoDto | null;
+  availableVideos?: ChannelVideoDto[];
+  suggestedKit?: PublishingKitDto | null;
+  findSuggestedKitForVideo?: (videoId: string) => PublishingKitDto | null;
+  oauthNotice?: string | null;
+  oauthError?: string | null;
+}
+
+export function YoutubePublishBetaPanel({
+  initialVideo = null,
+  availableVideos = [],
+  suggestedKit = null,
+  findSuggestedKitForVideo,
+  oauthNotice = null,
+  oauthError = null,
+}: YoutubePublishBetaPanelProps) {
+  const [status, setStatus] = useState<YoutubeConnectionStatusResponse | null>(null);
+  const [loadingStatus, setLoadingStatus] = useState(true);
+
+  // Custom OAuth Client ID + Secret (optional alternative to server env vars)
+  const [showCredForm, setShowCredForm] = useState(false);
+  const [clientId, setClientId] = useState("");
+  const [clientSecret, setClientSecret] = useState("");
+  const [savingCreds, setSavingCreds] = useState(false);
+  const [connectingOauth, setConnectingOauth] = useState(false);
+  const [disconnecting, setDisconnecting] = useState(false);
+
+  // Video selection & live editor
+  const [videoIdInput, setVideoIdInput] = useState(initialVideo?.videoId ?? "");
+  const [loadingLive, setLoadingLive] = useState(false);
+  const [liveVideo, setLiveVideo] = useState<LiveYoutubeVideoResponse | null>(null);
+
+  const [title, setTitle] = useState(initialVideo?.title ?? "");
+  const [description, setDescription] = useState(initialVideo?.descriptionSnippet ?? "");
+  const [tagsCsv, setTagsCsv] = useState("");
+  const [categoryId, setCategoryId] = useState("20");
+  const [confirmOverwrite, setConfirmOverwrite] = useState(false);
+
+  const [publishing, setPublishing] = useState(false);
+  const [publishedResult, setPublishedResult] = useState<UpdateYoutubeVideoResponse | null>(null);
+  const [error, setError] = useState<string | null>(oauthError);
+  const [bannerNotice, setBannerNotice] = useState<string | null>(oauthNotice);
+
+  useEffect(() => {
+    if (oauthError) setError(oauthError);
+  }, [oauthError]);
+
+  useEffect(() => {
+    if (oauthNotice) setBannerNotice(oauthNotice);
+  }, [oauthNotice]);
+
+  const loadStatus = useCallback(async () => {
+    setLoadingStatus(true);
+    try {
+      const s = await api.getYoutubePublishStatus();
+      setStatus(s);
+      if (!s.oauthConfigured) {
+        setShowCredForm(true);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to load YouTube Direct Publish status");
+    } finally {
+      setLoadingStatus(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadStatus();
+  }, [loadStatus]);
+
+  useEffect(() => {
+    if (initialVideo?.videoId) {
+      setVideoIdInput(initialVideo.videoId);
+      setTitle(initialVideo.title);
+      setDescription(initialVideo.descriptionSnippet || "");
+    }
+  }, [initialVideo]);
+
+  const activeVideoId = useMemo(() => extractVideoId(videoIdInput), [videoIdInput]);
+
+  const activeKit = useMemo(() => {
+    if (suggestedKit) return suggestedKit;
+    if (activeVideoId && findSuggestedKitForVideo) {
+      return findSuggestedKitForVideo(activeVideoId);
+    }
+    return null;
+  }, [suggestedKit, activeVideoId, findSuggestedKitForVideo]);
+
+  const formatYoutubeDescriptionFromKit = (kit: PublishingKitDto): string => {
+    const chapters = (kit.chapters ?? []).map((c) => `${c.timestamp} ${c.title}`).join("\n");
+    const hashtags = (kit.tags ?? [])
+      .slice(0, 6)
+      .map((t) => `#${t.replace(/\s+/g, "")}`)
+      .join(" ");
+    return [
+      kit.seoDescription ?? "",
+      chapters ? `\nChapters:\n${chapters}` : "",
+      hashtags ? `\n${hashtags}` : "",
+    ]
+      .filter(Boolean)
+      .join("\n")
+      .trim();
+  };
+
+  const applyAiKit = (kit: PublishingKitDto, titleIndex = 0) => {
+    const pickedTitle = kit.seoTitles?.[titleIndex]?.title ?? kit.seoTitles?.[0]?.title;
+    if (pickedTitle) {
+      setTitle(pickedTitle.slice(0, 100));
+    }
+    setDescription(formatYoutubeDescriptionFromKit(kit).slice(0, 5000));
+    if (kit.tags && kit.tags.length > 0) {
+      setTagsCsv(kit.tags.join(", "));
+    }
+    setPublishedResult(null);
+    setBannerNotice("Loaded AI suggestions into the Beta editor below. Review carefully before pushing live.");
+  };
+
+  const handleSaveCredentials = async (e: FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setBannerNotice(null);
+    setSavingCreds(true);
+    try {
+      const updated = await api.saveYoutubeOauthCredentials({
+        clientId: clientId.trim(),
+        clientSecret: clientSecret.trim(),
+      });
+      setStatus(updated);
+      setClientSecret("");
+      setShowCredForm(false);
+      setBannerNotice("Encrypted Google OAuth credentials saved. Now click Connect YouTube Account.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to save OAuth credentials");
+    } finally {
+      setSavingCreds(false);
+    }
+  };
+
+  const handleConnectYoutube = async () => {
+    setError(null);
+    setConnectingOauth(true);
+    try {
+      const res = await api.getYoutubeOauthAuthorizeUrl();
+      window.location.href = res.authorizeUrl;
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to start YouTube OAuth flow");
+      setConnectingOauth(false);
+    }
+  };
+
+  const handleDisconnect = async () => {
+    setError(null);
+    setDisconnecting(true);
+    try {
+      const updated = await api.disconnectYoutubeOauth();
+      setStatus(updated);
+      setLiveVideo(null);
+      setPublishedResult(null);
+      setBannerNotice("Disconnected YouTube OAuth tokens from your account.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to disconnect YouTube OAuth");
+    } finally {
+      setDisconnecting(false);
+    }
+  };
+
+  const handleLoadLiveSnippet = async () => {
+    if (!activeVideoId) {
+      setError("Select a video or enter a valid 11-character YouTube video ID / URL first.");
+      return;
+    }
+    setError(null);
+    setBannerNotice(null);
+    setLoadingLive(true);
+    try {
+      const live = await api.getLiveYoutubeVideo(activeVideoId);
+      setLiveVideo(live);
+      setTitle(live.title || "");
+      setDescription(live.description || "");
+      setTagsCsv((live.tags ?? []).join(", "));
+      setCategoryId(live.categoryId || "20");
+      setPublishedResult(null);
+      setBannerNotice(`Loaded live metadata (${live.privacyStatus}) from YouTube Data API v3.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Unable to load live video snippet");
+    } finally {
+      setLoadingLive(false);
+    }
+  };
+
+  const handlePublishUpdate = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!activeVideoId) {
+      setError("Enter or select a valid YouTube Video ID.");
+      return;
+    }
+    if (!confirmOverwrite) {
+      setError("Check the Beta confirmation box before pushing changes live to YouTube.");
+      return;
+    }
+
+    setError(null);
+    setBannerNotice(null);
+    setPublishing(true);
+    try {
+      const parsedTags = tagsCsv
+        .split(",")
+        .map((t) => t.trim())
+        .filter((t) => t.length > 0);
+
+      const res = await api.updateYoutubeVideo(activeVideoId, {
+        title: title.trim(),
+        description: description.trim(),
+        tags: parsedTags,
+        categoryId: categoryId.trim() || undefined,
+      });
+      setPublishedResult(res);
+      setConfirmOverwrite(false);
+      setBannerNotice(`Live YouTube video ${res.videoId} updated successfully.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to publish update to YouTube");
+    } finally {
+      setPublishing(false);
+    }
+  };
+
+  const parsedTagsPreview = tagsCsv
+    .split(",")
+    .map((t) => t.trim())
+    .filter(Boolean);
+  const tagCharCount = parsedTagsPreview.join(",").length;
+
+  return (
+    <div className="space-y-6">
+      {/* Explicit BETA Banner */}
+      <div className="rounded-2xl border border-studio-amber/40 bg-studio-amber/10 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="flex items-start gap-3">
+          <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-studio-amber/20 border border-studio-amber/40">
+            <FlaskConical className="h-4 w-4 text-studio-amber" />
+          </div>
+          <div className="space-y-1">
+            <div className="flex items-center gap-2">
+              <h2 className="text-sm font-bold text-studio-ink">Direct YouTube Publish</h2>
+              <span className="rounded-full bg-studio-amber/20 border border-studio-amber/40 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-studio-amber">
+                BETA &bull; ISOLATED TAB
+              </span>
+            </div>
+            <p className="text-xs text-studio-muted leading-relaxed">
+              Experimental YouTube Data API v3 (<code className="font-mono">videos.update</code>) integration.
+              Changes submitted here overwrite your live video&apos;s title, description, chapters, and tags on YouTube.
+              Your Copy Studio workflow remains untouched in the main studio tabs.
+            </p>
+          </div>
+        </div>
+      </div>
+
+      {error && (
+        <div className="rounded-xl border border-studio-rose/40 bg-studio-rose/10 px-4 py-3 text-xs text-studio-rose">
+          {error}
+        </div>
+      )}
+
+      {bannerNotice && (
+        <div className="rounded-xl border border-studio-emerald/40 bg-studio-emerald/10 px-4 py-3 text-xs text-studio-emerald">
+          {bannerNotice}
+        </div>
+      )}
+
+      {/* OAuth Connection Panel */}
+      <section className="rounded-2xl border border-studio-border bg-studio-surface p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="space-y-1">
+            <h3 className="text-sm font-semibold text-studio-ink flex items-center gap-2">
+              <KeyRound className="h-4 w-4 text-studio-amber" />
+              Step 1 &mdash; YouTube Write OAuth Connection (youtube.force-ssl)
+            </h3>
+            <p className="text-xs text-studio-muted">
+              An API key alone can only read public pages. Direct editing requires an OAuth 2.0 token (AES-256-GCM encrypted at rest).
+            </p>
+          </div>
+
+          {loadingStatus ? (
+            <Loader2 className="h-4 w-4 animate-spin text-studio-accent" />
+          ) : status?.connected ? (
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-studio-emerald/40 bg-studio-emerald/15 px-3 py-1 text-xs font-semibold text-studio-emerald">
+              <CheckCircle2 className="h-3.5 w-3.5" />
+              Connected: {status.connectedChannelTitle || "YouTube Channel"}
+            </span>
+          ) : (
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-studio-border bg-studio-bg px-3 py-1 text-xs font-medium text-studio-muted">
+              Not Connected
+            </span>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2.5">
+          <button
+            type="button"
+            disabled={!status?.oauthConfigured || connectingOauth}
+            onClick={handleConnectYoutube}
+            className="inline-flex items-center gap-2 rounded-xl bg-studio-amber px-4 py-2 text-xs font-semibold text-studio-accent-ink hover:opacity-90 disabled:opacity-50"
+          >
+            {connectingOauth ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <Link2 className="h-3.5 w-3.5" />
+            )}
+            <span>{status?.connected ? "Reconnect YouTube Account" : "Connect YouTube Account (OAuth)"}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setShowCredForm((prev) => !prev)}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-studio-border bg-studio-bg px-3 py-2 text-xs font-medium text-studio-ink hover:border-studio-accent"
+          >
+            {showCredForm ? "Hide OAuth Client Setup" : "Configure Google OAuth Client ID/Secret"}
+          </button>
+
+          {status?.connected && (
+            <button
+              type="button"
+              disabled={disconnecting}
+              onClick={handleDisconnect}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-studio-rose/35 bg-studio-rose/10 px-3 py-2 text-xs font-medium text-studio-rose hover:bg-studio-rose/20 disabled:opacity-50"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              Disconnect
+            </button>
+          )}
+        </div>
+
+        {showCredForm && (
+          <div className="rounded-xl border border-studio-border bg-studio-bg p-4 space-y-4">
+            <div className="space-y-1.5 text-xs text-studio-muted">
+              <p className="font-semibold text-studio-ink">Google Cloud Console Setup (Testing Mode = Instant Personal Use):</p>
+              <ol className="list-decimal pl-4 space-y-1">
+                <li>Enable <strong className="text-studio-ink">YouTube Data API v3</strong> in Google Cloud Console.</li>
+                <li>Configure OAuth Consent Screen (<strong className="text-studio-ink">Testing</strong> mode) and add your Gmail/YouTube account under <strong className="text-studio-ink">Test users</strong>.</li>
+                <li>Create an <strong className="text-studio-ink">OAuth Client ID (Web application)</strong> with this Authorized Redirect URI:</li>
+              </ol>
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                <code className="rounded-lg border border-studio-border bg-studio-surface px-2.5 py-1 font-mono text-[11px] text-studio-ink">
+                  {status?.redirectUri || "http://localhost:8080/api/youtube/oauth/callback"}
+                </code>
+                <CopyButton
+                  text={status?.redirectUri || "http://localhost:8080/api/youtube/oauth/callback"}
+                  label="Copy URI"
+                />
+              </div>
+              {status?.hasCustomClientCredentials && status.customClientIdMasked && (
+                <p className="text-[11px] text-studio-emerald pt-1">
+                  Saved encrypted Client ID: <code className="font-mono">{status.customClientIdMasked}</code>
+                </p>
+              )}
+            </div>
+
+            <form onSubmit={handleSaveCredentials} className="grid gap-3 sm:grid-cols-2">
+              <div>
+                <label className="block text-[11px] font-medium uppercase tracking-wider text-studio-muted mb-1">
+                  Google OAuth Client ID
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={clientId}
+                  onChange={(e) => setClientId(e.target.value)}
+                  placeholder="123456789-xxxx.apps.googleusercontent.com"
+                  className="w-full rounded-xl border border-studio-border bg-studio-surface px-3 py-2 text-xs text-studio-ink focus:border-studio-accent focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-medium uppercase tracking-wider text-studio-muted mb-1">
+                  Google OAuth Client Secret
+                </label>
+                <input
+                  type="password"
+                  required
+                  value={clientSecret}
+                  onChange={(e) => setClientSecret(e.target.value)}
+                  placeholder="GOCSPX-..."
+                  className="w-full rounded-xl border border-studio-border bg-studio-surface px-3 py-2 text-xs text-studio-ink focus:border-studio-accent focus:outline-none"
+                />
+              </div>
+              <div className="sm:col-span-2 flex justify-end">
+                <button
+                  type="submit"
+                  disabled={savingCreds}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-studio-accent px-4 py-2 text-xs font-semibold text-studio-accent-ink hover:opacity-90 disabled:opacity-50"
+                >
+                  {savingCreds && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                  Save Encrypted OAuth Credentials
+                </button>
+              </div>
+            </form>
+          </div>
+        )}
+      </section>
+
+      {/* Video Metadata Push Form */}
+      <section className="rounded-2xl border border-studio-border bg-studio-surface p-5 space-y-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h3 className="text-sm font-semibold text-studio-ink">
+              Step 2 &mdash; Select Video &amp; Review Live Metadata Update (Beta)
+            </h3>
+            <p className="text-xs text-studio-muted">
+              Pull live snippet values from YouTube or pre-fill from your generated AI SEO kit before updating.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {status?.connected && activeVideoId && (
+              <button
+                type="button"
+                disabled={loadingLive}
+                onClick={handleLoadLiveSnippet}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-studio-border bg-studio-bg px-3 py-1.5 text-xs font-medium text-studio-ink hover:border-studio-pulse disabled:opacity-50"
+              >
+                {loadingLive ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <RefreshCw className="h-3.5 w-3.5 text-studio-pulse" />
+                )}
+                Load Live Snippet from YouTube
+              </button>
+            )}
+
+            {activeKit && (
+              <button
+                type="button"
+                onClick={() => applyAiKit(activeKit, 0)}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-studio-accent/40 bg-studio-accent/15 px-3 py-1.5 text-xs font-semibold text-studio-accent hover:bg-studio-accent/25"
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+                Fill from Latest AI Suggestions
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Target Video Selector */}
+        {!initialVideo && (
+          <div className="grid gap-3 sm:grid-cols-2">
+            {availableVideos.length > 0 && (
+              <div>
+                <label className="block text-[11px] font-medium uppercase tracking-wider text-studio-muted mb-1">
+                  Pick Video from Connected Channel
+                </label>
+                <select
+                  value={activeVideoId}
+                  onChange={(e) => {
+                    const pickedId = e.target.value;
+                    setVideoIdInput(pickedId);
+                    const vid = availableVideos.find((v) => v.videoId === pickedId);
+                    if (vid) {
+                      setTitle(vid.title);
+                      setDescription(vid.descriptionSnippet || "");
+                      setLiveVideo(null);
+                      setPublishedResult(null);
+                    }
+                  }}
+                  className="w-full rounded-xl border border-studio-border bg-studio-bg px-3 py-2 text-xs text-studio-ink focus:border-studio-accent focus:outline-none"
+                >
+                  <option value="">-- Choose a channel video --</option>
+                  {availableVideos.map((v) => (
+                    <option key={v.videoId} value={v.videoId}>
+                      {v.title} ({v.views.toLocaleString()} views)
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            <div>
+              <label className="block text-[11px] font-medium uppercase tracking-wider text-studio-muted mb-1">
+                Or Enter YouTube Video ID / URL
+              </label>
+              <input
+                type="text"
+                value={videoIdInput}
+                onChange={(e) => setVideoIdInput(e.target.value)}
+                placeholder="LvK_GMColPE or https://www.youtube.com/watch?v=..."
+                className="w-full rounded-xl border border-studio-border bg-studio-bg px-3 py-2 text-xs text-studio-ink focus:border-studio-accent focus:outline-none font-mono"
+              />
+            </div>
+          </div>
+        )}
+
+        {/* Quick AI Title Picker Pills when AI kit exists */}
+        {activeKit && activeKit.seoTitles && activeKit.seoTitles.length > 0 && (
+          <div className="rounded-xl border border-studio-border bg-studio-bg p-3 space-y-2">
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-studio-muted">
+              Click an AI Title Candidate to Load All Suggested Fields:
+            </p>
+            <div className="flex flex-wrap gap-1.5">
+              {activeKit.seoTitles.map((t, idx) => (
+                <button
+                  key={`${idx}-${t.title}`}
+                  type="button"
+                  onClick={() => applyAiKit(activeKit, idx)}
+                  className="rounded-lg border border-studio-border bg-studio-surface px-2.5 py-1 text-left text-[11px] text-studio-ink hover:border-studio-accent"
+                >
+                  <span className="font-mono font-bold text-studio-accent">#{idx + 1}</span>{" "}
+                  <span className="line-clamp-1 inline">{t.title}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {liveVideo && (
+          <div className="flex flex-wrap items-center gap-3 rounded-xl border border-studio-pulse/35 bg-studio-pulse/10 px-3.5 py-2 text-xs text-studio-ink">
+            <span>
+              Live YouTube Status: <strong className="uppercase">{liveVideo.privacyStatus}</strong>
+            </span>
+            <span>&bull;</span>
+            <span>
+              Category ID: <code className="font-mono">{liveVideo.categoryId}</code>
+            </span>
+          </div>
+        )}
+
+        <form onSubmit={handlePublishUpdate} className="space-y-4">
+          <div>
+            <div className="flex items-center justify-between mb-1">
+              <label className="text-[11px] font-medium uppercase tracking-wider text-studio-muted">
+                Video Title *
+              </label>
+              <span
+                className={`font-mono text-[11px] ${
+                  title.length > 100 ? "text-studio-rose" : title.length > 60 ? "text-studio-amber" : "text-studio-emerald"
+                }`}
+              >
+                {title.length}/100 chars
+              </span>
+            </div>
+            <input
+              type="text"
+              required
+              maxLength={100}
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              placeholder="Video title (max 100 characters)"
+              className="w-full rounded-xl border border-studio-border bg-studio-bg px-3.5 py-2.5 text-sm text-studio-ink focus:border-studio-accent focus:outline-none"
+            />
+          </div>
+
+          <div>
+            <div className="flex items-center justify-between mb-1">
+              <label className="text-[11px] font-medium uppercase tracking-wider text-studio-muted">
+                Description + Validated Chapters
+              </label>
+              <span
+                className={`font-mono text-[11px] ${
+                  description.length > 5000 ? "text-studio-rose" : "text-studio-muted"
+                }`}
+              >
+                {description.length}/5000 chars
+              </span>
+            </div>
+            <textarea
+              rows={8}
+              maxLength={5000}
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+              placeholder="Paste or pre-fill YouTube description & chapters..."
+              className="w-full rounded-xl border border-studio-border bg-studio-bg p-3.5 text-xs leading-relaxed text-studio-ink focus:border-studio-accent focus:outline-none"
+            />
+          </div>
+
+          <div className="grid gap-3 sm:grid-cols-3">
+            <div className="sm:col-span-2">
+              <div className="flex items-center justify-between mb-1">
+                <label className="text-[11px] font-medium uppercase tracking-wider text-studio-muted">
+                  SEO Tags (Comma-Separated)
+                </label>
+                <span
+                  className={`font-mono text-[11px] ${
+                    tagCharCount > 470 ? "text-studio-amber" : "text-studio-muted"
+                  }`}
+                >
+                  {parsedTagsPreview.length} tags &bull; {tagCharCount}/470 chars
+                </span>
+              </div>
+              <input
+                type="text"
+                value={tagsCsv}
+                onChange={(e) => setTagsCsv(e.target.value)}
+                placeholder="gaming, gameplay walkthrough, boss guide"
+                className="w-full rounded-xl border border-studio-border bg-studio-bg px-3 py-2 text-xs text-studio-ink focus:border-studio-accent focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-medium uppercase tracking-wider text-studio-muted mb-1">
+                YouTube Category ID
+              </label>
+              <input
+                type="text"
+                value={categoryId}
+                onChange={(e) => setCategoryId(e.target.value)}
+                placeholder="20 (Gaming)"
+                className="w-full rounded-xl border border-studio-border bg-studio-bg px-3 py-2 text-xs font-mono text-studio-ink focus:border-studio-accent focus:outline-none"
+              />
+            </div>
+          </div>
+
+          <label className="flex items-start gap-2.5 rounded-xl border border-studio-amber/35 bg-studio-amber/5 p-3 text-xs text-studio-ink cursor-pointer">
+            <input
+              type="checkbox"
+              checked={confirmOverwrite}
+              onChange={(e) => setConfirmOverwrite(e.target.checked)}
+              className="mt-0.5 h-4 w-4 accent-amber-500"
+            />
+            <span>
+              <strong className="text-studio-amber inline-flex items-center gap-1">
+                <ShieldAlert className="h-3.5 w-3.5" />
+                Beta Confirmation:
+              </strong>{" "}
+              I understand this will directly overwrite the live title, description, and tags on YouTube video{" "}
+              <code className="font-mono">{activeVideoId || "(select video)"}</code>.
+            </span>
+          </label>
+
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <p className="inline-flex items-center gap-1.5 text-[11px] text-studio-muted">
+              <AlertTriangle className="h-3.5 w-3.5 text-studio-amber" />
+              Requires connected YouTube OAuth account owning this video.
+            </p>
+            <button
+              type="submit"
+              disabled={!status?.connected || !activeVideoId || publishing || !confirmOverwrite}
+              className="inline-flex items-center gap-2 rounded-xl bg-studio-amber px-5 py-2.5 text-xs font-semibold text-studio-accent-ink hover:opacity-90 disabled:opacity-50"
+            >
+              {publishing ? (
+                <>
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  <span>Updating Live Video...</span>
+                </>
+              ) : (
+                <>
+                  <Send className="h-3.5 w-3.5" />
+                  <span>Publish Update to YouTube (Beta)</span>
+                </>
+              )}
+            </button>
+          </div>
+        </form>
+
+        {publishedResult && (
+          <div className="rounded-xl border border-studio-emerald/40 bg-studio-emerald/10 p-4 space-y-2">
+            <p className="text-xs font-semibold text-studio-emerald flex items-center gap-1.5">
+              <CheckCircle2 className="h-4 w-4" />
+              Published live to YouTube at {new Date(publishedResult.updatedAt).toLocaleTimeString()}
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <a
+                href={publishedResult.watchUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-studio-border bg-studio-surface px-3 py-1.5 text-xs font-medium text-studio-ink hover:border-studio-accent"
+              >
+                <ExternalLink className="h-3.5 w-3.5" />
+                View Live Video
+              </a>
+              <a
+                href={publishedResult.youtubeStudioUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-studio-border bg-studio-surface px-3 py-1.5 text-xs font-medium text-studio-ink hover:border-studio-accent"
+              >
+                <ExternalLink className="h-3.5 w-3.5" />
+                Verify in YouTube Studio
+              </a>
+            </div>
+          </div>
+        )}
+      </section>
+    </div>
+  );
+}
+
+function extractVideoId(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return "";
+  if (/^[A-Za-z0-9_-]{6,15}$/.test(trimmed)) {
+    return trimmed;
+  }
+  const match = trimmed.match(
+    /(?:youtube\.com\/(?:watch\?v=|shorts\/|embed\/|live\/)|youtu\.be\/)([A-Za-z0-9_-]{6,15})/
+  );
+  return match?.[1] ?? "";
+}

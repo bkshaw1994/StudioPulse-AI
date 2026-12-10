@@ -1,0 +1,65 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* Soft Sage Dusk (default): low-glare warm matte slate + muted sage */
+:root,
+html[data-theme="dusk"] {
+  color-scheme: dark;
+  --studio-bg: 29 32 36;           /* #1d2024 warm matte slate */
+  --studio-surface: 37 41 47;      /* #25292f soft card */
+  --studio-elevated: 47 52 60;     /* #2f343c gentle control */
+  --studio-border: 62 68 78;       /* #3e444e subtle border */
+  --studio-ink: 226 222 213;       /* #e2ded5 warm cream-gray text */
+  --studio-muted: 156 163 172;     /* #9ca3ac soft muted text */
+  --studio-accent: 112 153 137;    /* #709989 calm botanical sage */
+  --studio-accent-ink: 21 27 25;   /* #151b19 dark ink on sage button */
+  --studio-pulse: 134 163 181;     /* #86a3b5 soft misty blue */
+  --studio-emerald: 115 165 137;   /* #73a589 muted moss */
+  --studio-amber: 196 156 102;     /* #c49c66 warm sand */
+  --studio-rose: 196 122 128;      /* #c47a80 dusty rose */
+}
+
+/* Warm Paper (optional toggle): eye-friendly oatmeal paper + deep charcoal ink */
+html[data-theme="paper"] {
+  color-scheme: light;
+  --studio-bg: 244 241 234;        /* #f4f1ea warm oatmeal paper */
+  --studio-surface: 251 249 244;   /* #fbf9f4 soft ivory card */
+  --studio-elevated: 235 231 221;  /* #ebe7dd recessed soft stone */
+  --studio-border: 214 209 198;    /* #d6d1c6 warm hairline */
+  --studio-ink: 42 46 51;          /* #2a2e33 soft charcoal ink */
+  --studio-muted: 102 108 117;     /* #666c75 calm slate gray */
+  --studio-accent: 75 119 104;     /* #4b7768 calm sage green */
+  --studio-accent-ink: 251 249 244;/* #fbf9f4 ivory on sage button */
+  --studio-pulse: 88 117 140;      /* #58758c muted slate blue */
+  --studio-emerald: 64 122 95;     /* #407a5f soft forest */
+  --studio-amber: 168 114 54;      /* #a87236 warm ochre */
+  --studio-rose: 175 84 92;        /* #af545c muted terracotta */
+}
+
+body {
+  background-color: rgb(var(--studio-bg));
+  color: rgb(var(--studio-ink));
+  font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  transition: background-color 0.2s ease, color 0.2s ease;
+}
+
+/* Custom slim scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: rgb(var(--studio-bg));
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgb(var(--studio-border));
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgb(var(--studio-muted));
+}

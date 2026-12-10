@@ -1,0 +1,93 @@
+spring:
+  application:
+    name: studiopulse-backend
+  config:
+    import:
+      - optional:file:.env[.properties]
+      - optional:file:backend/.env[.properties]
+  threads:
+    virtual:
+      enabled: true
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/studiopulse}
+    username: ${DB_USERNAME:postgres}
+    password: ${DB_PASSWORD:postgres}
+    driver-class-name: org.postgresql.Driver
+  jpa:
+    hibernate:
+      ddl-auto: update
+    open-in-view: false
+    properties:
+      hibernate:
+        format_sql: false
+        jdbc:
+          time_zone: UTC
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+      timeout: 3s
+      repositories:
+        enabled: false
+  servlet:
+    multipart:
+      max-file-size: 25MB
+      max-request-size: 30MB
+  jackson:
+    serialization:
+      write-dates-as-timestamps: false
+  mvc:
+    problemdetails:
+      enabled: true
+    async:
+      request-timeout: 360000
+
+server:
+  port: ${SERVER_PORT:8080}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics
+  endpoint:
+    health:
+      show-details: when_authorized
+
+app:
+  jwt:
+    secret: ${JWT_SECRET:studiopulse-dev-secret-key-change-me-in-production-32chars}
+    expiration-ms: ${JWT_EXPIRATION_MS:86400000}
+  encryption:
+    master-key: ${ENCRYPTION_MASTER_KEY:studiopulse-master-encryption-key-32bytes!}
+  cors:
+    allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:3000,http://127.0.0.1:3000}
+  rate-limit:
+    enabled: ${RATE_LIMIT_ENABLED:true}
+    authenticated-rpm: ${RATE_LIMIT_USER_RPM:15}
+    ip-rpm: ${RATE_LIMIT_IP_RPM:30}
+  cache:
+    enabled: ${AI_CACHE_ENABLED:true}
+    ttl-hours: ${AI_CACHE_TTL_HOURS:24}
+  quota:
+    daily-free-runs: ${DAILY_FREE_QUOTA:10}
+  gemini:
+    api-key: ${GEMINI_API_KEY:}
+    primary-model: ${GEMINI_PRIMARY_MODEL:${GEMINI_MODEL:gemini-4-hydrogen}}
+    fast-model: ${GEMINI_FAST_MODEL:${GEMINI_MODEL:gemini-3.5-flash-lite}}
+    timeout-ms: ${GEMINI_TIMEOUT_MS:90000}
+    max-input-chars: ${GEMINI_MAX_INPUT_CHARS:60000}
+  youtube-oauth:
+    client-id: ${YOUTUBE_OAUTH_CLIENT_ID:}
+    client-secret: ${YOUTUBE_OAUTH_CLIENT_SECRET:}
+    redirect-uri: ${YOUTUBE_OAUTH_REDIRECT_URI:http://localhost:8080/api/youtube/oauth/callback}
+    frontend-url: ${FRONTEND_URL:http://localhost:3000}
+
+springdoc:
+  api-docs:
+    path: /v3/api-docs
+  swagger-ui:
+    path: /swagger-ui.html
+    persist-authorization: true
+    tags-sorter: alpha
+    operations-sorter: method

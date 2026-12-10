@@ -1,0 +1,68 @@
+#!/bin/sh
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
+
+# Maven Wrapper startup script (only-script mode)
+set -e
+
+if [ -z "$JAVA_HOME" ]; then
+  if command -v java >/dev/null 2>&1; then
+    JAVA_EXE="java"
+  else
+    echo "Error: JAVA_HOME is not defined and 'java' is not on PATH." >&2
+    exit 1
+  fi
+else
+  JAVA_EXE="$JAVA_HOME/bin/java"
+fi
+
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+WRAPPER_PROPS="$SCRIPT_DIR/.mvn/wrapper/maven-wrapper.properties"
+
+if [ ! -f "$WRAPPER_PROPS" ]; then
+  echo "Error: $WRAPPER_PROPS not found." >&2
+  exit 1
+fi
+
+DIST_URL="$(grep '^distributionUrl=' "$WRAPPER_PROPS" | head -n1 | cut -d'=' -f2-)"
+MAVEN_USER_HOME="${MAVEN_USER_HOME:-$HOME/.m2}"
+DIST_NAME="$(basename "$DIST_URL" .zip)"
+MAVEN_HOME="$MAVEN_USER_HOME/wrapper/dists/$DIST_NAME"
+
+if [ ! -x "$MAVEN_HOME/bin/mvn" ]; then
+  mkdir -p "$MAVEN_HOME"
+  TMP_ZIP="$MAVEN_HOME/$DIST_NAME.zip"
+  echo "Downloading Maven distribution from $DIST_URL..."
+  if command -v curl >/dev/null 2>&1; then
+    curl -fsSL "$DIST_URL" -o "$TMP_ZIP"
+  elif command -v wget >/dev/null 2>&1; then
+    wget -q "$DIST_URL" -O "$TMP_ZIP"
+  else
+    echo "Error: curl or wget is required to download Maven." >&2
+    exit 1
+  fi
+  TMP_EXTRACT="$MAVEN_HOME/.extract"
+  rm -rf "$TMP_EXTRACT"
+  mkdir -p "$TMP_EXTRACT"
+  unzip -q "$TMP_ZIP" -d "$TMP_EXTRACT"
+  EXTRACTED_DIR="$(find "$TMP_EXTRACT" -mindepth 1 -maxdepth 1 -type d | head -n1)"
+  cp -R "$EXTRACTED_DIR"/* "$MAVEN_HOME"/
+  rm -rf "$TMP_EXTRACT" "$TMP_ZIP"
+  chmod +x "$MAVEN_HOME/bin/mvn"
+fi
+
+exec "$MAVEN_HOME/bin/mvn" "$@"
