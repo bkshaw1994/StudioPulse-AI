@@ -742,30 +742,22 @@ export default function ProjectStudioPage() {
                 {runs.map((run) => (
                   <div
                     key={run.id}
-                    role="button"
-                    tabIndex={0}
-                    onClick={() => {
-                      setActiveRun(run);
-                      if (run.channelSnapshot) setChannelSnapshot(run.channelSnapshot);
-                      if (run.channelAudit) setRightView("audit");
-                      else if (run.publishingKit) setRightView("kit");
-                    }}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter" || e.key === " ") {
-                        e.preventDefault();
-                        setActiveRun(run);
-                        if (run.channelSnapshot) setChannelSnapshot(run.channelSnapshot);
-                        if (run.channelAudit) setRightView("audit");
-                        else if (run.publishingKit) setRightView("kit");
-                      }
-                    }}
-                    className={`group flex cursor-pointer items-center justify-between gap-2 rounded-xl border p-2.5 text-xs transition ${
+                    className={`group flex items-center justify-between gap-2 rounded-xl border p-2.5 text-xs transition ${
                       activeRun?.id === run.id
                         ? "border-studio-accent bg-studio-accent/10"
                         : "border-studio-border bg-studio-bg hover:border-studio-muted/50"
                     }`}
                   >
-                    <div className="min-w-0">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveRun(run);
+                        if (run.channelSnapshot) setChannelSnapshot(run.channelSnapshot);
+                        if (run.channelAudit) setRightView("audit");
+                        else if (run.publishingKit) setRightView("kit");
+                      }}
+                      className="min-w-0 flex-1 text-left focus:outline-none"
+                    >
                       <div className="flex items-center gap-1.5">
                         <span className="font-semibold text-studio-accent">{run.runType}</span>
                         {run.cacheHit && (
@@ -782,14 +774,12 @@ export default function ProjectStudioPage() {
                       <p className="mt-0.5 truncate text-[11px] text-studio-muted">
                         {new Date(run.createdAt).toLocaleString()} &bull; {run.totalTokens} tok
                       </p>
-                    </div>
+                    </button>
                     <button
                       type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        handleDeleteRun(run.id);
-                      }}
-                      className="rounded p-1 text-studio-muted opacity-0 group-hover:opacity-100 hover:bg-studio-rose/15 hover:text-studio-rose"
+                      aria-label="Delete snapshot"
+                      onClick={() => handleDeleteRun(run.id)}
+                      className="rounded p-1 text-studio-muted opacity-0 group-hover:opacity-100 focus:opacity-100 hover:bg-studio-rose/15 hover:text-studio-rose"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
                     </button>
