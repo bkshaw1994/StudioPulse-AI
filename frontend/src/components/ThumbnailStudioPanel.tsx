@@ -204,7 +204,7 @@ export function ThumbnailStudioPanel({
               <ImageIcon className="h-5 w-5 text-studio-pulse" />
             </div>
             <div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <h2 className="text-base font-bold text-studio-ink">
                   AI Thumbnail Recommender &amp; Generator
                 </h2>
@@ -506,7 +506,7 @@ export function ThumbnailStudioPanel({
               className="w-full rounded-xl border border-studio-border bg-studio-bg p-3 text-xs text-studio-ink placeholder:text-studio-muted/60 focus:border-studio-accent focus:outline-none"
             />
 
-            <div className="grid gap-3 sm:grid-cols-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
               <div className="sm:col-span-2">
                 <label className="block text-[11px] font-medium uppercase tracking-wider text-studio-muted mb-1">
                   Overlay Hook Text (2&ndash;4 Words)

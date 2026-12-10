@@ -84,7 +84,7 @@ export default function SettingsPage() {
       pageTitle="BYOK & Quota Settings"
       pageSubtitle="AES-256-GCM Encrypted Gemini Keys & Free-Tier Quota"
     >
-      <main className="mx-auto w-full max-w-3xl px-4 sm:px-6 py-8 space-y-6">
+      <main className="mx-auto w-full max-w-3xl px-3 sm:px-6 py-6 sm:py-8 space-y-6">
         <div>
           <p className="text-sm text-studio-muted">
             Bring Your Own Key (BYOK) for unlimited StudioPulse AI runs. Keys are encrypted at rest
@@ -106,8 +106,8 @@ export default function SettingsPage() {
         )}
 
         {/* BYOK Card */}
-        <section className="rounded-2xl border border-studio-border bg-studio-surface p-6 space-y-5">
-          <div className="flex items-start justify-between gap-4">
+        <section className="rounded-2xl border border-studio-border bg-studio-surface p-4 sm:p-6 space-y-5">
+          <div className="flex flex-wrap items-start justify-between gap-4">
             <div className="flex items-center gap-3">
               <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-studio-accent/15 border border-studio-accent/30">
                 <KeyRound className="h-5 w-5 text-studio-accent" />

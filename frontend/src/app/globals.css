@@ -37,6 +37,12 @@ html[data-theme="paper"] {
   --studio-rose: 175 84 92;        /* #af545c muted terracotta */
 }
 
+html,
+body {
+  max-width: 100%;
+  overflow-x: clip;
+}
+
 body {
   background-color: rgb(var(--studio-bg));
   color: rgb(var(--studio-ink));

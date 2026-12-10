@@ -357,7 +357,7 @@ export default function VideoAnalyticsPage() {
         </>
       }
     >
-      <main className="mx-auto w-full max-w-[1440px] px-4 sm:px-6 py-6 space-y-6">
+      <main className="mx-auto w-full max-w-[1440px] px-3 sm:px-6 py-4 sm:py-6 space-y-5 sm:space-y-6">
         {!channel ? (
           <div className="rounded-2xl border border-dashed border-studio-border bg-studio-surface p-10 text-center space-y-3">
             <Tv className="h-8 w-8 text-studio-accent mx-auto" />
@@ -381,7 +381,7 @@ export default function VideoAnalyticsPage() {
             )}
 
             {/* Video-Focused KPI Strip */}
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+            <div className="grid grid-cols-1 min-[420px]:grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
               <VideoKpi
                 label="Videos Analyzed"
                 value={String(videos.length)}
@@ -617,12 +617,12 @@ export default function VideoAnalyticsPage() {
             )}
 
             {/* Content Format Controls + Split Sections: Long Videos & Short Videos */}
-            <div className="rounded-2xl border border-studio-border bg-studio-surface p-4 flex flex-wrap items-center justify-between gap-3">
-              <div className="inline-flex rounded-xl border border-studio-border bg-studio-bg p-1 gap-1">
+            <div className="rounded-2xl border border-studio-border bg-studio-surface p-3.5 sm:p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+              <div className="flex flex-wrap sm:inline-flex w-full lg:w-auto rounded-xl border border-studio-border bg-studio-bg p-1 gap-1">
                 <button
                   type="button"
                   onClick={() => setSectionView("both")}
-                  className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                  className={`flex-1 sm:flex-none rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
                     sectionView === "both"
                       ? "bg-studio-accent text-studio-accent-ink"
                       : "text-studio-muted hover:text-studio-ink"
@@ -633,7 +633,7 @@ export default function VideoAnalyticsPage() {
                 <button
                   type="button"
                   onClick={() => setSectionView("long")}
-                  className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                  className={`flex-1 sm:flex-none rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
                     sectionView === "long"
                       ? "bg-studio-accent text-studio-accent-ink"
                       : "text-studio-muted hover:text-studio-ink"
@@ -644,7 +644,7 @@ export default function VideoAnalyticsPage() {
                 <button
                   type="button"
                   onClick={() => setSectionView("short")}
-                  className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                  className={`flex-1 sm:flex-none rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
                     sectionView === "short"
                       ? "bg-studio-rose text-studio-accent-ink"
                       : "text-studio-muted hover:text-studio-ink"
@@ -654,22 +654,22 @@ export default function VideoAnalyticsPage() {
                 </button>
               </div>
 
-              <div className="flex flex-wrap items-center gap-2">
-                <div className="relative">
+              <div className="flex flex-wrap items-center gap-2 w-full lg:w-auto">
+                <div className="relative w-full sm:w-44">
                   <Search className="pointer-events-none absolute left-2.5 top-2.5 h-3.5 w-3.5 text-studio-muted" />
                   <input
                     type="text"
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
                     placeholder="Filter titles..."
-                    className="rounded-xl border border-studio-border bg-studio-bg pl-8 pr-3 py-1.5 text-xs text-studio-ink focus:border-studio-accent focus:outline-none"
+                    className="w-full rounded-xl border border-studio-border bg-studio-bg pl-8 pr-3 py-1.5 text-xs text-studio-ink focus:border-studio-accent focus:outline-none"
                   />
                 </div>
 
                 <select
                   value={filterMode}
                   onChange={(e) => setFilterMode(e.target.value as FilterMode)}
-                  className="rounded-xl border border-studio-border bg-studio-bg px-2.5 py-1.5 text-xs text-studio-ink focus:outline-none"
+                  className="flex-1 sm:flex-none rounded-xl border border-studio-border bg-studio-bg px-2.5 py-1.5 text-xs text-studio-ink focus:outline-none"
                 >
                   <option value="all">All Performance</option>
                   <option value="needs_improvement">Needs Optimization</option>
@@ -679,7 +679,7 @@ export default function VideoAnalyticsPage() {
                 <select
                   value={sortBy}
                   onChange={(e) => setSortBy(e.target.value as SortKey)}
-                  className="rounded-xl border border-studio-border bg-studio-bg px-2.5 py-1.5 text-xs text-studio-ink focus:outline-none"
+                  className="flex-1 sm:flex-none rounded-xl border border-studio-border bg-studio-bg px-2.5 py-1.5 text-xs text-studio-ink focus:outline-none"
                 >
                   <option value="newest">Newest First</option>
                   <option value="most_viewed">Most Viewed</option>
@@ -804,14 +804,14 @@ function ContentFormatSection({
                 key={video.videoId}
                 className="flex flex-col md:flex-row md:items-center justify-between gap-3 rounded-xl border border-studio-border bg-studio-bg p-3.5 hover:border-studio-accent/50 transition"
               >
-                <div className="flex items-start gap-3 min-w-0">
+                <div className="flex flex-col sm:flex-row sm:items-start gap-3 min-w-0 flex-1">
                   {video.thumbnailUrl && (
-                    <Link href={`/videos/${video.videoId}`} className="shrink-0">
+                    <Link href={`/videos/${video.videoId}`} className="shrink-0 w-full sm:w-auto">
                       {/* eslint-disable-next-line @next/next/no-img-element */}
                       <img
                         src={video.thumbnailUrl}
                         alt={video.title}
-                        className="h-16 w-28 rounded-lg border border-studio-border object-cover"
+                        className="w-full sm:w-28 aspect-video sm:aspect-auto sm:h-16 rounded-lg border border-studio-border object-cover"
                       />
                     </Link>
                   )}
@@ -867,7 +867,7 @@ function ContentFormatSection({
                   </div>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <div className="flex flex-wrap items-center justify-end gap-2 w-full md:w-auto shrink-0">
                   <a
                     href={video.url}
                     target="_blank"

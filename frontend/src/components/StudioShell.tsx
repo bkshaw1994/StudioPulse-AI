@@ -326,7 +326,7 @@ export function StudioShell({
   };
 
   return (
-    <div className="min-h-screen bg-studio-bg text-studio-ink flex">
+    <div className="min-h-screen w-full max-w-full overflow-x-clip bg-studio-bg text-studio-ink flex">
       <SessionIdleGuard />
       {/* Desktop Sticky Sidebar */}
       <aside
@@ -340,7 +340,9 @@ export function StudioShell({
       {/* Mobile Slide-Over Sidebar */}
       {mobileOpen && (
         <div className="fixed inset-0 z-50 flex lg:hidden">
-          <div
+          <button
+            type="button"
+            aria-label="Close navigation menu"
             className="fixed inset-0 bg-black/50 backdrop-blur-xs"
             onClick={() => setMobileOpen(false)}
           />
@@ -354,8 +356,8 @@ export function StudioShell({
       <div className="flex flex-1 flex-col min-w-0">
         {/* Clean Minimal Top Header */}
         <header className="sticky top-0 z-30 border-b border-studio-border bg-studio-surface/90 backdrop-blur-md">
-          <div className="mx-auto flex min-h-14 max-w-[1600px] flex-wrap items-center justify-between gap-3 px-4 sm:px-6 py-2">
-            <div className="flex items-center gap-3 min-w-0">
+          <div className="mx-auto flex min-h-14 max-w-[1600px] flex-wrap items-center justify-between gap-2.5 sm:gap-3 px-3 sm:px-6 py-2">
+            <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
               <button
                 type="button"
                 onClick={() => setMobileOpen(true)}
@@ -389,7 +391,7 @@ export function StudioShell({
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex flex-wrap items-center justify-end gap-2 w-full sm:w-auto">
               {headerActions}
 
               <button

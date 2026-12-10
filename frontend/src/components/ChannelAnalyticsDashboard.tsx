@@ -185,7 +185,7 @@ export function ChannelAnalyticsDashboard({
       </section>
 
       {/* KPI Strip */}
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+      <div className="grid grid-cols-1 min-[420px]:grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
         <KpiCard
           label="Fetched Videos"
           value={String(snapshot.videoCount)}
@@ -253,8 +253,8 @@ export function ChannelAnalyticsDashboard({
                 </span>
               </div>
 
-              <div className="relative h-52 w-full pt-2">
-                <svg viewBox="0 0 600 190" className="h-full w-full overflow-visible">
+              <div className="relative h-44 sm:h-52 w-full pt-2">
+                <svg viewBox="0 0 600 190" className="h-full w-full overflow-hidden">
                   {/* Gridlines */}
                   {[0.25, 0.5, 0.75, 1].map((pct) => {
                     const y = 160 - pct * 140;
@@ -313,6 +313,7 @@ export function ChannelAnalyticsDashboard({
                         key={v.videoId || idx}
                         onMouseEnter={() => setHoveredIdx(idx)}
                         onMouseLeave={() => setHoveredIdx(null)}
+                        onClick={() => setHoveredIdx(idx)}
                         className="cursor-pointer"
                       >
                         <rect
@@ -345,7 +346,7 @@ export function ChannelAnalyticsDashboard({
 
                 {hoveredVideo && (
                   <div className="mt-1 rounded-xl border border-studio-border bg-studio-bg px-3 py-2 text-xs flex flex-wrap items-center justify-between gap-2">
-                    <span className="font-medium text-studio-ink truncate max-w-[340px]">
+                    <span className="font-medium text-studio-ink truncate min-w-0 flex-1">
                       {hoveredVideo.title}
                     </span>
                     <span className="font-mono text-studio-accent">
@@ -377,8 +378,8 @@ export function ChannelAnalyticsDashboard({
                 </span>
               </div>
 
-              <div className="h-52 w-full pt-2">
-                <svg viewBox="0 0 600 190" className="h-full w-full">
+              <div className="h-44 sm:h-52 w-full pt-2">
+                <svg viewBox="0 0 600 190" className="h-full w-full overflow-hidden">
                   <defs>
                     <linearGradient id="cumulGrad" x1="0" y1="0" x2="0" y2="1">
                       <stop offset="0%" stopColor="rgb(var(--studio-emerald))" stopOpacity="0.35" />
@@ -580,8 +581,8 @@ export function ChannelAnalyticsDashboard({
 
           {/* Full Video List (shown when showVideoList is true) */}
           {showVideoList && (
-            <section className="rounded-2xl border border-studio-border bg-studio-surface p-5 space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-3">
+            <section className="rounded-2xl border border-studio-border bg-studio-surface p-4 sm:p-5 space-y-4">
+            <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
               <div>
                 <h3 className="text-sm font-semibold text-studio-ink">
                   Fetched Channel Videos ({filteredVideos.length})
@@ -591,22 +592,22 @@ export function ChannelAnalyticsDashboard({
                 </p>
               </div>
 
-              <div className="flex flex-wrap items-center gap-2">
-                <div className="relative">
+              <div className="flex flex-wrap items-center gap-2 w-full md:w-auto">
+                <div className="relative w-full sm:w-44">
                   <Search className="pointer-events-none absolute left-2.5 top-2.5 h-3.5 w-3.5 text-studio-muted" />
                   <input
                     type="text"
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
                     placeholder="Filter titles..."
-                    className="rounded-xl border border-studio-border bg-studio-bg pl-8 pr-3 py-1.5 text-xs text-studio-ink placeholder:text-studio-muted/60 focus:border-studio-accent focus:outline-none"
+                    className="w-full rounded-xl border border-studio-border bg-studio-bg pl-8 pr-3 py-1.5 text-xs text-studio-ink placeholder:text-studio-muted/60 focus:border-studio-accent focus:outline-none"
                   />
                 </div>
 
                 <select
                   value={formatFilter}
                   onChange={(e) => setFormatFilter(e.target.value as FormatFilter)}
-                  className="rounded-xl border border-studio-border bg-studio-bg px-2.5 py-1.5 text-xs text-studio-ink focus:border-studio-accent focus:outline-none"
+                  className="flex-1 sm:flex-none rounded-xl border border-studio-border bg-studio-bg px-2.5 py-1.5 text-xs text-studio-ink focus:border-studio-accent focus:outline-none"
                 >
                   <option value="all">All Formats</option>
                   <option value="long">Long-Form</option>
@@ -616,7 +617,7 @@ export function ChannelAnalyticsDashboard({
                 <select
                   value={sortBy}
                   onChange={(e) => setSortBy(e.target.value as SortKey)}
-                  className="rounded-xl border border-studio-border bg-studio-bg px-2.5 py-1.5 text-xs text-studio-ink focus:border-studio-accent focus:outline-none"
+                  className="flex-1 sm:flex-none rounded-xl border border-studio-border bg-studio-bg px-2.5 py-1.5 text-xs text-studio-ink focus:border-studio-accent focus:outline-none"
                 >
                   <option value="newest">Newest First</option>
                   <option value="most_viewed">Most Viewed</option>
@@ -638,14 +639,14 @@ export function ChannelAnalyticsDashboard({
                     key={video.videoId || video.url}
                     className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl border border-studio-border bg-studio-bg p-3 transition hover:border-studio-accent/50"
                   >
-                    <div className="flex items-start gap-3 min-w-0">
+                    <div className="flex flex-col sm:flex-row sm:items-start gap-3 min-w-0 flex-1">
                       {video.thumbnailUrl && (
-                        <Link href={`/videos/${video.videoId}`} className="shrink-0">
+                        <Link href={`/videos/${video.videoId}`} className="shrink-0 w-full sm:w-auto">
                           {/* eslint-disable-next-line @next/next/no-img-element */}
                           <img
                             src={video.thumbnailUrl}
                             alt={video.title}
-                            className="h-16 w-28 rounded-lg border border-studio-border object-cover transition hover:border-studio-accent"
+                            className="w-full sm:w-28 aspect-video sm:aspect-auto sm:h-16 rounded-lg border border-studio-border object-cover transition hover:border-studio-accent"
                           />
                         </Link>
                       )}
@@ -701,7 +702,7 @@ export function ChannelAnalyticsDashboard({
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-2 shrink-0">
+                    <div className="flex flex-wrap items-center justify-end gap-2 w-full sm:w-auto shrink-0">
                       <a
                         href={video.url}
                         target="_blank"

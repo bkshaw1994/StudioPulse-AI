@@ -149,8 +149,8 @@ export function StudioOutputCards({
 
       {/* Vision Thumbnail Critique Card */}
       {kit.thumbnailCritique && (
-        <section className="rounded-2xl border border-studio-pulse/35 bg-studio-surface p-5 space-y-4">
-          <div className="flex items-center justify-between">
+        <section className="rounded-2xl border border-studio-pulse/35 bg-studio-surface p-4 sm:p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 className="text-sm font-semibold text-studio-ink">Thumbnail &amp; Title Vision Critique</h3>
             <span className="rounded-full bg-studio-pulse/15 border border-studio-pulse/30 px-3 py-0.5 font-mono text-xs font-bold text-studio-pulse">
               Overall: {kit.thumbnailCritique.overallScore}/100

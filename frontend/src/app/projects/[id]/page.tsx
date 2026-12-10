@@ -405,7 +405,7 @@ export default function ProjectStudioPage() {
       }
     >
       {/* Split-Pane Studio */}
-      <div className="mx-auto grid w-full max-w-[1600px] flex-1 gap-6 px-4 sm:px-6 py-6 lg:grid-cols-12">
+      <div className="mx-auto grid w-full max-w-[1600px] flex-1 gap-4 sm:gap-6 px-3 sm:px-6 py-4 sm:py-6 lg:grid-cols-12">
         {/* Left Pane */}
         <div className="lg:col-span-5 space-y-5">
           {/* Mode Tabs */}
@@ -705,7 +705,7 @@ export default function ProjectStudioPage() {
             <p className="text-xs font-semibold uppercase tracking-wider text-studio-muted">
               Live Pipeline Stepper
             </p>
-            <div className="grid grid-cols-3 gap-2">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
               <PipelineStep
                 label="1. Extracting Facts"
                 active={pipelineStage === "STAGE:EXTRACTING"}
@@ -741,20 +741,23 @@ export default function ProjectStudioPage() {
                 {runs.map((run) => (
                   <div
                     key={run.id}
-                    onClick={() => {
-                      setActiveRun(run);
-                      if (run.channelSnapshot) setChannelSnapshot(run.channelSnapshot);
-                      if (run.channelAudit) setRightView("audit");
-                      else if (run.publishingKit) setRightView("kit");
-                    }}
-                    className={`group flex cursor-pointer items-center justify-between gap-2 rounded-xl border p-2.5 text-xs transition ${
+                    className={`group flex items-center justify-between gap-2 rounded-xl border p-2.5 text-xs transition ${
                       activeRun?.id === run.id
                         ? "border-studio-accent bg-studio-accent/10"
                         : "border-studio-border bg-studio-bg hover:border-studio-muted/50"
                     }`}
                   >
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveRun(run);
+                        if (run.channelSnapshot) setChannelSnapshot(run.channelSnapshot);
+                        if (run.channelAudit) setRightView("audit");
+                        else if (run.publishingKit) setRightView("kit");
+                      }}
+                      className="min-w-0 flex-1 text-left focus:outline-none"
+                    >
+                      <div className="flex flex-wrap items-center gap-1.5">
                         <span className="font-semibold text-studio-accent">{run.runType}</span>
                         {run.cacheHit && (
                           <span className="rounded bg-studio-emerald/15 px-1.5 py-0.5 text-[10px] text-studio-emerald">
@@ -770,14 +773,12 @@ export default function ProjectStudioPage() {
                       <p className="mt-0.5 truncate text-[11px] text-studio-muted">
                         {new Date(run.createdAt).toLocaleString()} &bull; {run.totalTokens} tok
                       </p>
-                    </div>
+                    </button>
                     <button
                       type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        handleDeleteRun(run.id);
-                      }}
-                      className="rounded p-1 text-studio-muted opacity-0 group-hover:opacity-100 hover:bg-studio-rose/15 hover:text-studio-rose"
+                      aria-label="Delete snapshot"
+                      onClick={() => handleDeleteRun(run.id)}
+                      className="rounded p-1.5 text-studio-muted opacity-80 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 hover:bg-studio-rose/15 hover:text-studio-rose"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
                     </button>
@@ -793,7 +794,7 @@ export default function ProjectStudioPage() {
           {/* Right Pane View Tabs (Analytics & Videos | AI Growth Audit | Publishing Kit) */}
           {(channelSnapshot || loadingSnapshot || activeRun?.channelAudit || activeRun?.publishingKit) && (
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="inline-flex rounded-xl border border-studio-border bg-studio-surface p-1 gap-1">
+              <div className="flex flex-wrap sm:inline-flex w-full sm:w-auto rounded-xl border border-studio-border bg-studio-surface p-1 gap-1">
                 {(channelSnapshot || loadingSnapshot || mode === "CHANNEL_AUDIT") && (
                   <button
                     type="button"

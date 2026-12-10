@@ -311,7 +311,7 @@ export function YoutubePublishBetaPanel({
             <FlaskConical className="h-4 w-4 text-studio-amber" />
           </div>
           <div className="space-y-1">
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <h2 className="text-sm font-bold text-studio-ink">Direct YouTube Publish</h2>
               <span className="rounded-full bg-studio-amber/20 border border-studio-amber/40 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-studio-amber">
                 BETA &bull; ISOLATED TAB
@@ -779,7 +779,7 @@ export function YoutubePublishBetaPanel({
                     <span className="rounded bg-studio-amber/15 border border-studio-amber/35 px-2 py-0.5 text-[10px] font-bold uppercase text-studio-amber">
                       {rev.actionType}
                     </span>
-                    <span className="font-mono text-[11px] text-studio-muted">
+                    <span className="font-mono text-[11px] text-studio-muted break-all">
                       {rev.videoId} &bull; {new Date(rev.createdAt).toLocaleString()}
                     </span>
                   </div>

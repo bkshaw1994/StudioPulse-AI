@@ -85,10 +85,10 @@ export function ChannelAuditCard({ audit }: ChannelAuditCardProps) {
   return (
     <div className="space-y-5">
       {/* Header & Scores */}
-      <section className="rounded-2xl border border-studio-border bg-studio-surface p-5 space-y-4">
+      <section className="rounded-2xl border border-studio-border bg-studio-surface p-4 sm:p-5 space-y-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <Tv className="h-4 w-4 text-studio-accent" />
               <h2 className="text-lg font-bold text-studio-ink">{audit.channelName}</h2>
             </div>
@@ -98,7 +98,7 @@ export function ChannelAuditCard({ audit }: ChannelAuditCardProps) {
             </span>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <CopyButton text={markdownExport} label="Copy Audit" />
             <button
               type="button"
@@ -125,7 +125,7 @@ export function ChannelAuditCard({ audit }: ChannelAuditCardProps) {
 
       {/* Growth Playbook: Views, Likes & Subscribers */}
       {audit.growthPlaybook && (
-        <section className="rounded-2xl border border-studio-accent/35 bg-studio-surface p-5 space-y-4">
+        <section className="rounded-2xl border border-studio-accent/35 bg-studio-surface p-4 sm:p-5 space-y-4">
           <div className="flex items-center justify-between">
             <h3 className="text-sm font-semibold text-studio-ink">
               Growth Playbook: Increase Views, Likes &amp; Subscribers
@@ -323,7 +323,7 @@ export function ChannelAuditCard({ audit }: ChannelAuditCardProps) {
               className="rounded-xl border border-studio-border bg-studio-bg p-3.5 space-y-1.5"
             >
               <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <span className="rounded bg-studio-accent/15 px-2 py-0.5 text-[11px] font-semibold text-studio-accent">
                     {idea.format}
                   </span>

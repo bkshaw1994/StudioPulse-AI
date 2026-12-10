@@ -258,10 +258,10 @@ export default function VideoOptimizerPage() {
         ) : undefined
       }
     >
-      <main className="mx-auto w-full max-w-[1440px] px-4 sm:px-6 py-6 space-y-6">
+      <main className="mx-auto w-full max-w-[1440px] px-3 sm:px-6 py-4 sm:py-6 space-y-5 sm:space-y-6">
         {/* Totally Separate Tab Switcher: AI Copy Studio vs Direct Publish (Beta) */}
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="inline-flex rounded-2xl border border-studio-border bg-studio-surface p-1 gap-1">
+          <div className="flex flex-wrap sm:inline-flex w-full sm:w-auto rounded-2xl border border-studio-border bg-studio-surface p-1 gap-1">
             <button
               type="button"
               onClick={() => setActiveTab("studio")}
@@ -365,7 +365,7 @@ export default function VideoOptimizerPage() {
                 <img
                   src={video.thumbnailUrl}
                   alt={video.title}
-                  className="h-36 w-64 shrink-0 rounded-xl border border-studio-border object-cover"
+                  className="w-full sm:w-56 md:w-64 aspect-video sm:aspect-auto sm:h-36 shrink-0 rounded-xl border border-studio-border object-cover"
                 />
               )}
               <div className="space-y-2 min-w-0">
@@ -530,7 +530,7 @@ export default function VideoOptimizerPage() {
 
         {/* Live Stepper */}
         {running && (
-          <div className="rounded-2xl border border-studio-border bg-studio-surface p-4 grid grid-cols-3 gap-2">
+          <div className="rounded-2xl border border-studio-border bg-studio-surface p-4 grid grid-cols-1 sm:grid-cols-3 gap-2">
             <StepPill
               label="1. Extracting Video Context"
               active={pipelineStage === "STAGE:EXTRACTING"}

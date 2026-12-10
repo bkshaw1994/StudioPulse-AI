@@ -265,7 +265,7 @@ export default function ChannelAnalyticsPage() {
         </>
       }
     >
-      <main className="mx-auto w-full max-w-[1440px] px-4 sm:px-6 py-6 space-y-6">
+      <main className="mx-auto w-full max-w-[1440px] px-3 sm:px-6 py-4 sm:py-6 space-y-5 sm:space-y-6">
         {!channel ? (
           <div className="rounded-2xl border border-dashed border-studio-border bg-studio-surface p-10 text-center space-y-3">
             <Tv className="h-8 w-8 text-studio-accent mx-auto" />
@@ -284,7 +284,7 @@ export default function ChannelAnalyticsPage() {
           <>
             {/* Channel Section Option Tabs: Channel Graphs Overview vs Areas of Improvement */}
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="inline-flex rounded-2xl border border-studio-border bg-studio-surface p-1 gap-1">
+              <div className="flex flex-wrap sm:inline-flex w-full sm:w-auto rounded-2xl border border-studio-border bg-studio-surface p-1 gap-1">
                 <button
                   type="button"
                   onClick={() => setActiveTab("overview")}
