@@ -2,6 +2,16 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { buildPageWindow, paginateItems } from "../src/lib/pagination.ts";
 import {
+  buildUploadGaps,
+  compareTwoVideos,
+  computeGapHours,
+  formatGapDuration,
+  selectTopComparisonPair,
+  sortVideosByViews,
+  sortVideosChronological,
+} from "../src/lib/uploadComparison.ts";
+import type { ChannelVideoDto } from "../src/types/api.ts";
+import {
   ApiError,
   api,
   clearAuthSession,
@@ -318,4 +328,94 @@ test("api client exercises all workspace, AI, thumbnail, YouTube Publish, and SS
   } finally {
     globalThis.fetch = originalFetch;
   }
+});
+
+test("uploadComparison computes upload cycle gaps, last-two comparison, and top content pairs", () => {
+  const nowMs = Date.parse("2026-12-10T12:00:00Z");
+  const sampleVideos: ChannelVideoDto[] = [
+    {
+      videoId: "v_latest",
+      title: "Rockbreaker Takedown",
+      url: "https://www.youtube.com/shorts/v_latest",
+      thumbnailUrl: "https://i.ytimg.com/vi/v_latest/hqdefault.jpg",
+      publishedAt: "2026-12-10T02:00:00Z",
+      views: 300,
+      ratingAverage: 5,
+      ratingCount: 15,
+      descriptionSnippet: "Short clip",
+      shortVideo: true,
+      titleLength: 20,
+      watchTimeMinutes: 120,
+      subscribersGained: 4,
+    },
+    {
+      videoId: "v_prev",
+      title: "Horizon Forbidden West Complete Walkthrough & Trophy Guide Part 1",
+      url: "https://www.youtube.com/watch?v=v_prev",
+      thumbnailUrl: "https://i.ytimg.com/vi/v_prev/hqdefault.jpg",
+      publishedAt: "2026-12-08T14:00:00Z",
+      views: 600,
+      ratingAverage: 4.9,
+      ratingCount: 24,
+      descriptionSnippet: "Long guide",
+      shortVideo: false,
+      titleLength: 65,
+      watchTimeMinutes: 840,
+      subscribersGained: 10,
+    },
+    {
+      videoId: "v_top",
+      title: "Shellsnapper 1HP Boss Victory",
+      url: "https://www.youtube.com/watch?v=v_top",
+      thumbnailUrl: "https://i.ytimg.com/vi/v_top/hqdefault.jpg",
+      publishedAt: "2026-12-01T14:00:00Z",
+      views: 2400,
+      ratingAverage: 4.8,
+      ratingCount: 120,
+      descriptionSnippet: "Boss guide",
+      shortVideo: false,
+      titleLength: 29,
+      watchTimeMinutes: 2500,
+      subscribersGained: 32,
+    },
+  ];
+
+  assert.equal(formatGapDuration(null), "—");
+  assert.equal(formatGapDuration(0.5), "30m");
+  assert.equal(formatGapDuration(9.25), "9h 15m");
+  assert.equal(formatGapDuration(36), "1d 12h");
+  assert.equal(computeGapHours("2026-12-10T02:00:00Z", "2026-12-08T14:00:00Z"), 36);
+  assert.equal(computeGapHours(undefined, "2026-12-08T14:00:00Z"), null);
+
+  const ordered = sortVideosChronological(sampleVideos);
+  assert.equal(ordered[0].videoId, "v_latest");
+  assert.equal(sortVideosByViews(sampleVideos)[0].videoId, "v_top");
+
+  const gaps = buildUploadGaps(sampleVideos, 4.0);
+  assert.equal(gaps.length, 2);
+  assert.equal(gaps[0].gapHours, 36);
+  assert.equal(gaps[0].cadenceStatus, "faster");
+  assert.equal(gaps[1].gapDays, 7);
+  assert.equal(gaps[1].cadenceStatus, "slower");
+  assert.equal(buildUploadGaps(sampleVideos, 0).length, 2);
+
+  const headToHead = compareTwoVideos(ordered[0], ordered[1], nowMs);
+  assert.equal(headToHead.gapBetweenFormatted, "1d 12h");
+  assert.ok(headToHead.metrics.some((m) => m.label === "Watch Time"));
+  assert.ok(headToHead.metrics.some((m) => m.label === "Subscribers Gained"));
+  assert.ok(headToHead.takeaways.length >= 2);
+
+  const topPair = selectTopComparisonPair(sampleVideos, "top_pair");
+  assert.equal(topPair.left?.videoId, "v_top");
+  assert.equal(topPair.right?.videoId, "v_prev");
+
+  const formatPair = selectTopComparisonPair(sampleVideos, "format_leaders");
+  assert.equal(formatPair.left?.videoId, "v_top");
+  assert.equal(formatPair.right?.videoId, "v_latest");
+
+  const topVsLatest = selectTopComparisonPair(sampleVideos, "top_vs_latest");
+  assert.equal(topVsLatest.left?.videoId, "v_top");
+  assert.equal(topVsLatest.right?.videoId, "v_latest");
+
+  assert.equal(selectTopComparisonPair([], "top_pair").left, null);
 });
