@@ -388,6 +388,7 @@ export default function ProjectStudioPage() {
     <StudioShell
       user={user}
       aiConfigured={aiStatus?.configured}
+      splitScroll
       pageTitle={project?.title || "Workspace"}
       pageSubtitle={project?.description || undefined}
       backHref="/dashboard"
@@ -405,9 +406,9 @@ export default function ProjectStudioPage() {
       }
     >
       {/* Split-Pane Studio */}
-      <div className="mx-auto grid w-full max-w-[1600px] flex-1 gap-6 px-4 sm:px-6 py-6 lg:grid-cols-12">
+      <div className="mx-auto grid w-full max-w-[1600px] flex-1 gap-6 px-4 sm:px-6 py-4 sm:py-5 lg:h-full lg:min-h-0 lg:grid-cols-12 lg:overflow-hidden">
         {/* Left Pane */}
-        <div className="lg:col-span-5 space-y-5">
+        <div className="lg:col-span-5 space-y-5 lg:h-full lg:min-h-0 lg:overflow-y-auto lg:pr-2">
           {/* Mode Tabs */}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 rounded-2xl border border-studio-border bg-studio-surface p-1.5">
             <button
@@ -800,7 +801,7 @@ export default function ProjectStudioPage() {
         </div>
 
         {/* Right Pane */}
-        <div className="lg:col-span-7 space-y-4">
+        <div className="lg:col-span-7 space-y-4 lg:h-full lg:min-h-0 lg:overflow-y-auto lg:pr-2">
           {/* Right Pane View Tabs (Analytics & Videos | AI Growth Audit | Publishing Kit) */}
           {(channelSnapshot || loadingSnapshot || activeRun?.channelAudit || activeRun?.publishingKit) && (
             <div className="flex flex-wrap items-center justify-between gap-3">

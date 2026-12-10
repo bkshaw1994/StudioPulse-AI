@@ -481,6 +481,7 @@ export default function ChannelDashboardPage() {
     <StudioShell
       user={user}
       aiConfigured={aiStatus?.configured}
+      splitScroll
       pageTitle={channelSnapshot?.channelTitle || channel.title}
       pageSubtitle={
         channelSnapshot?.subscriberText
@@ -538,9 +539,9 @@ export default function ChannelDashboardPage() {
       }
     >
       {/* Main Single-Channel Studio */}
-      <div className="mx-auto grid w-full max-w-[1600px] flex-1 gap-6 px-4 sm:px-6 py-6 lg:grid-cols-12">
+      <div className="mx-auto grid w-full max-w-[1600px] flex-1 gap-6 px-4 sm:px-6 py-4 sm:py-5 lg:h-full lg:min-h-0 lg:grid-cols-12 lg:overflow-hidden">
         {/* Left Pane: Studio Controls */}
-        <div className="lg:col-span-5 space-y-5">
+        <div className="lg:col-span-5 space-y-5 lg:h-full lg:min-h-0 lg:overflow-y-auto lg:pr-2">
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 rounded-2xl border border-studio-border bg-studio-surface p-1.5">
             <button
               type="button"
@@ -939,7 +940,7 @@ export default function ChannelDashboardPage() {
         </div>
 
         {/* Right Pane: Analytics & Graphs | AI Audit | Publishing Kit */}
-        <div className="lg:col-span-7 space-y-4">
+        <div className="lg:col-span-7 space-y-4 lg:h-full lg:min-h-0 lg:overflow-y-auto lg:pr-2">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="inline-flex rounded-xl border border-studio-border bg-studio-surface p-1 gap-1">
               <button
