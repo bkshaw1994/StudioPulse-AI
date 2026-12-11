@@ -1,44 +1,27 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630" fill="none">
-  <defs>
-    <linearGradient id="bgGrad" x1="0" y1="0" x2="1200" y2="630" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#FBF9F5"/>
-      <stop offset="55%" stop-color="#FFFFFF"/>
-      <stop offset="100%" stop-color="#F3EFE8"/>
-    </linearGradient>
-    <radialGradient id="coralGlow" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(220 110) rotate(35) scale(520 340)">
-      <stop stop-color="#F05A36" stop-opacity="0.16"/>
-      <stop offset="100%" stop-color="#F05A36" stop-opacity="0"/>
-    </radialGradient>
-    <radialGradient id="cyanGlow" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(980 510) rotate(-25) scale(500 320)">
-      <stop stop-color="#0284C7" stop-opacity="0.14"/>
-      <stop offset="100%" stop-color="#0284C7" stop-opacity="0"/>
-    </radialGradient>
-  </defs>
-  <rect width="1200" height="630" fill="url(#bgGrad)"/>
-  <rect width="1200" height="630" fill="url(#coralGlow)"/>
-  <rect width="1200" height="630" fill="url(#cyanGlow)"/>
-  <rect x="48" y="48" width="1104" height="534" rx="28" stroke="#151B26" stroke-opacity="0.12" stroke-width="2" fill="#FFFFFF" fill-opacity="0.85"/>
+  <rect width="1200" height="630" fill="#F8FAFC"/>
+  <rect x="48" y="48" width="1104" height="534" rx="20" stroke="#E2E8F0" stroke-width="2" fill="#FFFFFF"/>
 
-  <rect x="96" y="102" width="54" height="54" rx="14" fill="#F3EFE8" stroke="#F05A36" stroke-opacity="0.45"/>
-  <path d="M115 117L136 129L115 141V117Z" fill="#F05A36"/>
-  <text x="168" y="138" fill="#151B26" font-family="system-ui, -apple-system, sans-serif" font-size="30" font-weight="800">StudioPulse AI v2</text>
+  <rect x="96" y="102" width="52" height="52" rx="12" fill="#0F172A"/>
+  <path d="M115 116L135 128L115 140V116Z" fill="#FFFFFF"/>
+  <text x="166" y="138" fill="#0F172A" font-family="system-ui, -apple-system, sans-serif" font-size="30" font-weight="700">StudioPulse AI v2</text>
 
-  <rect x="96" y="182" width="335" height="36" rx="18" fill="#059669" fill-opacity="0.12" stroke="#059669" stroke-opacity="0.35"/>
-  <text x="116" y="206" fill="#059669" font-family="system-ui, sans-serif" font-size="16" font-weight="700">YOUTUBE SEO &amp; ANALYTICS STUDIO</text>
+  <rect x="96" y="182" width="335" height="36" rx="8" fill="#F1F5F9" stroke="#E2E8F0"/>
+  <text x="116" y="206" fill="#334155" font-family="system-ui, sans-serif" font-size="15" font-weight="700">YOUTUBE SEO &amp; ANALYTICS STUDIO</text>
 
-  <text x="96" y="292" fill="#151B26" font-family="system-ui, -apple-system, sans-serif" font-size="56" font-weight="800">Turn Every Upload Into</text>
-  <text x="96" y="362" fill="#F05A36" font-family="system-ui, -apple-system, sans-serif" font-size="56" font-weight="800">High-CTR Packaging &amp; Growth</text>
-  <text x="96" y="422" fill="#525F75" font-family="system-ui, -apple-system, sans-serif" font-size="24">3-Step Gemini Pipeline • Separate Shorts vs. Long Metrics • Best Upload Time</text>
+  <text x="96" y="292" fill="#0F172A" font-family="system-ui, -apple-system, sans-serif" font-size="54" font-weight="800">Turn Every Upload Into</text>
+  <text x="96" y="360" fill="#1D4ED8" font-family="system-ui, -apple-system, sans-serif" font-size="54" font-weight="800">High-CTR Packaging &amp; Growth</text>
+  <text x="96" y="420" fill="#475569" font-family="system-ui, -apple-system, sans-serif" font-size="24">3-Step Gemini Pipeline • Separate Shorts vs. Long Metrics • Best Upload Time</text>
 
-  <rect x="96" y="476" width="220" height="48" rx="12" fill="#FBF9F5" stroke="#151B26" stroke-opacity="0.15"/>
-  <text x="122" y="506" fill="#151B26" font-family="monospace" font-size="18" font-weight="700">00:00 Chapters</text>
+  <rect x="96" y="476" width="220" height="48" rx="8" fill="#F8FAFC" stroke="#E2E8F0"/>
+  <text x="122" y="506" fill="#0F172A" font-family="monospace" font-size="18" font-weight="600">00:00 Chapters</text>
 
-  <rect x="336" y="476" width="248" height="48" rx="12" fill="#FBF9F5" stroke="#0284C7" stroke-opacity="0.3"/>
-  <text x="362" y="506" fill="#0284C7" font-family="monospace" font-size="18" font-weight="700">Vision CTR Critic</text>
+  <rect x="336" y="476" width="248" height="48" rx="8" fill="#F8FAFC" stroke="#E2E8F0"/>
+  <text x="362" y="506" fill="#0F172A" font-family="monospace" font-size="18" font-weight="600">Vision CTR Critic</text>
 
-  <rect x="604" y="476" width="244" height="48" rx="12" fill="#FBF9F5" stroke="#059669" stroke-opacity="0.3"/>
-  <text x="630" y="506" fill="#059669" font-family="monospace" font-size="18" font-weight="700">Best Time Advisor</text>
+  <rect x="604" y="476" width="244" height="48" rx="8" fill="#F8FAFC" stroke="#E2E8F0"/>
+  <text x="630" y="506" fill="#0F172A" font-family="monospace" font-size="18" font-weight="600">Best Time Advisor</text>
 
-  <rect x="868" y="476" width="236" height="48" rx="12" fill="#F05A36"/>
-  <text x="900" y="506" fill="#FFFFFF" font-family="system-ui, sans-serif" font-size="18" font-weight="800">Launch Studio →</text>
+  <rect x="868" y="476" width="236" height="48" rx="8" fill="#1D4ED8"/>
+  <text x="900" y="506" fill="#FFFFFF" font-family="system-ui, sans-serif" font-size="18" font-weight="700">Launch Studio →</text>
 </svg>

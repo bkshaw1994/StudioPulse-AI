@@ -1,5 +1,5 @@
 (function () {
-  const THEME_KEY = "studiopulse_marketing_theme_v2";
+  const THEME_KEY = "studiopulse_marketing_theme_v3";
   const DEFAULT_APP_URL = "http://localhost:3000";
 
   // Allow overriding the destination app URL via ?app=https://app.example.com or meta tag
