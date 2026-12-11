@@ -4,8 +4,8 @@
   "description": "AI YouTube packaging studio, Shorts vs. Long-Form analytics, and optimal upload timing workspace.",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#11151d",
-  "theme_color": "#e0a458",
+  "background_color": "#fbf9f5",
+  "theme_color": "#f05a36",
   "icons": [
     {
       "src": "./favicon.svg",

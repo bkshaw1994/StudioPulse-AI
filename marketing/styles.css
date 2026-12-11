@@ -1,4 +1,21 @@
 :root {
+  --bg: #fbf9f5;
+  --surface: #ffffff;
+  --elevated: #f3efe8;
+  --border: rgba(21, 27, 38, 0.11);
+  --ink: #151b26;
+  --muted: #525f75;
+  --accent: #f05a36;
+  --accent-bright: #ff8c42;
+  --accent-ink: #ffffff;
+  --pulse: #0284c7;
+  --violet: #7c3aed;
+  --emerald: #059669;
+  --rose: #e11d48;
+  --shadow: 0 22px 54px rgba(21, 27, 38, 0.08);
+}
+
+html[data-theme="dusk"] {
   --bg: #0b0e17;
   --surface: #131826;
   --elevated: #1a2134;
@@ -13,23 +30,6 @@
   --emerald: #34d399;
   --rose: #fb7185;
   --shadow: 0 24px 68px rgba(4, 7, 16, 0.58);
-}
-
-html[data-theme="paper"] {
-  --bg: #faf8f5;
-  --surface: #ffffff;
-  --elevated: #f1ede6;
-  --border: rgba(22, 27, 38, 0.11);
-  --ink: #161b26;
-  --muted: #556074;
-  --accent: #e05336;
-  --accent-bright: #f08a3c;
-  --accent-ink: #ffffff;
-  --pulse: #0284c7;
-  --violet: #7c3aed;
-  --emerald: #059669;
-  --rose: #e11d48;
-  --shadow: 0 20px 48px rgba(22, 27, 38, 0.09);
 }
 
 *,
@@ -47,9 +47,9 @@ html {
 body {
   margin: 0;
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
-  background: radial-gradient(circle at 10% -4%, rgba(255, 122, 89, 0.2), transparent 36%),
-    radial-gradient(circle at 90% 6%, rgba(56, 189, 248, 0.16), transparent 34%),
-    radial-gradient(circle at 52% 28%, rgba(167, 139, 250, 0.12), transparent 42%),
+  background: radial-gradient(circle at 8% -2%, rgba(240, 90, 54, 0.12), transparent 36%),
+    radial-gradient(circle at 92% 4%, rgba(2, 132, 199, 0.1), transparent 36%),
+    radial-gradient(circle at 50% 24%, rgba(124, 58, 237, 0.06), transparent 44%),
     var(--bg);
   color: var(--ink);
   line-height: 1.6;
@@ -107,7 +107,7 @@ a {
   top: 0;
   z-index: 40;
   backdrop-filter: blur(16px);
-  background: color-mix(in srgb, var(--bg) 82%, transparent);
+  background: color-mix(in srgb, var(--bg) 88%, transparent);
   border-bottom: 1px solid var(--border);
 }
 
@@ -140,9 +140,9 @@ a {
   letter-spacing: 0.08em;
   padding: 0.15rem 0.45rem;
   border-radius: 999px;
-  border: 1px solid color-mix(in srgb, var(--accent) 50%, transparent);
-  background: color-mix(in srgb, var(--accent) 16%, transparent);
-  color: var(--accent-bright);
+  border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  color: var(--accent);
 }
 
 .nav-links {
@@ -205,21 +205,21 @@ a {
 .btn-primary {
   background: linear-gradient(135deg, var(--accent), var(--accent-bright));
   color: var(--accent-ink);
-  box-shadow: 0 10px 28px color-mix(in srgb, var(--accent) 32%, transparent);
+  box-shadow: 0 10px 26px color-mix(in srgb, var(--accent) 28%, transparent);
 }
 
 .btn-primary:hover {
-  box-shadow: 0 14px 34px color-mix(in srgb, var(--accent) 44%, transparent);
+  box-shadow: 0 14px 32px color-mix(in srgb, var(--accent) 38%, transparent);
 }
 
 .btn-secondary {
-  background: color-mix(in srgb, var(--surface) 88%, transparent);
+  background: var(--surface);
   color: var(--ink);
   border-color: var(--border);
 }
 
 .btn-secondary:hover {
-  border-color: color-mix(in srgb, var(--pulse) 65%, var(--border));
+  border-color: color-mix(in srgb, var(--pulse) 55%, var(--border));
 }
 
 .btn-lg {
@@ -262,7 +262,7 @@ a {
   inset: 0;
   background-image: radial-gradient(color-mix(in srgb, var(--ink) 10%, transparent) 1px, transparent 1px);
   background-size: 28px 28px;
-  mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 0.5), transparent 85%);
+  mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 0.35), transparent 85%);
   pointer-events: none;
 }
 
@@ -279,8 +279,8 @@ a {
   align-items: center;
   gap: 0.5rem;
   border-radius: 999px;
-  border: 1px solid color-mix(in srgb, var(--emerald) 45%, transparent);
-  background: color-mix(in srgb, var(--emerald) 12%, transparent);
+  border: 1px solid color-mix(in srgb, var(--emerald) 35%, transparent);
+  background: color-mix(in srgb, var(--emerald) 10%, var(--surface));
   color: var(--emerald);
   padding: 0.32rem 0.88rem;
   font-size: 0.76rem;
@@ -293,13 +293,13 @@ a {
   height: 8px;
   border-radius: 50%;
   background: var(--emerald);
-  box-shadow: 0 0 0 0 color-mix(in srgb, var(--emerald) 65%, transparent);
+  box-shadow: 0 0 0 0 color-mix(in srgb, var(--emerald) 60%, transparent);
   animation: pulseRing 2.1s infinite;
 }
 
 @keyframes pulseRing {
   0% {
-    box-shadow: 0 0 0 0 color-mix(in srgb, var(--emerald) 60%, transparent);
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--emerald) 55%, transparent);
   }
   70% {
     box-shadow: 0 0 0 8px transparent;
@@ -352,24 +352,19 @@ h1 {
   padding: 0.32rem 0.7rem;
   border-radius: 999px;
   border: 1px solid var(--border);
-  background: color-mix(in srgb, var(--surface) 88%, transparent);
+  background: var(--surface);
 }
 
 /* Interactive Hero Transformation Card */
 .studio-preview {
   position: relative;
-  background: linear-gradient(
-    165deg,
-    color-mix(in srgb, var(--elevated) 82%, var(--surface)),
-    color-mix(in srgb, var(--surface) 95%, transparent)
-  );
-  border: 1px solid color-mix(in srgb, var(--accent) 34%, var(--border));
+  background: var(--surface);
+  border: 1px solid color-mix(in srgb, var(--accent) 26%, var(--border));
   border-radius: 22px;
   padding: 1.3rem;
-  box-shadow: var(--shadow), 0 0 50px color-mix(in srgb, var(--accent) 12%, transparent);
+  box-shadow: var(--shadow), 0 0 42px color-mix(in srgb, var(--accent) 8%, transparent);
   display: grid;
   gap: 0.85rem;
-  backdrop-filter: blur(12px);
 }
 
 .preview-topbar {
@@ -412,7 +407,7 @@ h1 {
 .compare-toggle {
   display: inline-flex;
   gap: 0.25rem;
-  background: var(--bg);
+  background: var(--elevated);
   border: 1px solid var(--border);
   border-radius: 999px;
   padding: 0.2rem;
@@ -441,7 +436,7 @@ h1 {
 }
 
 .metric-box {
-  background: color-mix(in srgb, var(--bg) 90%, transparent);
+  background: var(--bg);
   border: 1px solid var(--border);
   border-radius: 12px;
   padding: 0.75rem;
@@ -483,7 +478,7 @@ h1 {
   gap: 0.6rem;
   border-radius: 10px;
   border: 1px solid var(--border);
-  background: color-mix(in srgb, var(--bg) 90%, transparent);
+  background: var(--bg);
   padding: 0.55rem 0.75rem;
   font-size: 0.78rem;
 }
@@ -494,18 +489,18 @@ h1 {
   font-weight: 700;
   padding: 0.16rem 0.52rem;
   border-radius: 999px;
-  background: color-mix(in srgb, var(--pulse) 18%, transparent);
+  background: color-mix(in srgb, var(--pulse) 14%, transparent);
   color: var(--pulse);
   white-space: nowrap;
 }
 
 .pill-tag.emerald {
-  background: color-mix(in srgb, var(--emerald) 18%, transparent);
+  background: color-mix(in srgb, var(--emerald) 14%, transparent);
   color: var(--emerald);
 }
 
 .pill-tag.rose {
-  background: color-mix(in srgb, var(--rose) 18%, transparent);
+  background: color-mix(in srgb, var(--rose) 14%, transparent);
   color: var(--rose);
 }
 
@@ -521,14 +516,11 @@ h1 {
 }
 
 .impact-card {
-  background: linear-gradient(
-    180deg,
-    color-mix(in srgb, var(--elevated) 45%, var(--surface)),
-    var(--surface)
-  );
+  background: var(--surface);
   border: 1px solid var(--border);
   border-radius: 16px;
   padding: 1.1rem;
+  box-shadow: 0 6px 20px rgba(21, 27, 38, 0.04);
   transition: transform 0.16s ease, border-color 0.16s ease;
 }
 
@@ -568,7 +560,7 @@ h1 {
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.1em;
-  color: var(--accent-bright);
+  color: var(--accent);
 }
 
 h2 {
@@ -592,24 +584,21 @@ h2 {
 }
 
 .card {
-  background: linear-gradient(
-    180deg,
-    color-mix(in srgb, var(--elevated) 38%, var(--surface)),
-    var(--surface)
-  );
+  background: var(--surface);
   border: 1px solid var(--border);
   border-radius: 18px;
   padding: 1.3rem;
   display: flex;
   flex-direction: column;
   gap: 0.55rem;
+  box-shadow: 0 8px 24px rgba(21, 27, 38, 0.04);
   transition: transform 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease;
 }
 
 .card:hover {
   transform: translateY(-3px);
-  border-color: color-mix(in srgb, var(--accent) 52%, var(--border));
-  box-shadow: 0 14px 36px color-mix(in srgb, var(--accent) 9%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 48%, var(--border));
+  box-shadow: var(--shadow);
 }
 
 .card-badge {
@@ -620,22 +609,22 @@ h2 {
   letter-spacing: 0.06em;
   padding: 0.2rem 0.58rem;
   border-radius: 999px;
-  background: color-mix(in srgb, var(--accent) 16%, transparent);
-  color: var(--accent-bright);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  color: var(--accent);
 }
 
 .card-badge.emerald {
-  background: color-mix(in srgb, var(--emerald) 16%, transparent);
+  background: color-mix(in srgb, var(--emerald) 12%, transparent);
   color: var(--emerald);
 }
 
 .card-badge.pulse {
-  background: color-mix(in srgb, var(--pulse) 16%, transparent);
+  background: color-mix(in srgb, var(--pulse) 12%, transparent);
   color: var(--pulse);
 }
 
 .card-badge.rose {
-  background: color-mix(in srgb, var(--rose) 16%, transparent);
+  background: color-mix(in srgb, var(--rose) 12%, transparent);
   color: var(--rose);
 }
 
@@ -652,11 +641,7 @@ h2 {
 
 /* Interactive Feature Showcase */
 .tabs-shell {
-  background: linear-gradient(
-    180deg,
-    color-mix(in srgb, var(--elevated) 35%, var(--surface)),
-    var(--surface)
-  );
+  background: var(--surface);
   border: 1px solid var(--border);
   border-radius: 22px;
   padding: 1.4rem;
@@ -686,7 +671,7 @@ h2 {
   background: linear-gradient(135deg, var(--accent), var(--accent-bright));
   color: var(--accent-ink);
   border-color: transparent;
-  box-shadow: 0 6px 18px color-mix(in srgb, var(--accent) 28%, transparent);
+  box-shadow: 0 6px 18px color-mix(in srgb, var(--accent) 25%, transparent);
 }
 
 .tab-panel {
@@ -734,10 +719,10 @@ h2 {
 .tester-box {
   background: linear-gradient(
     145deg,
-    color-mix(in srgb, var(--pulse) 9%, var(--surface)),
-    color-mix(in srgb, var(--violet) 8%, var(--surface))
+    color-mix(in srgb, var(--pulse) 6%, var(--surface)),
+    color-mix(in srgb, var(--accent) 5%, var(--surface))
   );
-  border: 1px solid color-mix(in srgb, var(--pulse) 40%, var(--border));
+  border: 1px solid color-mix(in srgb, var(--pulse) 32%, var(--border));
   border-radius: 22px;
   padding: 1.55rem;
   display: grid;
@@ -782,7 +767,7 @@ h2 {
   width: 100%;
   border-radius: 12px;
   border: 1px solid var(--border);
-  background: var(--bg);
+  background: var(--surface);
   color: var(--ink);
   padding: 0.75rem 0.9rem;
   font-size: 0.9rem;
@@ -797,7 +782,7 @@ h2 {
   height: 10px;
   width: 100%;
   border-radius: 999px;
-  background: var(--bg);
+  background: var(--elevated);
   border: 1px solid var(--border);
   overflow: hidden;
 }
@@ -820,9 +805,9 @@ h2 {
   aspect-ratio: 16 / 9;
   background: linear-gradient(
     135deg,
-    color-mix(in srgb, var(--accent) 34%, var(--elevated)),
-    color-mix(in srgb, var(--pulse) 36%, var(--bg)) 60%,
-    color-mix(in srgb, var(--violet) 32%, var(--bg))
+    color-mix(in srgb, var(--accent) 28%, var(--elevated)),
+    color-mix(in srgb, var(--pulse) 30%, var(--elevated)) 60%,
+    color-mix(in srgb, var(--violet) 26%, var(--elevated))
   );
   display: flex;
   align-items: flex-end;
@@ -838,14 +823,14 @@ h2 {
   aspect-ratio: 16 / 10;
   background: linear-gradient(
     135deg,
-    color-mix(in srgb, var(--rose) 38%, var(--elevated)),
-    color-mix(in srgb, var(--accent) 28%, var(--bg))
+    color-mix(in srgb, var(--rose) 30%, var(--elevated)),
+    color-mix(in srgb, var(--accent) 24%, var(--elevated))
   );
 }
 
 .feed-thumb-badge {
-  background: rgba(11, 14, 23, 0.84);
-  color: #f4f7fb;
+  background: rgba(21, 27, 38, 0.84);
+  color: #ffffff;
   padding: 0.22rem 0.54rem;
   border-radius: 6px;
 }
@@ -882,6 +867,7 @@ h2 {
   border: 1px solid var(--border);
   border-radius: 14px;
   overflow: hidden;
+  box-shadow: 0 4px 16px rgba(21, 27, 38, 0.03);
 }
 
 .faq-trigger {
@@ -915,11 +901,11 @@ h2 {
 .cta-banner {
   background: linear-gradient(
     135deg,
-    color-mix(in srgb, var(--accent) 22%, var(--surface)),
-    color-mix(in srgb, var(--pulse) 18%, var(--surface)) 55%,
-    color-mix(in srgb, var(--violet) 16%, var(--surface))
+    color-mix(in srgb, var(--accent) 13%, var(--surface)),
+    color-mix(in srgb, var(--pulse) 11%, var(--surface)) 55%,
+    color-mix(in srgb, var(--violet) 9%, var(--surface))
   );
-  border: 1px solid color-mix(in srgb, var(--accent) 44%, var(--border));
+  border: 1px solid color-mix(in srgb, var(--accent) 32%, var(--border));
   border-radius: 22px;
   padding: 2.35rem 1.9rem;
   display: flex;
@@ -954,7 +940,7 @@ h2 {
 
 .footer-links a:hover,
 .credit-link {
-  color: var(--accent-bright);
+  color: var(--accent);
 }
 
 /* Scroll Reveal */

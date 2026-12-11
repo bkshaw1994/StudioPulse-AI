@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-theme="dusk">
+<html lang="en" data-theme="paper">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -16,45 +16,43 @@
       name="robots"
       content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1"
     />
-    <meta name="theme-color" content="#0b0e17" />
+    <meta name="theme-color" content="#fbf9f5" />
     <meta name="studiopulse-app-url" content="http://localhost:3000" />
 
-    <!-- Canonical & Manifest (update canonical URL when custom domain is connected) -->
-    <link rel="canonical" href="https://studiopulse-ai.vercel.app/" />
-    <link rel="manifest" href="./site.webmanifest" />
-    <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>StudioPulse AI v2 — YouTube SEO, Shorts Analytics &amp; Upload Time Optimizer</title>
+  <meta name="description"
+    content="Grow faster on YouTube with StudioPulse AI v2: 3-step Gemini packaging, separate Shorts vs. Long Video metrics, Best Upload Time predictor, Thumbnail Critic, and OAuth Direct Publish." />
+  <meta name="keywords"
+    content="YouTube SEO tool, AI YouTube title generator, YouTube Shorts analytics, best time to upload YouTube, thumbnail CTR critic, YouTube chapters generator, StudioPulse AI" />
+  <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1" />
+  <meta name="theme-color" content="#11151d" />
+  <meta name="studiopulse-app-url" content="http://localhost:3000" />
 
-    <!-- Open Graph -->
-    <meta property="og:site_name" content="StudioPulse AI" />
-    <meta
-      property="og:title"
-      content="StudioPulse AI v2 — Package Every YouTube Video for Clicks, Retention &amp; Reach"
-    />
-    <meta
-      property="og:description"
-      content="3-step Gemini packaging studio, separate Long vs. Shorts analytics, localized Best Upload Time advisor, Day-Wise Data logs, and Direct YouTube Publish Beta."
-    />
-    <meta property="og:type" content="website" />
-    <meta property="og:url" content="https://studiopulse-ai.vercel.app/" />
-    <meta property="og:image" content="./og-preview.svg" />
-    <meta property="og:image:alt" content="StudioPulse AI v2 YouTube Creator Studio Dashboard Preview" />
+  <!-- Canonical & Manifest (update canonical URL when custom domain is connected) -->
+  <link rel="canonical" href="https://studiopulse-ai.vercel.app/" />
+  <link rel="manifest" href="./site.webmanifest" />
+  <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
 
-    <!-- Twitter / X Card -->
-    <meta name="twitter:card" content="summary_large_image" />
-    <meta
-      name="twitter:title"
-      content="StudioPulse AI v2 — YouTube SEO, Shorts Analytics &amp; Upload Timing"
-    />
-    <meta
-      name="twitter:description"
-      content="Generate high-CTR titles, 00:00 chapters, separate Shorts vs. Long metrics, and exact next upload timing powered by Google Gemini."
-    />
-    <meta name="twitter:image" content="./og-preview.svg" />
+  <!-- Open Graph -->
+  <meta property="og:site_name" content="StudioPulse AI" />
+  <meta property="og:title"
+    content="StudioPulse AI v2 — Package Every YouTube Video for Clicks, Retention &amp; Reach" />
+  <meta property="og:description"
+    content="3-step Gemini packaging studio, separate Long vs. Shorts analytics, localized Best Upload Time advisor, Day-Wise Data logs, and Direct YouTube Publish Beta." />
+  <meta property="og:type" content="website" />
+  <meta property="og:url" content="https://studiopulse-ai.vercel.app/" />
+  <meta property="og:image" content="./og-preview.svg" />
+  <meta property="og:image:alt" content="StudioPulse AI v2 YouTube Creator Studio Dashboard Preview" />
 
-    <link rel="stylesheet" href="./styles.css?v=3" />
+    <link rel="stylesheet" href="./styles.css?v=4" />
 
-    <!-- Structured Data: SoftwareApplication + FAQPage for Rich Search Snippets -->
-    <script type="application/ld+json">
+  <link rel="stylesheet" href="./styles.css?v=2" />
+
+  <!-- Structured Data: SoftwareApplication + FAQPage for Rich Search Snippets -->
+  <script type="application/ld+json">
       {
         "@context": "https://schema.org",
         "@graph": [
@@ -126,717 +124,629 @@
         ]
       }
     </script>
-  </head>
-  <body>
-    <a href="#main-content" class="skip-link">Skip to main content</a>
+</head>
 
-    <header class="site-header">
-      <div class="container nav-row">
-        <a href="#top" class="brand" aria-label="StudioPulse AI Home">
-          <img src="./favicon.svg" alt="StudioPulse AI icon" width="32" height="32" />
-          <span>StudioPulse AI</span>
-          <span class="brand-pill">v2</span>
-        </a>
+<body>
+  <a href="#main-content" class="skip-link">Skip to main content</a>
 
-        <nav class="nav-links" aria-label="Primary navigation">
-          <a href="#features">Features</a>
-          <a href="#showcase">Workflow</a>
-          <a href="#tester">Live Demo</a>
-          <a href="#creators">For Creators</a>
-          <a href="#architecture">Security</a>
-          <a href="#faq">FAQ</a>
-        </nav>
+  <header class="site-header">
+    <div class="container nav-row">
+      <a href="#top" class="brand" aria-label="StudioPulse AI Home">
+        <img src="./favicon.svg" alt="StudioPulse AI icon" width="32" height="32" />
+        <span>StudioPulse AI</span>
+        <span class="brand-pill">v2</span>
+      </a>
 
-        <div class="nav-actions">
-          <button
-            id="theme-toggle"
-            type="button"
-            class="icon-btn"
-            aria-label="Switch to light theme"
-          >
-            ☀
-          </button>
-          <a
-            href="http://localhost:3000/login"
-            data-app-route="/login"
-            class="btn btn-secondary desktop-cta"
-          >
-            Sign In
-          </a>
-          <a
-            href="http://localhost:3000/dashboard"
-            data-app-route="/dashboard"
-            class="btn btn-primary desktop-cta"
-          >
-            Launch App &rarr;
-          </a>
-          <button
-            id="mobile-menu-btn"
-            type="button"
-            class="icon-btn mobile-toggle"
-            aria-expanded="false"
-            aria-controls="mobile-menu"
-            aria-label="Open navigation menu"
-          >
-            ☰
-          </button>
-        </div>
-      </div>
-
-      <div id="mobile-menu" class="mobile-menu">
+      <nav class="nav-links" aria-label="Primary navigation">
         <a href="#features">Features</a>
         <a href="#showcase">Workflow</a>
-        <a href="#tester">Live Title Checker</a>
+        <a href="#tester">Live Demo</a>
         <a href="#creators">For Creators</a>
-        <a href="#architecture">Security &amp; Stack</a>
+        <a href="#architecture">Security</a>
         <a href="#faq">FAQ</a>
-        <a href="http://localhost:3000/login" data-app-route="/login" class="btn btn-secondary">
+      </nav>
+
+      <div class="nav-actions">
+        <button id="theme-toggle" type="button" class="icon-btn" aria-label="Switch to dark theme">
+          ☾
+        </button>
+        <a href="http://localhost:3000/login" data-app-route="/login" class="btn btn-secondary desktop-cta">
           Sign In
         </a>
-        <a href="http://localhost:3000/dashboard" data-app-route="/dashboard" class="btn btn-primary">
-          Launch Studio App &rarr;
+        <a href="http://localhost:3000/dashboard" data-app-route="/dashboard" class="btn btn-primary desktop-cta">
+          Launch App &rarr;
+        </a>
+        <button id="mobile-menu-btn" type="button" class="icon-btn mobile-toggle" aria-expanded="false"
+          aria-controls="mobile-menu" aria-label="Open navigation menu">
+          ☰
+        </button>
+      </div>
+    </div>
+
+    <div id="mobile-menu" class="mobile-menu">
+      <a href="#features">Features</a>
+      <a href="#showcase">Workflow</a>
+      <a href="#tester">Live Title Checker</a>
+      <a href="#creators">For Creators</a>
+      <a href="#architecture">Security &amp; Stack</a>
+      <a href="#faq">FAQ</a>
+      <a href="http://localhost:3000/login" data-app-route="/login" class="btn btn-secondary">
+        Sign In
+      </a>
+      <a href="http://localhost:3000/dashboard" data-app-route="/dashboard" class="btn btn-primary">
+        Launch Studio App &rarr;
+      </a>
+    </div>
+  </header>
+
+  <main id="main-content">
+    <!-- Hero -->
+    <section id="top" class="hero">
+      <div class="container hero-grid">
+        <div>
+          <span class="eyebrow">
+            <span class="pulse-dot" aria-hidden="true"></span>
+            Powered by Google Gemini Multimodal AI
+          </span>
+          <h1>
+            Turn Every YouTube Upload Into
+            <span class="gradient-text">High-CTR Packaging &amp; Growth</span>
+          </h1>
+          <p class="hero-lead">
+            Stop guessing titles, upload hours, or why Shorts views differ from Long Videos.
+            StudioPulse AI v2 unites a 3-agent Gemini packaging pipeline, separate Shorts vs. Long
+            analytics, localized Best Upload Time predictions, and Day-Wise performance logs.
+          </p>
+
+          <div class="hero-cta-row">
+            <a href="http://localhost:3000/dashboard" data-app-route="/dashboard" class="btn btn-primary btn-lg">
+              Launch StudioPulse App &rarr;
+            </a>
+            <a href="http://localhost:3000/register" data-app-route="/register" class="btn btn-secondary btn-lg">
+              Create Free Account
+            </a>
+            <a href="#tester" class="btn btn-secondary btn-lg">Test Your Title Live</a>
+          </div>
+
+          <div class="hero-badges">
+            <span class="hero-badge">✓ 00:00 Chapter Validation</span>
+            <span class="hero-badge">✓ Separate Shorts &amp; Long Metrics</span>
+            <span class="hero-badge">✓ Best Upload Day &amp; Hour</span>
+            <span class="hero-badge">✓ AES-256-GCM BYOK Keys</span>
+          </div>
+        </div>
+
+        <aside class="studio-preview" aria-label="Interactive Before vs After StudioPulse Preview">
+          <div class="preview-topbar">
+            <div class="dots" aria-hidden="true"><span></span><span></span><span></span></div>
+            <div class="compare-toggle" role="group" aria-label="Toggle before and after preview">
+              <button type="button" class="compare-btn active" data-compare-mode="after">
+                After StudioPulse
+              </button>
+              <button type="button" class="compare-btn" data-compare-mode="before">
+                Raw Upload
+              </button>
+            </div>
+          </div>
+
+          <div class="preview-metrics">
+            <div class="metric-box">
+              <div class="metric-label">Long-Form Benchmark</div>
+              <div id="hero-metric-a" class="metric-val">4,820 views</div>
+              <div id="hero-metric-a-sub" class="metric-sub">Long-Form &le;60ch Crisp</div>
+            </div>
+            <div class="metric-box">
+              <div class="metric-label">Shorts (&lt;60s) Benchmark</div>
+              <div id="hero-metric-b" class="metric-val">18,450 views</div>
+              <div id="hero-metric-b-sub" class="metric-sub">Shorts Hook &le;50ch</div>
+            </div>
+          </div>
+
+          <div class="pipeline-list">
+            <div class="pipeline-row">
+              <span id="hero-row-1">1. Extractor &rarr; 00:00 Chapters &amp; Key Facts</span>
+              <span id="hero-row-1-tag" class="pill-tag">READY</span>
+            </div>
+            <div class="pipeline-row">
+              <span id="hero-row-2">2. Strategist &rarr; Ranked SEO &amp; Shorts Clips</span>
+              <span id="hero-row-2-tag" class="pill-tag emerald">VALIDATED</span>
+            </div>
+            <div class="pipeline-row">
+              <span id="hero-row-3">3. Critic &rarr; Next Best Upload: Fri 6:00 PM</span>
+              <span id="hero-row-3-tag" class="pill-tag emerald">94 / 100</span>
+            </div>
+          </div>
+        </aside>
+      </div>
+
+      <!-- Key Capabilities Strip -->
+      <div class="container impact-strip">
+        <div class="impact-grid">
+          <div class="impact-card" data-reveal>
+            <div class="impact-value">3-Agent AI</div>
+            <div class="impact-label">Extractor &rarr; Strategist &rarr; Critic over live SSE</div>
+          </div>
+          <div class="impact-card" data-reveal>
+            <div class="impact-value">60ch / 50ch</div>
+            <div class="impact-label">Separate title rules for Long Videos vs. Shorts</div>
+          </div>
+          <div class="impact-card" data-reveal>
+            <div class="impact-value">7x6 Matrix</div>
+            <div class="impact-label">Day &amp; hour heatmap for next upload timing</div>
+          </div>
+          <div class="impact-card" data-reveal>
+            <div class="impact-value">AES-256</div>
+            <div class="impact-label">Encrypted BYOK Gemini vault + Redis cache</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Core Modules -->
+    <section id="features" class="section">
+      <div class="container">
+        <div class="section-header">
+          <span class="section-kicker">Dedicated Views, Zero Clutter</span>
+          <h2>Every YouTube Workflow Has Its Own Clean Workspace</h2>
+          <p class="section-sub">
+            StudioPulse separates your studio into focused routes so analytics, upload timing,
+            day-wise history, and thumbnail critique stay crystal clear.
+          </p>
+        </div>
+
+        <div class="cards-grid">
+          <article class="card" data-reveal>
+            <span class="card-badge">Studio Home</span>
+            <h3>AI Video Publishing Kit</h3>
+            <p>
+              Paste a YouTube URL, transcript, or audio/video clip to generate 5 ranked SEO
+              titles, 00:00-validated chapters, Shorts clip timestamps, and social hooks.
+            </p>
+          </article>
+
+          <article class="card" data-reveal>
+            <span class="card-badge emerald">Channel Analytics</span>
+            <h3>Overview Graphs &amp; Growth Audit</h3>
+            <p>
+              Inspect chronological view bars, cumulative momentum, format mix, and AI-prioritized
+              channel profile, banner, and keyword improvements.
+            </p>
+          </article>
+
+          <article class="card" data-reveal>
+            <span class="card-badge rose">Content Analytics</span>
+            <h3>Separate Shorts &amp; Long Metrics</h3>
+            <p>
+              Benchmark Long Videos (&le;60ch titles, SEO descriptions, watch time) independently
+              from YouTube Shorts (&le;50ch hooks, #shorts tags, like rate).
+            </p>
+          </article>
+
+          <article class="card" data-reveal>
+            <span class="card-badge">Best Upload Time</span>
+            <h3>Next Day &amp; Hour Predictor</h3>
+            <p>
+              Scores weekdays and time windows in your timezone to pinpoint your highest-lift
+              next upload slot plus Unlisted prep lead time.
+            </p>
+          </article>
+
+          <article class="card" data-reveal>
+            <span class="card-badge pulse">Day-Wise Data</span>
+            <h3>Calendar Date Log &amp; CSV Export</h3>
+            <p>
+              Review exact calendar-date performance, stacked Long vs. Shorts views, rest days,
+              and export clean CSV reports with one click.
+            </p>
+          </article>
+
+          <article class="card" data-reveal>
+            <span class="card-badge pulse">Thumbnail &amp; Publish</span>
+            <h3>Vision Critic &amp; Direct Push (Beta)</h3>
+            <p>
+              Detect mobile thumbnail clutter and redundant title words with Gemini Vision,
+              generate new concepts, and push updates with one-click rollback.
+            </p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- Interactive Workflow Showcase -->
+    <section id="showcase" class="section">
+      <div class="container">
+        <div class="section-header">
+          <span class="section-kicker">Interactive Walkthrough</span>
+          <h2>See Inside the StudioPulse Workspace</h2>
+        </div>
+
+        <div class="tabs-shell">
+          <div class="tab-buttons" role="tablist" aria-label="Product capabilities">
+            <button type="button" role="tab" aria-selected="true" class="tab-btn active" data-tab-target="pipeline">
+              3-Step AI Pipeline
+            </button>
+            <button type="button" role="tab" aria-selected="false" class="tab-btn" data-tab-target="formats">
+              Shorts vs. Long Metrics
+            </button>
+            <button type="button" role="tab" aria-selected="false" class="tab-btn" data-tab-target="timing">
+              Best Time &amp; Day-Wise Data
+            </button>
+            <button type="button" role="tab" aria-selected="false" class="tab-btn" data-tab-target="publish">
+              Thumbnail &amp; Direct Publish
+            </button>
+          </div>
+
+          <div class="tab-panel active" role="tabpanel" data-tab-panel="pipeline">
+            <div>
+              <h3>Extractor &rarr; Strategist &rarr; Critic</h3>
+              <ul class="tab-points">
+                <li>Real-time SSE progress stages with zero full-page refreshes.</li>
+                <li>Programmatic chapter validator enforcing 00:00 start &amp; 10s+ spacing.</li>
+                <li>Surgical regeneration: rewrite only Titles, Description, Shorts, or Hooks.</li>
+                <li>Version Diff Drawer compares any two runs side-by-side.</li>
+              </ul>
+              <a href="http://localhost:3000/dashboard" data-app-route="/dashboard" class="btn btn-primary">
+                Open Publishing Studio &rarr;
+              </a>
+            </div>
+            <div class="panel-mock">
+              <div class="mock-line">
+                <strong>Rank #1 Title (Score: 94)</strong>
+                <span class="pill-tag emerald">+24% CTR Hook</span>
+              </div>
+              <div class="mock-line">
+                <span>00:00 Patch Meta Breakdown</span>
+                <span>Valid ✓</span>
+              </div>
+              <div class="mock-line">
+                <span>01:45 Ascent 1v4 Clutch Recovery</span>
+                <span>Short Clip (32s)</span>
+              </div>
+              <div class="mock-line">
+                <span>Exports: YouTube Studio • Markdown • Notion CSV</span>
+                <span>1-Click</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="tab-panel" role="tabpanel" data-tab-panel="formats">
+            <div>
+              <h3>Stop Judging Shorts by Long-Form Rules</h3>
+              <ul class="tab-points">
+                <li>Long-Form baseline tracks Browse/Search titles (&le;60ch) &amp; SEO depth.</li>
+                <li>Shorts baseline tracks vertical overlay hooks (&le;50ch), #shorts, &amp; like rate.</li>
+                <li>Compare upload cycle gaps and head-to-head top performers on dedicated routes.</li>
+              </ul>
+              <a href="http://localhost:3000/video-analytics" data-app-route="/video-analytics" class="btn btn-primary">
+                Explore Content Analytics &rarr;
+              </a>
+            </div>
+            <div class="panel-mock">
+              <div class="mock-line">
+                <span>Long Avg Views: 4,820</span>
+                <span class="pill-tag">SEO Desc 9/10 ✓</span>
+              </div>
+              <div class="mock-line">
+                <span>Shorts Avg Views: 18,450</span>
+                <span class="pill-tag rose">Like Rate 6.4%</span>
+              </div>
+              <div class="mock-line">
+                <span>Shorts Hook Discipline (&le;50ch)</span>
+                <span>8 / 8 Crisp</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="tab-panel" role="tabpanel" data-tab-panel="timing">
+            <div>
+              <h3>Know Exact Days &amp; Hours That Win Views</h3>
+              <ul class="tab-points">
+                <li>Timezone-aware Day x Time-of-Day performance heatmap.</li>
+                <li>Separate next recommended upload date/hour for Long Videos and Shorts.</li>
+                <li>Calendar Day-Wise log groups daily views with rest-day &amp; CSV export support.</li>
+              </ul>
+              <a href="http://localhost:3000/best-upload-time" data-app-route="/best-upload-time"
+                class="btn btn-primary">
+                Open Upload Time Advisor &rarr;
+              </a>
+            </div>
+            <div class="panel-mock">
+              <div class="mock-line">
+                <strong>Next Long Upload: Fri at 6:00 PM</strong>
+                <span class="pill-tag emerald">+38% Lift</span>
+              </div>
+              <div class="mock-line">
+                <span>Upload Unlisted by 4:00 PM for HD processing</span>
+                <span>Lead Time</span>
+              </div>
+              <div class="mock-line">
+                <strong>Next Short: Sat at 9:00 PM</strong>
+                <span class="pill-tag">Night Peak</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="tab-panel" role="tabpanel" data-tab-panel="publish">
+            <div>
+              <h3>Thumbnail Critique &amp; Safe OAuth Publishing</h3>
+              <ul class="tab-points">
+                <li>Vision critic flags mobile legibility, visual clutter &amp; redundant title text.</li>
+                <li>Generates custom thumbnail concepts tailored to each video.</li>
+                <li>Direct Publish Beta tracks pre-edit views/likes and offers instant rollback.</li>
+              </ul>
+              <a href="http://localhost:3000/thumbnail-studio" data-app-route="/thumbnail-studio"
+                class="btn btn-primary">
+                Open Thumbnail Studio &rarr;
+              </a>
+            </div>
+            <div class="panel-mock">
+              <div class="mock-line">
+                <span>Mobile Legibility Score</span>
+                <span class="pill-tag emerald">91 / 100</span>
+              </div>
+              <div class="mock-line">
+                <span>Zero Redundant Thumbnail vs Title Words</span>
+                <span>Passed ✓</span>
+              </div>
+              <div class="mock-line">
+                <span>Revision Snapshot &amp; 1-Click Rollback</span>
+                <span>OAuth Beta</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Live Title Checker Demo -->
+    <section id="tester" class="section">
+      <div class="container">
+        <div class="tester-box">
+          <div class="tester-controls">
+            <span class="section-kicker">Interactive Preview</span>
+            <h2>Test Mobile Feed Title Cutoff Live</h2>
+            <p class="section-sub">
+              Shorts clip hooks much earlier (~50 chars) on vertical overlays than Long Videos
+              (~60 chars) on desktop and mobile browse feeds. Test your title live:
+            </p>
+
+            <div class="format-pills" role="group" aria-label="Video format selector">
+              <button type="button" class="format-pill active" data-title-format="long">
+                Long Video (&le;60ch)
+              </button>
+              <button type="button" class="format-pill" data-title-format="short">
+                YouTube Short (&le;50ch)
+              </button>
+            </div>
+
+            <label for="title-tester-input" class="sr-only">YouTube title input</label>
+            <input id="title-tester-input" type="text" class="tester-input"
+              value="Solo to Radiant After Patch 9.11 — Why Everyone Switched Loadouts"
+              placeholder="Type a YouTube title to check mobile cutoff..." />
+
+            <div class="meter-track">
+              <div id="title-tester-fill" class="meter-fill"></div>
+            </div>
+
+            <div style="display: flex; justify-content: space-between; font-size: 0.8rem">
+              <span id="title-tester-status"></span>
+              <strong id="title-tester-count"></strong>
+            </div>
+          </div>
+
+          <div class="panel-mock">
+            <div class="metric-label">Simulated YouTube Mobile Card</div>
+            <div class="feed-card-frame">
+              <div id="feed-thumb-banner" class="feed-thumb-banner">
+                <span id="feed-format-badge" class="feed-thumb-badge">
+                  LONG-FORM FEED (&le;60ch)
+                </span>
+                <span id="feed-duration-badge" class="feed-thumb-badge">14:22</span>
+              </div>
+              <div class="feed-card-meta">
+                <div id="title-tester-preview" style="font-weight: 700; font-size: 0.95rem; line-height: 1.35"></div>
+                <div style="font-size: 0.74rem; color: var(--muted)">
+                  StudioPulse Demo Channel &bull; Ready for Gemini Critic scoring
+                </div>
+              </div>
+            </div>
+            <a href="http://localhost:3000/dashboard" data-app-route="/dashboard" class="btn btn-primary">
+              Optimize Full Video in App &rarr;
+            </a>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Creator Use Cases -->
+    <section id="creators" class="section">
+      <div class="container">
+        <div class="section-header">
+          <span class="section-kicker">Who It Helps</span>
+          <h2>Built for Channels Focused on Repeatable Growth</h2>
+        </div>
+
+        <div class="cards-grid">
+          <article class="card" data-reveal>
+            <span class="card-badge">Gaming &amp; Esports</span>
+            <h3>Turn Streams Into High-Retention Kits</h3>
+            <p>
+              Extract clutch clip timestamps (`MM:SS - MM:SS`) for Shorts, crisp gamer-native
+              titles, and weekend upload schedules in minutes.
+            </p>
+          </article>
+
+          <article class="card" data-reveal>
+            <span class="card-badge emerald">Tech &amp; Tutorials</span>
+            <h3>Win Search With Validated Chapters</h3>
+            <p>
+              Automatically enforce chronological 00:00 YouTube chapters, keyword-rich first two
+              lines, and Notion/Markdown documentation exports.
+            </p>
+          </article>
+
+          <article class="card" data-reveal>
+            <span class="card-badge pulse">Hybrid Long + Shorts</span>
+            <h3>Bridge Shorts Reach to Full Episodes</h3>
+            <p>
+              Monitor Long vs. Short upload cadence gaps, avoid skewed averages, and schedule
+              teaser Shorts on peak evenings after long-form releases.
+            </p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- Architecture & Security -->
+    <section id="architecture" class="section">
+      <div class="container">
+        <div class="section-header">
+          <span class="section-kicker">Production Engineering</span>
+          <h2>Fast, Transparent &amp; Secure by Design</h2>
+        </div>
+
+        <div class="steps-grid">
+          <article class="card" data-reveal>
+            <span class="step-num">01 / BYOK Encryption</span>
+            <h3>AES-256-GCM Key Vault</h3>
+            <p>
+              Creators can store their own Gemini API key encrypted at rest with random 12-byte
+              IVs, or start immediately on the configurable daily free quota.
+            </p>
+          </article>
+
+          <article class="card" data-reveal>
+            <span class="step-num">02 / Full-Stack Architecture</span>
+            <h3>Java 21 + Next.js + Redux Toolkit</h3>
+            <p>
+              Virtual-thread Spring Boot 3.4 API with PostgreSQL 16 (Supabase-ready), Redis 7
+              SHA-256 response caching, RTK client state, and Swagger OpenAPI docs.
+            </p>
+          </article>
+
+          <article class="card" data-reveal>
+            <span class="step-num">03 / Session Safety</span>
+            <h3>JWT Refresh &amp; Idle Guard</h3>
+            <p>
+              Automatic refresh token rotation on 401 responses, multi-tab logout sync, and idle
+              timeout warnings keep creator accounts and OAuth tokens safe.
+            </p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- FAQ -->
+    <section id="faq" class="section">
+      <div class="container">
+        <div class="section-header">
+          <span class="section-kicker">FAQ</span>
+          <h2>Common Questions</h2>
+        </div>
+
+        <div class="faq-list">
+          <div class="faq-item open">
+            <button type="button" class="faq-trigger" aria-expanded="true">
+              <span>Do I need a Gemini API key to try StudioPulse AI?</span>
+              <span class="faq-icon">−</span>
+            </button>
+            <div class="faq-body">
+              No—each account includes a daily free-tier run allowance using the configured
+              server key, and you can add or remove an encrypted personal BYOK key anytime in
+              Settings for unlimited runs.
+            </div>
+          </div>
+
+          <div class="faq-item">
+            <button type="button" class="faq-trigger" aria-expanded="false">
+              <span>Why does StudioPulse track Shorts separately from Long Videos?</span>
+              <span class="faq-icon">+</span>
+            </button>
+            <div class="faq-body">
+              Shorts and horizontal videos have completely different view curves, title cutoff
+              thresholds (&le;50ch vs &le;60ch), and SEO rules. Keeping their baselines separate
+              prevents skewed averages and false improvement alerts.
+            </div>
+          </div>
+
+          <div class="faq-item">
+            <button type="button" class="faq-trigger" aria-expanded="false">
+              <span>How does Best Upload Time pick my next upload slot?</span>
+              <span class="faq-icon">+</span>
+            </button>
+            <div class="faq-body">
+              StudioPulse converts your channel upload timestamps into your chosen timezone,
+              scores weekday and time-of-day windows separately for Long Videos and Shorts, and
+              suggests the next highest-lift date and hour plus an Unlisted upload lead time.
+            </div>
+          </div>
+
+          <div class="faq-item">
+            <button type="button" class="faq-trigger" aria-expanded="false">
+              <span>Can Direct Publish overwrite my YouTube video safely?</span>
+              <span class="faq-icon">+</span>
+            </button>
+            <div class="faq-body">
+              Yes—every push in Direct Publish (Beta) records a revision snapshot (previous title,
+              description, tags, category, and baseline views/likes) so you can roll back in one
+              click.
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Final CTA Banner -->
+    <section class="section">
+      <div class="container">
+        <div class="cta-banner">
+          <div>
+            <h2>Ready to Launch Your Next Video Smarter?</h2>
+            <p class="section-sub">
+              Connect your YouTube channel URL in seconds and unlock AI packaging, separate Shorts
+              vs. Long analytics, and data-backed upload timing.
+            </p>
+          </div>
+          <div style="display: flex; flex-wrap: wrap; gap: 0.7rem">
+            <a href="http://localhost:3000/register" data-app-route="/register" class="btn btn-primary btn-lg">
+              Create Free Account
+            </a>
+            <a href="http://localhost:3000/dashboard" data-app-route="/dashboard" class="btn btn-secondary btn-lg">
+              Open Studio App &rarr;
+            </a>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-row">
+      <div>
+        <strong>StudioPulse AI v2</strong> &bull; YouTube Packaging &amp; Analytics Studio &bull;
+        Developed by
+        <a href="https://bishal-portfolio-chi.vercel.app/" target="_blank" rel="noreferrer" class="credit-link">
+          Bishal Kumar Shaw
         </a>
       </div>
-    </header>
-
-    <main id="main-content">
-      <!-- Hero -->
-      <section id="top" class="hero">
-        <div class="container hero-grid">
-          <div>
-            <span class="eyebrow">
-              <span class="pulse-dot" aria-hidden="true"></span>
-              Powered by Google Gemini Multimodal AI
-            </span>
-            <h1>
-              Turn Every YouTube Upload Into
-              <span class="gradient-text">High-CTR Packaging &amp; Growth</span>
-            </h1>
-            <p class="hero-lead">
-              Stop guessing titles, upload hours, or why Shorts views differ from Long Videos.
-              StudioPulse AI v2 unites a 3-agent Gemini packaging pipeline, separate Shorts vs. Long
-              analytics, localized Best Upload Time predictions, and Day-Wise performance logs.
-            </p>
-
-            <div class="hero-cta-row">
-              <a
-                href="http://localhost:3000/dashboard"
-                data-app-route="/dashboard"
-                class="btn btn-primary btn-lg"
-              >
-                Launch StudioPulse App &rarr;
-              </a>
-              <a
-                href="http://localhost:3000/register"
-                data-app-route="/register"
-                class="btn btn-secondary btn-lg"
-              >
-                Create Free Account
-              </a>
-              <a href="#tester" class="btn btn-secondary btn-lg">Test Your Title Live</a>
-            </div>
-
-            <div class="hero-badges">
-              <span class="hero-badge">✓ 00:00 Chapter Validation</span>
-              <span class="hero-badge">✓ Separate Shorts &amp; Long Metrics</span>
-              <span class="hero-badge">✓ Best Upload Day &amp; Hour</span>
-              <span class="hero-badge">✓ AES-256-GCM BYOK Keys</span>
-            </div>
-          </div>
-
-          <aside class="studio-preview" aria-label="Interactive Before vs After StudioPulse Preview">
-            <div class="preview-topbar">
-              <div class="dots" aria-hidden="true"><span></span><span></span><span></span></div>
-              <div class="compare-toggle" role="group" aria-label="Toggle before and after preview">
-                <button type="button" class="compare-btn active" data-compare-mode="after">
-                  After StudioPulse
-                </button>
-                <button type="button" class="compare-btn" data-compare-mode="before">
-                  Raw Upload
-                </button>
-              </div>
-            </div>
-
-            <div class="preview-metrics">
-              <div class="metric-box">
-                <div class="metric-label">Long-Form Benchmark</div>
-                <div id="hero-metric-a" class="metric-val">4,820 views</div>
-                <div id="hero-metric-a-sub" class="metric-sub">Long-Form &le;60ch Crisp</div>
-              </div>
-              <div class="metric-box">
-                <div class="metric-label">Shorts (&lt;60s) Benchmark</div>
-                <div id="hero-metric-b" class="metric-val">18,450 views</div>
-                <div id="hero-metric-b-sub" class="metric-sub">Shorts Hook &le;50ch</div>
-              </div>
-            </div>
-
-            <div class="pipeline-list">
-              <div class="pipeline-row">
-                <span id="hero-row-1">1. Extractor &rarr; 00:00 Chapters &amp; Key Facts</span>
-                <span id="hero-row-1-tag" class="pill-tag">READY</span>
-              </div>
-              <div class="pipeline-row">
-                <span id="hero-row-2">2. Strategist &rarr; Ranked SEO &amp; Shorts Clips</span>
-                <span id="hero-row-2-tag" class="pill-tag emerald">VALIDATED</span>
-              </div>
-              <div class="pipeline-row">
-                <span id="hero-row-3">3. Critic &rarr; Next Best Upload: Fri 6:00 PM</span>
-                <span id="hero-row-3-tag" class="pill-tag emerald">94 / 100</span>
-              </div>
-            </div>
-          </aside>
-        </div>
-
-        <!-- Key Capabilities Strip -->
-        <div class="container impact-strip">
-          <div class="impact-grid">
-            <div class="impact-card" data-reveal>
-              <div class="impact-value">3-Agent AI</div>
-              <div class="impact-label">Extractor &rarr; Strategist &rarr; Critic over live SSE</div>
-            </div>
-            <div class="impact-card" data-reveal>
-              <div class="impact-value">60ch / 50ch</div>
-              <div class="impact-label">Separate title rules for Long Videos vs. Shorts</div>
-            </div>
-            <div class="impact-card" data-reveal>
-              <div class="impact-value">7x6 Matrix</div>
-              <div class="impact-label">Day &amp; hour heatmap for next upload timing</div>
-            </div>
-            <div class="impact-card" data-reveal>
-              <div class="impact-value">AES-256</div>
-              <div class="impact-label">Encrypted BYOK Gemini vault + Redis cache</div>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <!-- Core Modules -->
-      <section id="features" class="section">
-        <div class="container">
-          <div class="section-header">
-            <span class="section-kicker">Dedicated Views, Zero Clutter</span>
-            <h2>Every YouTube Workflow Has Its Own Clean Workspace</h2>
-            <p class="section-sub">
-              StudioPulse separates your studio into focused routes so analytics, upload timing,
-              day-wise history, and thumbnail critique stay crystal clear.
-            </p>
-          </div>
-
-          <div class="cards-grid">
-            <article class="card" data-reveal>
-              <span class="card-badge">Studio Home</span>
-              <h3>AI Video Publishing Kit</h3>
-              <p>
-                Paste a YouTube URL, transcript, or audio/video clip to generate 5 ranked SEO
-                titles, 00:00-validated chapters, Shorts clip timestamps, and social hooks.
-              </p>
-            </article>
-
-            <article class="card" data-reveal>
-              <span class="card-badge emerald">Channel Analytics</span>
-              <h3>Overview Graphs &amp; Growth Audit</h3>
-              <p>
-                Inspect chronological view bars, cumulative momentum, format mix, and AI-prioritized
-                channel profile, banner, and keyword improvements.
-              </p>
-            </article>
-
-            <article class="card" data-reveal>
-              <span class="card-badge rose">Content Analytics</span>
-              <h3>Separate Shorts &amp; Long Metrics</h3>
-              <p>
-                Benchmark Long Videos (&le;60ch titles, SEO descriptions, watch time) independently
-                from YouTube Shorts (&le;50ch hooks, #shorts tags, like rate).
-              </p>
-            </article>
-
-            <article class="card" data-reveal>
-              <span class="card-badge">Best Upload Time</span>
-              <h3>Next Day &amp; Hour Predictor</h3>
-              <p>
-                Scores weekdays and time windows in your timezone to pinpoint your highest-lift
-                next upload slot plus Unlisted prep lead time.
-              </p>
-            </article>
-
-            <article class="card" data-reveal>
-              <span class="card-badge pulse">Day-Wise Data</span>
-              <h3>Calendar Date Log &amp; CSV Export</h3>
-              <p>
-                Review exact calendar-date performance, stacked Long vs. Shorts views, rest days,
-                and export clean CSV reports with one click.
-              </p>
-            </article>
-
-            <article class="card" data-reveal>
-              <span class="card-badge pulse">Thumbnail &amp; Publish</span>
-              <h3>Vision Critic &amp; Direct Push (Beta)</h3>
-              <p>
-                Detect mobile thumbnail clutter and redundant title words with Gemini Vision,
-                generate new concepts, and push updates with one-click rollback.
-              </p>
-            </article>
-          </div>
-        </div>
-      </section>
-
-      <!-- Interactive Workflow Showcase -->
-      <section id="showcase" class="section">
-        <div class="container">
-          <div class="section-header">
-            <span class="section-kicker">Interactive Walkthrough</span>
-            <h2>See Inside the StudioPulse Workspace</h2>
-          </div>
-
-          <div class="tabs-shell">
-            <div class="tab-buttons" role="tablist" aria-label="Product capabilities">
-              <button
-                type="button"
-                role="tab"
-                aria-selected="true"
-                class="tab-btn active"
-                data-tab-target="pipeline"
-              >
-                3-Step AI Pipeline
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected="false"
-                class="tab-btn"
-                data-tab-target="formats"
-              >
-                Shorts vs. Long Metrics
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected="false"
-                class="tab-btn"
-                data-tab-target="timing"
-              >
-                Best Time &amp; Day-Wise Data
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected="false"
-                class="tab-btn"
-                data-tab-target="publish"
-              >
-                Thumbnail &amp; Direct Publish
-              </button>
-            </div>
-
-            <div class="tab-panel active" role="tabpanel" data-tab-panel="pipeline">
-              <div>
-                <h3>Extractor &rarr; Strategist &rarr; Critic</h3>
-                <ul class="tab-points">
-                  <li>Real-time SSE progress stages with zero full-page refreshes.</li>
-                  <li>Programmatic chapter validator enforcing 00:00 start &amp; 10s+ spacing.</li>
-                  <li>Surgical regeneration: rewrite only Titles, Description, Shorts, or Hooks.</li>
-                  <li>Version Diff Drawer compares any two runs side-by-side.</li>
-                </ul>
-                <a
-                  href="http://localhost:3000/dashboard"
-                  data-app-route="/dashboard"
-                  class="btn btn-primary"
-                >
-                  Open Publishing Studio &rarr;
-                </a>
-              </div>
-              <div class="panel-mock">
-                <div class="mock-line">
-                  <strong>Rank #1 Title (Score: 94)</strong>
-                  <span class="pill-tag emerald">+24% CTR Hook</span>
-                </div>
-                <div class="mock-line">
-                  <span>00:00 Patch Meta Breakdown</span>
-                  <span>Valid ✓</span>
-                </div>
-                <div class="mock-line">
-                  <span>01:45 Ascent 1v4 Clutch Recovery</span>
-                  <span>Short Clip (32s)</span>
-                </div>
-                <div class="mock-line">
-                  <span>Exports: YouTube Studio • Markdown • Notion CSV</span>
-                  <span>1-Click</span>
-                </div>
-              </div>
-            </div>
-
-            <div class="tab-panel" role="tabpanel" data-tab-panel="formats">
-              <div>
-                <h3>Stop Judging Shorts by Long-Form Rules</h3>
-                <ul class="tab-points">
-                  <li>Long-Form baseline tracks Browse/Search titles (&le;60ch) &amp; SEO depth.</li>
-                  <li>Shorts baseline tracks vertical overlay hooks (&le;50ch), #shorts, &amp; like rate.</li>
-                  <li>Compare upload cycle gaps and head-to-head top performers on dedicated routes.</li>
-                </ul>
-                <a
-                  href="http://localhost:3000/video-analytics"
-                  data-app-route="/video-analytics"
-                  class="btn btn-primary"
-                >
-                  Explore Content Analytics &rarr;
-                </a>
-              </div>
-              <div class="panel-mock">
-                <div class="mock-line">
-                  <span>Long Avg Views: 4,820</span>
-                  <span class="pill-tag">SEO Desc 9/10 ✓</span>
-                </div>
-                <div class="mock-line">
-                  <span>Shorts Avg Views: 18,450</span>
-                  <span class="pill-tag rose">Like Rate 6.4%</span>
-                </div>
-                <div class="mock-line">
-                  <span>Shorts Hook Discipline (&le;50ch)</span>
-                  <span>8 / 8 Crisp</span>
-                </div>
-              </div>
-            </div>
-
-            <div class="tab-panel" role="tabpanel" data-tab-panel="timing">
-              <div>
-                <h3>Know Exact Days &amp; Hours That Win Views</h3>
-                <ul class="tab-points">
-                  <li>Timezone-aware Day x Time-of-Day performance heatmap.</li>
-                  <li>Separate next recommended upload date/hour for Long Videos and Shorts.</li>
-                  <li>Calendar Day-Wise log groups daily views with rest-day &amp; CSV export support.</li>
-                </ul>
-                <a
-                  href="http://localhost:3000/best-upload-time"
-                  data-app-route="/best-upload-time"
-                  class="btn btn-primary"
-                >
-                  Open Upload Time Advisor &rarr;
-                </a>
-              </div>
-              <div class="panel-mock">
-                <div class="mock-line">
-                  <strong>Next Long Upload: Fri at 6:00 PM</strong>
-                  <span class="pill-tag emerald">+38% Lift</span>
-                </div>
-                <div class="mock-line">
-                  <span>Upload Unlisted by 4:00 PM for HD processing</span>
-                  <span>Lead Time</span>
-                </div>
-                <div class="mock-line">
-                  <strong>Next Short: Sat at 9:00 PM</strong>
-                  <span class="pill-tag">Night Peak</span>
-                </div>
-              </div>
-            </div>
-
-            <div class="tab-panel" role="tabpanel" data-tab-panel="publish">
-              <div>
-                <h3>Thumbnail Critique &amp; Safe OAuth Publishing</h3>
-                <ul class="tab-points">
-                  <li>Vision critic flags mobile legibility, visual clutter &amp; redundant title text.</li>
-                  <li>Generates custom thumbnail concepts tailored to each video.</li>
-                  <li>Direct Publish Beta tracks pre-edit views/likes and offers instant rollback.</li>
-                </ul>
-                <a
-                  href="http://localhost:3000/thumbnail-studio"
-                  data-app-route="/thumbnail-studio"
-                  class="btn btn-primary"
-                >
-                  Open Thumbnail Studio &rarr;
-                </a>
-              </div>
-              <div class="panel-mock">
-                <div class="mock-line">
-                  <span>Mobile Legibility Score</span>
-                  <span class="pill-tag emerald">91 / 100</span>
-                </div>
-                <div class="mock-line">
-                  <span>Zero Redundant Thumbnail vs Title Words</span>
-                  <span>Passed ✓</span>
-                </div>
-                <div class="mock-line">
-                  <span>Revision Snapshot &amp; 1-Click Rollback</span>
-                  <span>OAuth Beta</span>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <!-- Live Title Checker Demo -->
-      <section id="tester" class="section">
-        <div class="container">
-          <div class="tester-box">
-            <div class="tester-controls">
-              <span class="section-kicker">Interactive Preview</span>
-              <h2>Test Mobile Feed Title Cutoff Live</h2>
-              <p class="section-sub">
-                Shorts clip hooks much earlier (~50 chars) on vertical overlays than Long Videos
-                (~60 chars) on desktop and mobile browse feeds. Test your title live:
-              </p>
-
-              <div class="format-pills" role="group" aria-label="Video format selector">
-                <button type="button" class="format-pill active" data-title-format="long">
-                  Long Video (&le;60ch)
-                </button>
-                <button type="button" class="format-pill" data-title-format="short">
-                  YouTube Short (&le;50ch)
-                </button>
-              </div>
-
-              <label for="title-tester-input" class="sr-only">YouTube title input</label>
-              <input
-                id="title-tester-input"
-                type="text"
-                class="tester-input"
-                value="Solo to Radiant After Patch 9.11 — Why Everyone Switched Loadouts"
-                placeholder="Type a YouTube title to check mobile cutoff..."
-              />
-
-              <div class="meter-track">
-                <div id="title-tester-fill" class="meter-fill"></div>
-              </div>
-
-              <div style="display: flex; justify-content: space-between; font-size: 0.8rem">
-                <span id="title-tester-status"></span>
-                <strong id="title-tester-count"></strong>
-              </div>
-            </div>
-
-            <div class="panel-mock">
-              <div class="metric-label">Simulated YouTube Mobile Card</div>
-              <div class="feed-card-frame">
-                <div id="feed-thumb-banner" class="feed-thumb-banner">
-                  <span id="feed-format-badge" class="feed-thumb-badge">
-                    LONG-FORM FEED (&le;60ch)
-                  </span>
-                  <span id="feed-duration-badge" class="feed-thumb-badge">14:22</span>
-                </div>
-                <div class="feed-card-meta">
-                  <div
-                    id="title-tester-preview"
-                    style="font-weight: 700; font-size: 0.95rem; line-height: 1.35"
-                  ></div>
-                  <div style="font-size: 0.74rem; color: var(--muted)">
-                    StudioPulse Demo Channel &bull; Ready for Gemini Critic scoring
-                  </div>
-                </div>
-              </div>
-              <a
-                href="http://localhost:3000/dashboard"
-                data-app-route="/dashboard"
-                class="btn btn-primary"
-              >
-                Optimize Full Video in App &rarr;
-              </a>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <!-- Creator Use Cases -->
-      <section id="creators" class="section">
-        <div class="container">
-          <div class="section-header">
-            <span class="section-kicker">Who It Helps</span>
-            <h2>Built for Channels Focused on Repeatable Growth</h2>
-          </div>
-
-          <div class="cards-grid">
-            <article class="card" data-reveal>
-              <span class="card-badge">Gaming &amp; Esports</span>
-              <h3>Turn Streams Into High-Retention Kits</h3>
-              <p>
-                Extract clutch clip timestamps (`MM:SS - MM:SS`) for Shorts, crisp gamer-native
-                titles, and weekend upload schedules in minutes.
-              </p>
-            </article>
-
-            <article class="card" data-reveal>
-              <span class="card-badge emerald">Tech &amp; Tutorials</span>
-              <h3>Win Search With Validated Chapters</h3>
-              <p>
-                Automatically enforce chronological 00:00 YouTube chapters, keyword-rich first two
-                lines, and Notion/Markdown documentation exports.
-              </p>
-            </article>
-
-            <article class="card" data-reveal>
-              <span class="card-badge pulse">Hybrid Long + Shorts</span>
-              <h3>Bridge Shorts Reach to Full Episodes</h3>
-              <p>
-                Monitor Long vs. Short upload cadence gaps, avoid skewed averages, and schedule
-                teaser Shorts on peak evenings after long-form releases.
-              </p>
-            </article>
-          </div>
-        </div>
-      </section>
-
-      <!-- Architecture & Security -->
-      <section id="architecture" class="section">
-        <div class="container">
-          <div class="section-header">
-            <span class="section-kicker">Production Engineering</span>
-            <h2>Fast, Transparent &amp; Secure by Design</h2>
-          </div>
-
-          <div class="steps-grid">
-            <article class="card" data-reveal>
-              <span class="step-num">01 / BYOK Encryption</span>
-              <h3>AES-256-GCM Key Vault</h3>
-              <p>
-                Creators can store their own Gemini API key encrypted at rest with random 12-byte
-                IVs, or start immediately on the configurable daily free quota.
-              </p>
-            </article>
-
-            <article class="card" data-reveal>
-              <span class="step-num">02 / Full-Stack Architecture</span>
-              <h3>Java 21 + Next.js + Redux Toolkit</h3>
-              <p>
-                Virtual-thread Spring Boot 3.4 API with PostgreSQL 16 (Supabase-ready), Redis 7
-                SHA-256 response caching, RTK client state, and Swagger OpenAPI docs.
-              </p>
-            </article>
-
-            <article class="card" data-reveal>
-              <span class="step-num">03 / Session Safety</span>
-              <h3>JWT Refresh &amp; Idle Guard</h3>
-              <p>
-                Automatic refresh token rotation on 401 responses, multi-tab logout sync, and idle
-                timeout warnings keep creator accounts and OAuth tokens safe.
-              </p>
-            </article>
-          </div>
-        </div>
-      </section>
-
-      <!-- FAQ -->
-      <section id="faq" class="section">
-        <div class="container">
-          <div class="section-header">
-            <span class="section-kicker">FAQ</span>
-            <h2>Common Questions</h2>
-          </div>
-
-          <div class="faq-list">
-            <div class="faq-item open">
-              <button type="button" class="faq-trigger" aria-expanded="true">
-                <span>Do I need a Gemini API key to try StudioPulse AI?</span>
-                <span class="faq-icon">−</span>
-              </button>
-              <div class="faq-body">
-                No—each account includes a daily free-tier run allowance using the configured
-                server key, and you can add or remove an encrypted personal BYOK key anytime in
-                Settings for unlimited runs.
-              </div>
-            </div>
-
-            <div class="faq-item">
-              <button type="button" class="faq-trigger" aria-expanded="false">
-                <span>Why does StudioPulse track Shorts separately from Long Videos?</span>
-                <span class="faq-icon">+</span>
-              </button>
-              <div class="faq-body">
-                Shorts and horizontal videos have completely different view curves, title cutoff
-                thresholds (&le;50ch vs &le;60ch), and SEO rules. Keeping their baselines separate
-                prevents skewed averages and false improvement alerts.
-              </div>
-            </div>
-
-            <div class="faq-item">
-              <button type="button" class="faq-trigger" aria-expanded="false">
-                <span>How does Best Upload Time pick my next upload slot?</span>
-                <span class="faq-icon">+</span>
-              </button>
-              <div class="faq-body">
-                StudioPulse converts your channel upload timestamps into your chosen timezone,
-                scores weekday and time-of-day windows separately for Long Videos and Shorts, and
-                suggests the next highest-lift date and hour plus an Unlisted upload lead time.
-              </div>
-            </div>
-
-            <div class="faq-item">
-              <button type="button" class="faq-trigger" aria-expanded="false">
-                <span>Can Direct Publish overwrite my YouTube video safely?</span>
-                <span class="faq-icon">+</span>
-              </button>
-              <div class="faq-body">
-                Yes—every push in Direct Publish (Beta) records a revision snapshot (previous title,
-                description, tags, category, and baseline views/likes) so you can roll back in one
-                click.
-              </div>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <!-- Final CTA Banner -->
-      <section class="section">
-        <div class="container">
-          <div class="cta-banner">
-            <div>
-              <h2>Ready to Launch Your Next Video Smarter?</h2>
-              <p class="section-sub">
-                Connect your YouTube channel URL in seconds and unlock AI packaging, separate Shorts
-                vs. Long analytics, and data-backed upload timing.
-              </p>
-            </div>
-            <div style="display: flex; flex-wrap: wrap; gap: 0.7rem">
-              <a
-                href="http://localhost:3000/register"
-                data-app-route="/register"
-                class="btn btn-primary btn-lg"
-              >
-                Create Free Account
-              </a>
-              <a
-                href="http://localhost:3000/dashboard"
-                data-app-route="/dashboard"
-                class="btn btn-secondary btn-lg"
-              >
-                Open Studio App &rarr;
-              </a>
-            </div>
-          </div>
-        </div>
-      </section>
-    </main>
-
-    <footer class="site-footer">
-      <div class="container footer-row">
-        <div>
-          <strong>StudioPulse AI v2</strong> &bull; YouTube Packaging &amp; Analytics Studio &bull;
-          Developed by
-          <a
-            href="https://bishal-portfolio-chi.vercel.app/"
-            target="_blank"
-            rel="noreferrer"
-            class="credit-link"
-          >
-            Bishal Kumar Shaw
-          </a>
-        </div>
-        <div class="footer-links">
-          <a href="http://localhost:3000/dashboard" data-app-route="/dashboard">Launch Studio</a>
-          <a href="http://localhost:3000/channel-analytics" data-app-route="/channel-analytics">
-            Channel Analytics
-          </a>
-          <a href="http://localhost:3000/best-upload-time" data-app-route="/best-upload-time">
-            Best Upload Time
-          </a>
-          <a href="http://localhost:3000/day-wise-data" data-app-route="/day-wise-data">
-            Day-Wise Data
-          </a>
-          <a href="https://github.com/bkshaw1994/StudioPulse-AI" target="_blank" rel="noreferrer">
-            GitHub
-          </a>
-        </div>
+      <div class="footer-links">
+        <a href="http://localhost:3000/dashboard" data-app-route="/dashboard">Launch Studio</a>
+        <a href="http://localhost:3000/channel-analytics" data-app-route="/channel-analytics">
+          Channel Analytics
+        </a>
+        <a href="http://localhost:3000/best-upload-time" data-app-route="/best-upload-time">
+          Best Upload Time
+        </a>
+        <a href="http://localhost:3000/day-wise-data" data-app-route="/day-wise-data">
+          Day-Wise Data
+        </a>
+        <a href="https://github.com/bkshaw1994/StudioPulse-AI" target="_blank" rel="noreferrer">
+          GitHub
+        </a>
       </div>
-    </footer>
+    </div>
+  </footer>
 
-    <script src="./app.js?v=3"></script>
+    <script src="./app.js?v=4"></script>
   </body>
 </html>

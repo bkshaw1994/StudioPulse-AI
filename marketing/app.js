@@ -1,5 +1,5 @@
 (function () {
-  const THEME_KEY = "studiopulse_marketing_theme";
+  const THEME_KEY = "studiopulse_marketing_theme_v2";
   const DEFAULT_APP_URL = "http://localhost:3000";
 
   // Allow overriding the destination app URL via ?app=https://app.example.com or meta tag
@@ -35,9 +35,9 @@
   };
 
   try {
-    applyTheme(window.localStorage.getItem(THEME_KEY) || "dusk");
+    applyTheme(window.localStorage.getItem(THEME_KEY) || "paper");
   } catch {
-    applyTheme("dusk");
+    applyTheme("paper");
   }
 
   if (themeBtn) {
