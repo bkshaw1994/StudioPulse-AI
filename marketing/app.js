@@ -64,13 +64,100 @@
     });
   }
 
+  // Hero Before vs After Transformation Toggle
+  const compareBtns = document.querySelectorAll("[data-compare-mode]");
+  const heroMetricA = document.getElementById("hero-metric-a");
+  const heroMetricASub = document.getElementById("hero-metric-a-sub");
+  const heroMetricB = document.getElementById("hero-metric-b");
+  const heroMetricBSub = document.getElementById("hero-metric-b-sub");
+  const heroRow1 = document.getElementById("hero-row-1");
+  const heroRow1Tag = document.getElementById("hero-row-1-tag");
+  const heroRow2 = document.getElementById("hero-row-2");
+  const heroRow2Tag = document.getElementById("hero-row-2-tag");
+  const heroRow3 = document.getElementById("hero-row-3");
+  const heroRow3Tag = document.getElementById("hero-row-3-tag");
+
+  const COMPARE_STATES = {
+    after: {
+      metricA: "4,820 views",
+      metricASub: "Long-Form <=60ch Crisp",
+      metricAClass: "metric-sub",
+      metricB: "18,450 views",
+      metricBSub: "Shorts Hook <=50ch",
+      metricBClass: "metric-sub",
+      r1: "1. Extractor -> 00:00 Chapters & Key Facts",
+      r1Tag: "READY",
+      r1Cls: "pill-tag",
+      r2: "2. Strategist -> Ranked SEO & Shorts Clips",
+      r2Tag: "VALIDATED",
+      r2Cls: "pill-tag emerald",
+      r3: "3. Critic -> Next Best Upload: Fri 6:00 PM",
+      r3Tag: "94 / 100",
+      r3Cls: "pill-tag emerald",
+    },
+    before: {
+      metricA: "1,190 views",
+      metricASub: "72ch Title Clipped on Mobile",
+      metricAClass: "metric-sub rose",
+      metricB: "Mixed Avg",
+      metricBSub: "Shorts Flagged by Long SEO Rules",
+      metricBClass: "metric-sub rose",
+      r1: "1. Description -> No 00:00 Chapters",
+      r1Tag: "MISSING",
+      r1Cls: "pill-tag rose",
+      r2: "2. Thumbnail -> Text Duplicates Video Title",
+      r2Tag: "CLUTTER",
+      r2Cls: "pill-tag rose",
+      r3: "3. Publish Time -> Guessed Random Hour",
+      r3Tag: "42 / 100",
+      r3Cls: "pill-tag rose",
+    },
+  };
+
+  compareBtns.forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const mode = btn.getAttribute("data-compare-mode") === "before" ? "before" : "after";
+      const s = COMPARE_STATES[mode];
+      compareBtns.forEach((b) => b.classList.toggle("active", b === btn));
+      if (heroMetricA) heroMetricA.textContent = s.metricA;
+      if (heroMetricASub) {
+        heroMetricASub.textContent = s.metricASub;
+        heroMetricASub.className = s.metricAClass;
+      }
+      if (heroMetricB) heroMetricB.textContent = s.metricB;
+      if (heroMetricBSub) {
+        heroMetricBSub.textContent = s.metricBSub;
+        heroMetricBSub.className = s.metricBClass;
+      }
+      if (heroRow1) heroRow1.textContent = s.r1;
+      if (heroRow1Tag) {
+        heroRow1Tag.textContent = s.r1Tag;
+        heroRow1Tag.className = s.r1Cls;
+      }
+      if (heroRow2) heroRow2.textContent = s.r2;
+      if (heroRow2Tag) {
+        heroRow2Tag.textContent = s.r2Tag;
+        heroRow2Tag.className = s.r2Cls;
+      }
+      if (heroRow3) heroRow3.textContent = s.r3;
+      if (heroRow3Tag) {
+        heroRow3Tag.textContent = s.r3Tag;
+        heroRow3Tag.className = s.r3Cls;
+      }
+    });
+  });
+
   // Interactive Feature Tabs
   const tabBtns = document.querySelectorAll("[data-tab-target]");
   const tabPanels = document.querySelectorAll("[data-tab-panel]");
   tabBtns.forEach((btn) => {
     btn.addEventListener("click", () => {
       const target = btn.getAttribute("data-tab-target");
-      tabBtns.forEach((b) => b.classList.toggle("active", b === btn));
+      tabBtns.forEach((b) => {
+        const active = b === btn;
+        b.classList.toggle("active", active);
+        b.setAttribute("aria-selected", String(active));
+      });
       tabPanels.forEach((p) =>
         p.classList.toggle("active", p.getAttribute("data-tab-panel") === target)
       );
@@ -84,12 +171,16 @@
   const statusEl = document.getElementById("title-tester-status");
   const fillEl = document.getElementById("title-tester-fill");
   const previewEl = document.getElementById("title-tester-preview");
+  const bannerEl = document.getElementById("feed-thumb-banner");
+  const formatBadgeEl = document.getElementById("feed-format-badge");
+  const durationBadgeEl = document.getElementById("feed-duration-badge");
   let activeFormat = "long";
 
   const updateTitleChecker = () => {
     if (!titleInput) return;
     const text = titleInput.value || "";
-    const limit = activeFormat === "short" ? 50 : 60;
+    const isShort = activeFormat === "short";
+    const limit = isShort ? 50 : 60;
     const len = text.length;
     const pct = Math.min(100, Math.round((len / limit) * 100));
     const over = len > limit;
@@ -104,12 +195,23 @@
         len === 0
           ? "Type a title to test mobile feed cutoff."
           : over
-          ? `Clipped on ${activeFormat === "short" ? "Shorts vertical player" : "mobile feed"} by ${len - limit} chars.`
-          : `Crisp ${activeFormat === "short" ? "Shorts hook" : "mobile title"} — no truncation.`;
+          ? `Clipped on ${isShort ? "Shorts vertical player" : "mobile feed"} by ${len - limit} chars.`
+          : `Crisp ${isShort ? "Shorts hook" : "mobile title"} — zero truncation.`;
       statusEl.style.color = over ? "var(--rose)" : "var(--emerald)";
     }
     if (previewEl) {
-      previewEl.textContent = over ? `${text.slice(0, limit)}...` : text || "Your mobile feed preview appears here";
+      previewEl.textContent = over
+        ? `${text.slice(0, limit)}...`
+        : text || "Your mobile feed preview appears here";
+    }
+    if (bannerEl) {
+      bannerEl.classList.toggle("short-mode", isShort);
+    }
+    if (formatBadgeEl) {
+      formatBadgeEl.textContent = isShort ? "SHORTS FEED (<=50ch)" : "LONG-FORM FEED (<=60ch)";
+    }
+    if (durationBadgeEl) {
+      durationBadgeEl.textContent = isShort ? "0:34" : "14:22";
     }
   };
 
@@ -137,4 +239,23 @@
       if (icon) icon.textContent = isOpen ? "−" : "+";
     });
   });
+
+  // Scroll Reveal Animation
+  const revealEls = document.querySelectorAll("[data-reveal]");
+  if ("IntersectionObserver" in window && revealEls.length > 0) {
+    const observer = new IntersectionObserver(
+      (entries) => {
+        entries.forEach((entry) => {
+          if (entry.isIntersecting) {
+            entry.target.classList.add("revealed");
+            observer.unobserve(entry.target);
+          }
+        });
+      },
+      { threshold: 0.12 }
+    );
+    revealEls.forEach((el) => observer.observe(el));
+  } else {
+    revealEls.forEach((el) => el.classList.add("revealed"));
+  }
 })();

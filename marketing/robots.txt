@@ -1,0 +1,5 @@
+User-agent: *
+Allow: /
+
+# Update Sitemap URL to your deployed marketing domain before production launch
+Sitemap: https://studiopulse-ai.vercel.app/sitemap.xml
