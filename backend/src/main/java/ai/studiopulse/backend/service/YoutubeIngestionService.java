@@ -322,9 +322,12 @@ public class YoutubeIngestionService {
             context.append("Channel Bio/Description: ").append(snapshot.channelDescription()).append("\n");
         }
 
+        List<ChannelVideoDto> longVideos = snapshot.videos().stream().filter(v -> !v.shortVideo()).toList();
+        List<ChannelVideoDto> shortVideos = snapshot.videos().stream().filter(ChannelVideoDto::shortVideo).toList();
+
         context.append(String.format(
             Locale.ROOT,
-            "Catalog Summary (%d recent videos): Total Views=%d, Avg Views=%.0f, Median Views=%d, Max Views=%d, Avg Days Between Uploads=%.1f, Shorts=%d, LongForm=%d%n",
+            "Catalog Summary (%d recent videos): Total Views=%d, Blended Avg Views=%.0f, Blended Median=%d, Max Views=%d, Overall Avg Days Between Uploads=%.1f, Shorts=%d, LongForm=%d%n",
             snapshot.videoCount(),
             snapshot.totalViews(),
             snapshot.averageViews(),
@@ -334,6 +337,32 @@ public class YoutubeIngestionService {
             snapshot.shortsCount(),
             snapshot.longFormCount()
         ));
+        if (!longVideos.isEmpty()) {
+            long longViews = longVideos.stream().mapToLong(ChannelVideoDto::views).sum();
+            long longRatings = longVideos.stream().mapToLong(ChannelVideoDto::ratingCount).sum();
+            double longAvg = (double) longViews / longVideos.size();
+            double longEng = longViews > 0 ? ((double) longRatings / longViews) * 100.0 : 0.0;
+            long longCrisp = longVideos.stream().filter(v -> v.titleLength() <= 60).count();
+            context.append(String.format(
+                Locale.ROOT,
+                "Long-Form Metrics (%d videos): Total Views=%d, Long Avg Views=%.0f, Engagement=%.2f%%, Mobile Titles <=60ch=%d/%d, Long Avg Upload Gap=%.1fd%n",
+                longVideos.size(), longViews, longAvg, longEng, longCrisp, longVideos.size(),
+                computeAverageUploadGapDays(longVideos)
+            ));
+        }
+        if (!shortVideos.isEmpty()) {
+            long shortViews = shortVideos.stream().mapToLong(ChannelVideoDto::views).sum();
+            long shortRatings = shortVideos.stream().mapToLong(ChannelVideoDto::ratingCount).sum();
+            double shortAvg = (double) shortViews / shortVideos.size();
+            double shortEng = shortViews > 0 ? ((double) shortRatings / shortViews) * 100.0 : 0.0;
+            long shortCrisp = shortVideos.stream().filter(v -> v.titleLength() <= 50).count();
+            context.append(String.format(
+                Locale.ROOT,
+                "Shorts Metrics (%d clips): Total Views=%d, Shorts Avg Views=%.0f, Like Rate=%.2f%%, Hook Titles <=50ch=%d/%d, Shorts Avg Upload Gap=%.1fd%n",
+                shortVideos.size(), shortViews, shortAvg, shortEng, shortCrisp, shortVideos.size(),
+                computeAverageUploadGapDays(shortVideos)
+            ));
+        }
 
         if (!snapshot.videos().isEmpty()) {
             context.append("\nRecent Uploaded Videos:\n");

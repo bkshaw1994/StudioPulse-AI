@@ -1,29 +1,14 @@
 "use client";
 
-import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { Loader2 } from "lucide-react";
 import { StudioShell } from "@/components/StudioShell";
 import { ThumbnailStudioPanel } from "@/components/ThumbnailStudioPanel";
-import { api, getStoredToken } from "@/lib/api";
-import {
-  AiStatusResponse,
-  ChannelSnapshotDto,
-  ProjectResponse,
-  UserSummary,
-} from "@/types/api";
+import { useStudioWorkspace } from "@/store/useStudioWorkspace";
 
 export default function ThumbnailStudioPage() {
-  const router = useRouter();
-
-  const [loading, setLoading] = useState(true);
-  const [user, setUser] = useState<UserSummary | null>(null);
-  const [channel, setChannel] = useState<ProjectResponse | null>(null);
-  const [snapshot, setSnapshot] = useState<ChannelSnapshotDto | null>(null);
-  const [aiStatus, setAiStatus] = useState<AiStatusResponse | null>(null);
-  const [selectedModel, setSelectedModel] = useState("");
+  const { user, channel, snapshot, aiStatus, loading, error } = useStudioWorkspace();
   const [initialVideoId, setInitialVideoId] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     if (typeof window !== "undefined") {
@@ -32,42 +17,7 @@ export default function ThumbnailStudioPage() {
     }
   }, []);
 
-  useEffect(() => {
-    if (!getStoredToken()) {
-      router.replace("/login");
-      return;
-    }
-
-    const load = async () => {
-      const [me, myChannel, ai] = await Promise.all([
-        api.me(),
-        api.getMyChannel(),
-        api.getAiStatus(),
-      ]);
-      setUser(me);
-      setChannel(myChannel);
-      setAiStatus(ai);
-      setSelectedModel(ai.primaryModel);
-
-      if (myChannel) {
-        const runs = await api.listProjectRuns(myChannel.id);
-        const snapRun = runs.find((r) => r.channelSnapshot != null);
-        if (snapRun?.channelSnapshot) {
-          setSnapshot(snapRun.channelSnapshot);
-        }
-        if (myChannel.youtubeUrl) {
-          void api
-            .getChannelAnalytics(myChannel.id, myChannel.youtubeUrl)
-            .then((fresh) => setSnapshot(fresh))
-            .catch(() => null);
-        }
-      }
-    };
-
-    load()
-      .catch((err) => setError(err instanceof Error ? err.message : "Failed to load Thumbnail Studio"))
-      .finally(() => setLoading(false));
-  }, [router]);
+  const selectedModel = aiStatus?.primaryModel ?? "";
 
   const availableVideos = snapshot?.videos ?? [];
   const initialVideo = initialVideoId

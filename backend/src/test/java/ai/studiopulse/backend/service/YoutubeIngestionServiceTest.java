@@ -88,6 +88,11 @@ class YoutubeIngestionServiceTest {
         assertThat(snapshot.longFormCount()).isEqualTo(3);
         assertThat(snapshot.averageDaysBetweenUploads()).isEqualTo(3.0);
 
+        String auditPayload = service.formatChannelAuditPayload(snapshot, null);
+        assertThat(auditPayload)
+            .contains("Long-Form Metrics (3 videos)")
+            .contains("Shorts Metrics (1 clips)");
+
         ChannelSnapshotDto emptySnapshot = service.buildSnapshotStats(
             "UC123", "BK Gaming", "https://www.youtube.com/@bkshaw1994",
             null, null, null, List.of()

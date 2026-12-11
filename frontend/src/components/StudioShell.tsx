@@ -6,6 +6,8 @@ import { ReactNode, useEffect, useState } from "react";
 import {
   ArrowLeft,
   BarChart3,
+  Calendar,
+  Clock,
   Cpu,
   Film,
   GitCompare,
@@ -25,6 +27,13 @@ import {
 } from "lucide-react";
 import { api } from "@/lib/api";
 import { SessionIdleGuard } from "@/components/SessionIdleGuard";
+import { useAppDispatch, useAppSelector } from "@/store/hooks";
+import {
+  hydrateUiPrefs,
+  toggleSidebarCollapsed as toggleSidebarCollapsedAction,
+  toggleTheme as toggleThemeAction,
+} from "@/store/uiSlice";
+import { clearWorkspaceState } from "@/store/workspaceSlice";
 import { UserSummary } from "@/types/api";
 
 interface StudioShellProps {
@@ -54,6 +63,7 @@ interface NavGroup {
 
 const THEME_KEY = "studiopulse_theme";
 const SIDEBAR_COLLAPSED_KEY = "studiopulse_sidebar_collapsed";
+const TIMEZONE_KEY = "studiopulse_timezone";
 
 const NAV_GROUPS: NavGroup[] = [
   {
@@ -87,6 +97,18 @@ const NAV_GROUPS: NavGroup[] = [
         href: "/upload-comparison",
         icon: <GitCompare className="h-4 w-4 shrink-0 text-studio-pulse" />,
         isActive: (p) => p === "/upload-comparison",
+      },
+      {
+        label: "Best Upload Time",
+        href: "/best-upload-time",
+        icon: <Clock className="h-4 w-4 shrink-0 text-studio-amber" />,
+        isActive: (p) => p === "/best-upload-time",
+      },
+      {
+        label: "Day-Wise Data",
+        href: "/day-wise-data",
+        icon: <Calendar className="h-4 w-4 shrink-0 text-studio-pulse" />,
+        isActive: (p) => p === "/day-wise-data",
       },
     ],
   },
@@ -134,22 +156,35 @@ export function StudioShell({
 }: StudioShellProps) {
   const pathname = usePathname();
   const router = useRouter();
+  const dispatch = useAppDispatch();
 
-  const [theme, setTheme] = useState<"dusk" | "paper">("dusk");
-  const [collapsed, setCollapsed] = useState(false);
+  const theme = useAppSelector((s) => s.ui.theme);
+  const collapsed = useAppSelector((s) => s.ui.sidebarCollapsed);
+  const uiHydrated = useAppSelector((s) => s.ui.hydrated);
+  const reduxUser = useAppSelector((s) => s.workspace.user);
+  const reduxAiStatus = useAppSelector((s) => s.workspace.aiStatus);
+
+  const effectiveUser = user ?? reduxUser;
+  const effectiveAiConfigured = aiConfigured ?? reduxAiStatus?.configured;
   const [mobileOpen, setMobileOpen] = useState(false);
 
   useEffect(() => {
-    const savedTheme = window.localStorage.getItem(THEME_KEY);
-    const initialTheme = savedTheme === "paper" ? "paper" : "dusk";
-    setTheme(initialTheme);
-    document.documentElement.setAttribute("data-theme", initialTheme);
-
-    const savedCollapsed = window.localStorage.getItem(SIDEBAR_COLLAPSED_KEY);
-    if (savedCollapsed === "1") {
-      setCollapsed(true);
+    if (!uiHydrated) {
+      const savedTheme = window.localStorage.getItem(THEME_KEY) === "paper" ? "paper" : "dusk";
+      const savedCollapsed = window.localStorage.getItem(SIDEBAR_COLLAPSED_KEY) === "1";
+      const savedTz = window.localStorage.getItem(TIMEZONE_KEY) ?? "";
+      dispatch(
+        hydrateUiPrefs({
+          theme: savedTheme,
+          sidebarCollapsed: savedCollapsed,
+          preferredTimeZone: savedTz,
+        })
+      );
+      document.documentElement.setAttribute("data-theme", savedTheme);
+      return;
     }
-  }, []);
+    document.documentElement.setAttribute("data-theme", theme);
+  }, [dispatch, uiHydrated, theme]);
 
   useEffect(() => {
     setMobileOpen(false);
@@ -157,21 +192,20 @@ export function StudioShell({
 
   const toggleTheme = () => {
     const next = theme === "dusk" ? "paper" : "dusk";
-    setTheme(next);
+    dispatch(toggleThemeAction());
     document.documentElement.setAttribute("data-theme", next);
     window.localStorage.setItem(THEME_KEY, next);
   };
 
   const toggleCollapsed = () => {
-    setCollapsed((prev) => {
-      const next = !prev;
-      window.localStorage.setItem(SIDEBAR_COLLAPSED_KEY, next ? "1" : "0");
-      return next;
-    });
+    const next = !collapsed;
+    dispatch(toggleSidebarCollapsedAction());
+    window.localStorage.setItem(SIDEBAR_COLLAPSED_KEY, next ? "1" : "0");
   };
 
   const handleLogout = async () => {
     await api.logout();
+    dispatch(clearWorkspaceState());
     router.push("/login");
   };
 
@@ -267,11 +301,11 @@ export function StudioShell({
 
         {/* Bottom Status & User Profile */}
         <div className="space-y-2.5 border-t border-studio-border p-3">
-          {aiConfigured !== undefined && (
+          {effectiveAiConfigured !== undefined && (
             <div
-              title={aiConfigured ? "Gemini Ready" : "Add Key in Settings"}
+              title={effectiveAiConfigured ? "Gemini Ready" : "Add Key in Settings"}
               className={`flex items-center gap-2 rounded-xl border px-2.5 py-2 text-[11px] font-medium ${
-                aiConfigured
+                effectiveAiConfigured
                   ? "border-studio-emerald/35 bg-studio-emerald/10 text-studio-emerald"
                   : "border-studio-amber/35 bg-studio-amber/10 text-studio-amber"
               } ${compact ? "justify-center px-1.5" : ""}`}
@@ -279,13 +313,13 @@ export function StudioShell({
               <Cpu className="h-3.5 w-3.5 shrink-0" />
               {!compact && (
                 <span className="truncate">
-                  {aiConfigured ? "Gemini Engine Ready" : "Configure Key in Settings"}
+                  {effectiveAiConfigured ? "Gemini Engine Ready" : "Configure Key in Settings"}
                 </span>
               )}
             </div>
           )}
 
-          {user && (
+          {effectiveUser && (
             <div
               className={`flex items-center justify-between gap-2 rounded-xl border border-studio-border bg-studio-bg p-2 ${
                 compact ? "flex-col justify-center" : ""
@@ -298,9 +332,9 @@ export function StudioShell({
                 {!compact && (
                   <div className="min-w-0">
                     <p className="truncate text-xs font-semibold text-studio-ink">
-                      {user.fullName}
+                      {effectiveUser.fullName}
                     </p>
-                    <p className="truncate text-[10px] text-studio-muted">{user.email}</p>
+                    <p className="truncate text-[10px] text-studio-muted">{effectiveUser.email}</p>
                   </div>
                 )}
               </div>

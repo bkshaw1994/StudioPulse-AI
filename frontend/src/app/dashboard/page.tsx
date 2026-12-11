@@ -1,45 +1,51 @@
 "use client";
 
+import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ChangeEvent, FormEvent, useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import {
   ArrowRight,
+  BarChart3,
+  Calendar,
   CheckCircle2,
+  Clock,
   Coins,
   Database,
   FileText,
+  Film,
   GitCompare,
   History,
   Image as ImageIcon,
   Loader2,
   Play,
   RefreshCw,
+  Send,
   Sparkles,
   Trash2,
   Tv,
   Upload,
   Youtube,
-  Zap,
 } from "lucide-react";
-import { ChannelAnalyticsDashboard } from "@/components/ChannelAnalyticsDashboard";
-import { ChannelAuditCard } from "@/components/ChannelAuditCard";
 import { PaginationBar } from "@/components/PaginationBar";
 import { StudioShell } from "@/components/StudioShell";
 import { StudioOutputCards } from "@/components/StudioOutputCards";
 import { VersionDiffDrawer } from "@/components/VersionDiffDrawer";
-import { api, getStoredToken } from "@/lib/api";
+import { api } from "@/lib/api";
+import { computeFormatMetrics } from "@/lib/formatMetrics";
 import { paginateItems } from "@/lib/pagination";
+import { useAppDispatch } from "@/store/hooks";
+import { useStudioWorkspace } from "@/store/useStudioWorkspace";
 import {
-  AiStatusResponse,
-  ChannelSnapshotDto,
-  ChannelVideoDto,
+  connectChannelThunk,
+  deleteRunThunk,
+  refreshProjectRuns,
+  upsertRun,
+} from "@/store/workspaceSlice";
+import {
   GenerationRunResponse,
   ModifierType,
-  ProjectResponse,
   PublishingKitDto,
   SectionType,
-  SourceType,
-  UserSummary,
 } from "@/types/api";
 
 const SAMPLE_GAMING_TRANSCRIPT = `Yo what is up squad! Today we are doing an insane solo-to-Radiant ranked climb after the massive new patch dropped—and they completely reworked the meta loadout.
@@ -58,233 +64,133 @@ const STUDIO_TONE_PRESETS = [
 ];
 
 type PipelineStage = "IDLE" | "STAGE:EXTRACTING" | "STAGE:DRAFTING" | "STAGE:SCORING" | "DONE";
+type StudioInputMode = "YOUTUBE_URL" | "TEXT";
 
 export default function ChannelDashboardPage() {
-  const router = useRouter();
+  const dispatch = useAppDispatch();
+  const {
+    user,
+    channel,
+    runs,
+    aiStatus,
+    snapshot: channelSnapshot,
+    loading,
+    loadingSnapshot,
+    connectingChannel: connecting,
+    error: workspaceError,
+    forceRefreshSnapshot,
+  } = useStudioWorkspace();
 
-  const [loading, setLoading] = useState(true);
-  const [user, setUser] = useState<UserSummary | null>(null);
-  const [channel, setChannel] = useState<ProjectResponse | null>(null);
-  const [runs, setRuns] = useState<GenerationRunResponse[]>([]);
   const [activeRun, setActiveRun] = useState<GenerationRunResponse | null>(null);
-  const [aiStatus, setAiStatus] = useState<AiStatusResponse | null>(null);
 
   // Connect / switch channel input
   const [connectUrl, setConnectUrl] = useState("");
-  const [connecting, setConnecting] = useState(false);
   const [editingChannelUrl, setEditingChannelUrl] = useState(false);
 
-  // Studio inputs
-  const [mode, setMode] = useState<SourceType>("CHANNEL_AUDIT");
+  // Publishing Studio inputs (unique to Dashboard)
+  const [mode, setMode] = useState<StudioInputMode>("YOUTUBE_URL");
   const [rawContent, setRawContent] = useState("");
   const [youtubeUrl, setYoutubeUrl] = useState("");
   const [mediaClip, setMediaClip] = useState<File | null>(null);
-  const [thumbFile, setThumbFile] = useState<File | null>(null);
-  const [thumbPreview, setThumbPreview] = useState<string | null>(null);
-  const [titleCandidates, setTitleCandidates] = useState<[string, string, string]>(["", "", ""]);
   const [tone, setTone] = useState("Hype, Entertaining & Gamer-Native");
   const [selectedModel, setSelectedModel] = useState("");
 
-  // Execution & analytics
+  // Execution & channel summary
   const [running, setRunning] = useState(false);
   const [pipelineStage, setPipelineStage] = useState<PipelineStage>("IDLE");
   const [regeneratingSection, setRegeneratingSection] = useState<SectionType | null>(null);
   const [diffOpen, setDiffOpen] = useState(false);
-  const [channelSnapshot, setChannelSnapshot] = useState<ChannelSnapshotDto | null>(null);
-  const [loadingSnapshot, setLoadingSnapshot] = useState(false);
-  const [rightView, setRightView] = useState<"analytics" | "audit" | "kit">("analytics");
   const [historyPage, setHistoryPage] = useState(1);
-  const [error, setError] = useState<string | null>(null);
-  const autoFetchedRef = useRef(false);
+  const [localError, setLocalError] = useState<string | null>(null);
+  const error = localError ?? workspaceError;
+  const setError = setLocalError;
 
-  const pagedHistory = paginateItems(runs, historyPage, 5);
-
-  const fetchSnapshot = useCallback(async (projId: string, url?: string) => {
-    setLoadingSnapshot(true);
-    try {
-      const snap = await api.getChannelAnalytics(projId, url);
-      setChannelSnapshot(snap);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to fetch channel videos");
-    } finally {
-      setLoadingSnapshot(false);
-    }
-  }, []);
-
-  const runChannelAudit = useCallback(
-    async (
-      proj: ProjectResponse,
-      url: string,
-      notes: string,
-      toneInput: string,
-      modelInput: string
-    ) => {
-      setError(null);
-      setRunning(true);
-      setPipelineStage("STAGE:EXTRACTING");
-      try {
-        await api.streamGenerate(
-          {
-            projectId: proj.id,
-            mode: "CHANNEL_AUDIT",
-            rawContent: notes.trim() || undefined,
-            youtubeUrl: url.trim() || undefined,
-            tone: toneInput,
-            model: modelInput || undefined,
-          },
-          {
-            onStage: (stage) => {
-              if (
-                stage === "STAGE:EXTRACTING" ||
-                stage === "STAGE:DRAFTING" ||
-                stage === "STAGE:SCORING"
-              ) {
-                setPipelineStage(stage);
-              }
-            },
-            onDone: async (run) => {
-              setPipelineStage("DONE");
-              setActiveRun(run);
-              if (run.channelSnapshot) setChannelSnapshot(run.channelSnapshot);
-              if (run.channelAudit) setRightView("audit");
-              setRuns(await api.listProjectRuns(proj.id));
-            },
-            onError: (msg) => {
-              setError(msg);
-              setPipelineStage("IDLE");
-            },
-          }
-        );
-      } catch (err) {
-        setError(err instanceof Error ? err.message : "Channel analysis failed");
-        setPipelineStage("IDLE");
-      } finally {
-        setRunning(false);
-      }
-    },
-    []
+  // Keep Dashboard history focused on Publishing Kits (Channel Audits live in /channel-analytics)
+  const packagingRuns = useMemo(
+    () => runs.filter((r) => r.publishingKit != null),
+    [runs]
   );
+  const pagedHistory = paginateItems(packagingRuns, historyPage, 5);
 
-  const loadWorkspace = useCallback(async () => {
-    const [me, myChannel, ai] = await Promise.all([
-      api.me(),
-      api.getMyChannel(),
-      api.getAiStatus(),
-    ]);
-    setUser(me);
-    setChannel(myChannel);
-    setAiStatus(ai);
-    setSelectedModel(ai.primaryModel);
-
-    if (myChannel) {
-      setTone(myChannel.defaultTone);
-      if (myChannel.youtubeUrl) {
-        setYoutubeUrl(myChannel.youtubeUrl);
-        setConnectUrl(myChannel.youtubeUrl);
-      }
-      const runList = await api.listProjectRuns(myChannel.id);
-      setRuns(runList);
-      setActiveRun(runList[0] ?? null);
-
-      const snapRun = runList.find((r) => r.channelSnapshot != null);
-      if (snapRun?.channelSnapshot) {
-        setChannelSnapshot(snapRun.channelSnapshot);
-      }
-      if (myChannel.youtubeUrl && !autoFetchedRef.current) {
-        autoFetchedRef.current = true;
-        void fetchSnapshot(myChannel.id, myChannel.youtubeUrl);
-      }
-
-      if (runList[0]?.publishingKit && !runList[0]?.channelAudit) {
-        setRightView("kit");
-      } else {
-        setRightView("analytics");
-      }
-    }
-  }, [fetchSnapshot]);
+  const formatSummary = useMemo(() => {
+    const allVideos = channelSnapshot?.videos ?? [];
+    const longStats = computeFormatMetrics(
+      allVideos.filter((v) => !v.shortVideo),
+      "long"
+    );
+    const shortStats = computeFormatMetrics(
+      allVideos.filter((v) => v.shortVideo),
+      "short"
+    );
+    return { longStats, shortStats };
+  }, [channelSnapshot]);
 
   useEffect(() => {
-    if (!getStoredToken()) {
-      router.replace("/login");
-      return;
+    if (aiStatus?.primaryModel && !selectedModel) {
+      setSelectedModel(aiStatus.primaryModel);
     }
-    loadWorkspace()
-      .catch((err) => setError(err instanceof Error ? err.message : "Failed to load channel workspace"))
-      .finally(() => setLoading(false));
-  }, [router, loadWorkspace]);
+  }, [aiStatus, selectedModel]);
+
+  useEffect(() => {
+    if (channel) {
+      setTone(channel.defaultTone);
+      if (channel.youtubeUrl && !connectUrl) {
+        setConnectUrl(channel.youtubeUrl);
+      }
+    }
+  }, [channel, connectUrl]);
+
+  useEffect(() => {
+    if (!activeRun && packagingRuns.length > 0) {
+      setActiveRun(packagingRuns[0]);
+    }
+  }, [activeRun, packagingRuns]);
+
+  const fetchSnapshot = useCallback(async () => {
+    setLocalError(null);
+    try {
+      await forceRefreshSnapshot();
+    } catch (err) {
+      setLocalError(err instanceof Error ? err.message : "Failed to fetch channel summary");
+    }
+  }, [forceRefreshSnapshot]);
 
   const handleConnectChannel = async (e: FormEvent) => {
     e.preventDefault();
     if (!connectUrl.trim()) return;
-    setError(null);
-    setConnecting(true);
+    setLocalError(null);
     try {
-      const updated = await api.connectMyChannel({
-        channelUrl: connectUrl.trim(),
-        tone,
-      });
-      setChannel(updated);
+      const res = await dispatch(
+        connectChannelThunk({ channelUrl: connectUrl.trim(), tone })
+      ).unwrap();
       setEditingChannelUrl(false);
-      setMode("CHANNEL_AUDIT");
-      setYoutubeUrl(updated.youtubeUrl ?? connectUrl.trim());
-      setRightView("analytics");
-      const [runList] = await Promise.all([
-        api.listProjectRuns(updated.id),
-        fetchSnapshot(updated.id, updated.youtubeUrl ?? connectUrl.trim()),
-      ]);
-      setRuns(runList);
-      setActiveRun(runList[0] ?? null);
-
-      // Automatically run AI Growth Audit on newly connected channel
-      if (updated.youtubeUrl) {
-        void runChannelAudit(
-          updated,
-          updated.youtubeUrl,
-          rawContent,
-          updated.defaultTone,
-          selectedModel || aiStatus?.primaryModel || ""
-        );
-      }
+      setActiveRun(res.runs.find((r) => r.publishingKit != null) ?? null);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Unable to connect YouTube channel");
-    } finally {
-      setConnecting(false);
+      setLocalError(
+        typeof err === "string"
+          ? err
+          : err instanceof Error
+          ? err.message
+          : "Unable to connect YouTube channel"
+      );
     }
-  };
-
-  const handleThumbUpload = (e: ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0] ?? null;
-    setThumbFile(file);
-    setThumbPreview(file ? URL.createObjectURL(file) : null);
   };
 
   const handleRunStudio = async () => {
     if (!channel) return;
     setError(null);
+
+    if (mode === "TEXT" && !rawContent.trim()) {
+      setError("Paste a transcript or notes first, or click Load Gaming Sample.");
+      return;
+    }
+    if (mode === "YOUTUBE_URL" && !youtubeUrl.trim() && !mediaClip && !rawContent.trim()) {
+      setError("Paste a YouTube Video URL or upload an audio/video clip.");
+      return;
+    }
+
     setRunning(true);
-
     try {
-      if (mode === "THUMBNAIL") {
-        if (!thumbFile) throw new Error("Upload a PNG, JPG, or WEBP thumbnail image first.");
-        const candidates = titleCandidates.filter((t) => t.trim().length > 0);
-        if (candidates.length === 0) {
-          throw new Error("Enter at least 1 title candidate to critique alongside your thumbnail.");
-        }
-        setPipelineStage("STAGE:SCORING");
-        const result = await api.critiqueThumbnail({
-          projectId: channel.id,
-          image: thumbFile,
-          titleCandidates: candidates,
-          tone,
-          model: selectedModel || undefined,
-        });
-        setPipelineStage("DONE");
-        setActiveRun(result);
-        setRightView("kit");
-        setRuns(await api.listProjectRuns(channel.id));
-        return;
-      }
-
       if (mode === "YOUTUBE_URL" && mediaClip) {
         setPipelineStage("STAGE:EXTRACTING");
         const result = await api.generateWithMedia({
@@ -297,8 +203,8 @@ export default function ChannelDashboardPage() {
         });
         setPipelineStage("DONE");
         setActiveRun(result);
-        setRightView("kit");
-        setRuns(await api.listProjectRuns(channel.id));
+        dispatch(upsertRun(result));
+        void dispatch(refreshProjectRuns(channel.id));
         return;
       }
 
@@ -308,10 +214,7 @@ export default function ChannelDashboardPage() {
           projectId: channel.id,
           mode,
           rawContent: rawContent.trim() || undefined,
-          youtubeUrl:
-            (mode === "CHANNEL_AUDIT"
-              ? youtubeUrl.trim() || channel.youtubeUrl || undefined
-              : youtubeUrl.trim() || undefined),
+          youtubeUrl: youtubeUrl.trim() || undefined,
           tone,
           model: selectedModel || undefined,
         },
@@ -328,10 +231,8 @@ export default function ChannelDashboardPage() {
           onDone: async (run) => {
             setPipelineStage("DONE");
             setActiveRun(run);
-            if (run.channelSnapshot) setChannelSnapshot(run.channelSnapshot);
-            if (run.channelAudit) setRightView("audit");
-            else if (run.publishingKit) setRightView("kit");
-            setRuns(await api.listProjectRuns(channel.id));
+            dispatch(upsertRun(run));
+            void dispatch(refreshProjectRuns(channel.id));
           },
           onError: (msg) => {
             setError(msg);
@@ -354,7 +255,8 @@ export default function ChannelDashboardPage() {
     try {
       const childRun = await api.regenerateSection(activeRun.id, { section, modifier });
       setActiveRun(childRun);
-      setRuns(await api.listProjectRuns(channel.id));
+      dispatch(upsertRun(childRun));
+      void dispatch(refreshProjectRuns(channel.id));
     } catch (err) {
       setError(err instanceof Error ? err.message : "Section regeneration failed");
     } finally {
@@ -376,20 +278,12 @@ export default function ChannelDashboardPage() {
     });
   };
 
-  const handlePackageVideo = (video: ChannelVideoDto) => {
-    setMode("YOUTUBE_URL");
-    setYoutubeUrl(video.url);
-    setRawContent(video.title + (video.descriptionSnippet ? "\n\n" + video.descriptionSnippet : ""));
-    setRightView("kit");
-  };
-
   const handleDeleteRun = async (runId: string) => {
     if (!channel) return;
-    await api.deleteRun(runId);
-    const updated = await api.listProjectRuns(channel.id);
-    setRuns(updated);
+    await dispatch(deleteRunThunk(runId)).unwrap();
     if (activeRun?.id === runId) {
-      setActiveRun(updated[0] ?? null);
+      const remaining = packagingRuns.filter((r) => r.id !== runId);
+      setActiveRun(remaining[0] ?? null);
     }
   };
 
@@ -411,7 +305,7 @@ export default function ChannelDashboardPage() {
         pageSubtitle="Single-Channel Studio Setup"
       >
         <main className="mx-auto flex w-full max-w-2xl flex-1 items-center justify-center p-4">
-          <div className="w-full rounded-2xl border border-studio-border bg-studio-surface p-8 shadow-xl space-y-6">
+          <div className="w-full rounded-2xl border border-studio-border bg-studio-surface p-6 sm:p-8 shadow-xl space-y-6">
             <div className="flex items-center gap-3">
               <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-studio-accent/15 border border-studio-accent/30">
                 <Tv className="h-6 w-6 text-studio-accent" />
@@ -426,9 +320,8 @@ export default function ChannelDashboardPage() {
             </div>
 
             <p className="text-sm text-studio-muted leading-relaxed">
-              Paste your YouTube channel link below. StudioPulse fetches your recent video catalog,
-              builds interactive performance graphs, and generates personalized AI recommendations to
-              boost clicks, comments, and subscriber engagement.
+              Paste your YouTube channel link below to connect your workspace across Channel Analytics,
+              Long vs. Shorts Content Analytics, Thumbnail Studio, and Publishing Kit generation.
             </p>
 
             {error && (
@@ -460,12 +353,12 @@ export default function ChannelDashboardPage() {
                 {connecting ? (
                   <>
                     <Loader2 className="h-4 w-4 animate-spin" />
-                    <span>Fetching Channel &amp; Videos...</span>
+                    <span>Connecting Channel...</span>
                   </>
                 ) : (
                   <>
                     <Sparkles className="h-4 w-4" />
-                    <span>Connect Channel &amp; Open Analytics</span>
+                    <span>Connect Channel</span>
                     <ArrowRight className="h-4 w-4" />
                   </>
                 )}
@@ -481,24 +374,19 @@ export default function ChannelDashboardPage() {
     <StudioShell
       user={user}
       aiConfigured={aiStatus?.configured}
-      splitScroll
-      pageTitle={channelSnapshot?.channelTitle || channel.title}
-      pageSubtitle={
-        channelSnapshot?.subscriberText
-          ? `${channelSnapshot.subscriberText}${channel.youtubeUrl ? ` • ${channel.youtubeUrl}` : ""}`
-          : channel.youtubeUrl || undefined
-      }
+      pageTitle="Studio Home"
+      pageSubtitle={channelSnapshot?.channelTitle || channel.title}
       headerActions={
         <>
           {editingChannelUrl ? (
-            <form onSubmit={handleConnectChannel} className="flex items-center gap-2">
+            <form onSubmit={handleConnectChannel} className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
               <input
                 type="text"
                 required
                 value={connectUrl}
                 onChange={(e) => setConnectUrl(e.target.value)}
                 placeholder="https://www.youtube.com/@handle"
-                className="w-56 rounded-xl border border-studio-border bg-studio-bg px-3 py-1.5 text-xs text-studio-ink focus:border-studio-accent focus:outline-none"
+                className="w-full sm:w-56 min-w-0 rounded-xl border border-studio-border bg-studio-bg px-3 py-1.5 text-xs text-studio-ink focus:border-studio-accent focus:outline-none"
               />
               <button
                 type="submit"
@@ -528,533 +416,542 @@ export default function ChannelDashboardPage() {
 
           <button
             type="button"
-            disabled={runs.length < 1}
+            disabled={packagingRuns.length < 1}
             onClick={() => setDiffOpen(true)}
             className="inline-flex items-center gap-1.5 rounded-xl border border-studio-border bg-studio-elevated px-3.5 py-1.5 text-xs font-semibold text-studio-ink hover:border-studio-pulse/60 disabled:opacity-40"
           >
             <GitCompare className="h-3.5 w-3.5 text-studio-pulse" />
-            Version Diff ({runs.length})
+            Version Diff ({packagingRuns.length})
           </button>
         </>
       }
     >
-      {/* Main Single-Channel Studio */}
-      <div className="mx-auto grid w-full max-w-[1600px] flex-1 gap-6 px-4 sm:px-6 py-4 sm:py-5 lg:h-full lg:min-h-0 lg:grid-cols-12 lg:overflow-hidden">
-        {/* Left Pane: Studio Controls */}
-        <div className="lg:col-span-5 space-y-5 lg:h-full lg:min-h-0 lg:overflow-y-auto lg:pr-2">
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 rounded-2xl border border-studio-border bg-studio-surface p-1.5">
+      <main className="mx-auto w-full max-w-[1440px] px-3 sm:px-6 py-4 sm:py-6 space-y-6">
+        {/* 1. Compact Connected Channel Overview Card (Summary numbers only — graphs & tables live on dedicated routes) */}
+        <section className="rounded-2xl border border-studio-border bg-studio-surface p-4 sm:p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div className="flex items-center gap-3 min-w-0">
+              {channelSnapshot?.avatarUrl ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img
+                  src={channelSnapshot.avatarUrl}
+                  alt={channelSnapshot.channelTitle}
+                  className="h-11 w-11 shrink-0 rounded-full border border-studio-border object-cover"
+                />
+              ) : (
+                <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-studio-accent/15 border border-studio-accent/30 font-bold text-studio-accent">
+                  {(channelSnapshot?.channelTitle || channel.title).slice(0, 2).toUpperCase()}
+                </div>
+              )}
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h1 className="text-base sm:text-lg font-bold text-studio-ink truncate">
+                    {channelSnapshot?.channelTitle || channel.title}
+                  </h1>
+                  {channelSnapshot?.subscriberText && (
+                    <span className="rounded-full border border-studio-accent/35 bg-studio-accent/10 px-2.5 py-0.5 text-[11px] font-semibold text-studio-accent">
+                      {channelSnapshot.subscriberText}
+                    </span>
+                  )}
+                </div>
+                {channel.youtubeUrl && (
+                  <p className="truncate font-mono text-xs text-studio-muted">{channel.youtubeUrl}</p>
+                )}
+              </div>
+            </div>
+
             <button
               type="button"
-              onClick={() => setMode("CHANNEL_AUDIT")}
-              className={`flex items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-semibold transition ${
-                mode === "CHANNEL_AUDIT"
-                  ? "bg-studio-accent text-studio-accent-ink"
-                  : "text-studio-muted hover:text-studio-ink"
-              }`}
+              disabled={loadingSnapshot}
+              onClick={() => fetchSnapshot()}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-studio-border bg-studio-bg px-3 py-1.5 text-xs font-medium text-studio-ink hover:border-studio-accent disabled:opacity-50"
             >
-              <Tv className="h-3.5 w-3.5" />
-              Channel Audit
-            </button>
-            <button
-              type="button"
-              onClick={() => setMode("YOUTUBE_URL")}
-              className={`flex items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-semibold transition ${
-                mode === "YOUTUBE_URL"
-                  ? "bg-studio-accent text-studio-accent-ink"
-                  : "text-studio-muted hover:text-studio-ink"
-              }`}
-            >
-              <Youtube className="h-3.5 w-3.5" />
-              Video URL
-            </button>
-            <button
-              type="button"
-              onClick={() => setMode("TEXT")}
-              className={`flex items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-semibold transition ${
-                mode === "TEXT"
-                  ? "bg-studio-accent text-studio-accent-ink"
-                  : "text-studio-muted hover:text-studio-ink"
-              }`}
-            >
-              <FileText className="h-3.5 w-3.5" />
-              Transcript
-            </button>
-            <button
-              type="button"
-              onClick={() => setMode("THUMBNAIL")}
-              className={`flex items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-semibold transition ${
-                mode === "THUMBNAIL"
-                  ? "bg-studio-accent text-studio-accent-ink"
-                  : "text-studio-muted hover:text-studio-ink"
-              }`}
-            >
-              <ImageIcon className="h-3.5 w-3.5" />
-              Thumb Critic
+              {loadingSnapshot ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <RefreshCw className="h-3.5 w-3.5" />
+              )}
+              Sync Summary
             </button>
           </div>
 
-          <div className="rounded-2xl border border-studio-border bg-studio-surface p-5 space-y-4">
-            {mode === "CHANNEL_AUDIT" && (
-              <>
+          {/* 4 quick numeric counters (details are in their respective routes) */}
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+            <SummaryStat
+              label="Synced Catalog"
+              value={
+                channelSnapshot
+                  ? `${channelSnapshot.longFormCount} Long / ${channelSnapshot.shortsCount} Shorts`
+                  : "—"
+              }
+            />
+            <SummaryStat
+              label="Catalog Views"
+              value={channelSnapshot ? channelSnapshot.totalViews.toLocaleString() : "—"}
+            />
+            <SummaryStat
+              label="Long Video Avg"
+              value={
+                formatSummary.longStats.count > 0
+                  ? `${Math.round(formatSummary.longStats.avgViews).toLocaleString()} views`
+                  : "—"
+              }
+            />
+            <SummaryStat
+              label="Shorts Avg"
+              value={
+                formatSummary.shortStats.count > 0
+                  ? `${Math.round(formatSummary.shortStats.avgViews).toLocaleString()} views`
+                  : "—"
+              }
+            />
+          </div>
+        </section>
+
+        {/* 2. Dedicated Workspace Routes Directory (No duplicate widgets on Dashboard) */}
+        <section className="space-y-2.5">
+          <div className="flex items-center justify-between">
+            <h2 className="text-xs font-semibold uppercase tracking-wider text-studio-muted">
+              Workspace Modules
+            </h2>
+            <span className="text-[11px] text-studio-muted">
+              Each workflow opens in its own focused page
+            </span>
+          </div>
+          <div className="grid gap-3 grid-cols-1 sm:grid-cols-2 lg:grid-cols-3">
+            <WorkspaceLinkCard
+              href="/channel-analytics"
+              title="Channel Analytics"
+              description="Overview charts, channel health score & AI areas of improvement"
+              icon={<BarChart3 className="h-4 w-4 text-studio-emerald" />}
+            />
+            <WorkspaceLinkCard
+              href="/video-analytics"
+              title="Content Analytics"
+              description="Separate Long Video vs. Shorts metrics & video list"
+              icon={<Film className="h-4 w-4 text-studio-accent" />}
+            />
+            <WorkspaceLinkCard
+              href="/upload-comparison"
+              title="Upload & Top Compare"
+              description="Upload cycle gaps & side-by-side video comparison"
+              icon={<GitCompare className="h-4 w-4 text-studio-pulse" />}
+            />
+            <WorkspaceLinkCard
+              href="/best-upload-time"
+              title="Best Upload Time"
+              description="Suggested next upload day & time slot to maximize views"
+              icon={<Clock className="h-4 w-4 text-studio-amber" />}
+            />
+            <WorkspaceLinkCard
+              href="/day-wise-data"
+              title="Day-Wise Data"
+              description="Calendar date upload log, daily views & CSV export"
+              icon={<Calendar className="h-4 w-4 text-studio-pulse" />}
+            />
+            <WorkspaceLinkCard
+              href="/thumbnail-studio"
+              title="Thumbnail Studio"
+              description="CTR vision critic & AI thumbnail concept generator"
+              icon={<ImageIcon className="h-4 w-4 text-studio-pulse" />}
+            />
+            <WorkspaceLinkCard
+              href="/youtube-publish"
+              title="Direct Publish"
+              badge="BETA"
+              description="Connect YouTube OAuth, push metadata & rollback"
+              icon={<Send className="h-4 w-4 text-studio-amber" />}
+            />
+          </div>
+        </section>
+
+        {/* 3. Video Publishing Kit Studio (Unique to Dashboard: Video URL / Transcript -> Titles, Chapters, Shorts Clips, Social Hooks) */}
+        <section className="grid gap-6 lg:grid-cols-12 items-start">
+          {/* Left Column: Inputs + Stepper + Packaging History */}
+          <div className="lg:col-span-5 space-y-5">
+            <div className="rounded-2xl border border-studio-border bg-studio-surface p-4 sm:p-5 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
-                  <label className="block text-xs font-semibold uppercase tracking-wider text-studio-muted mb-1.5">
-                    Connected Channel
+                  <h2 className="text-sm font-bold text-studio-ink">Video Publishing Kit Generator</h2>
+                  <p className="text-[11px] text-studio-muted">
+                    Generate ranked titles, 00:00 chapters, Shorts timestamps &amp; hooks
+                  </p>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-1.5 rounded-xl border border-studio-border bg-studio-bg p-1">
+                <button
+                  type="button"
+                  onClick={() => setMode("YOUTUBE_URL")}
+                  className={`flex items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-semibold transition ${
+                    mode === "YOUTUBE_URL"
+                      ? "bg-studio-accent text-studio-accent-ink"
+                      : "text-studio-muted hover:text-studio-ink"
+                  }`}
+                >
+                  <Youtube className="h-3.5 w-3.5" />
+                  Video URL / Clip
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setMode("TEXT")}
+                  className={`flex items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-semibold transition ${
+                    mode === "TEXT"
+                      ? "bg-studio-accent text-studio-accent-ink"
+                      : "text-studio-muted hover:text-studio-ink"
+                  }`}
+                >
+                  <FileText className="h-3.5 w-3.5" />
+                  Transcript / Notes
+                </button>
+              </div>
+
+              {mode === "TEXT" && (
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <label className="text-xs font-semibold uppercase tracking-wider text-studio-muted">
+                      Raw Transcript or Outline
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => setRawContent(SAMPLE_GAMING_TRANSCRIPT)}
+                      className="rounded-lg border border-studio-border bg-studio-bg px-2.5 py-1 text-[11px] text-studio-muted hover:border-studio-accent hover:text-studio-ink"
+                    >
+                      Load Gaming Sample
+                    </button>
+                  </div>
+                  <textarea
+                    rows={7}
+                    value={rawContent}
+                    onChange={(e) => setRawContent(e.target.value)}
+                    placeholder="Paste your video transcript, timestamps, or rough outline..."
+                    className="w-full rounded-xl border border-studio-border bg-studio-bg p-3 text-sm text-studio-ink placeholder:text-studio-muted/60 focus:border-studio-accent focus:outline-none leading-relaxed"
+                  />
+                </div>
+              )}
+
+              {mode === "YOUTUBE_URL" && (
+                <div className="space-y-3">
+                  <div>
+                    <label className="block text-xs font-semibold uppercase tracking-wider text-studio-muted mb-1.5">
+                      YouTube Video URL
+                    </label>
+                    <input
+                      type="url"
+                      value={youtubeUrl}
+                      onChange={(e) => setYoutubeUrl(e.target.value)}
+                      placeholder="https://www.youtube.com/watch?v=..."
+                      className="w-full rounded-xl border border-studio-border bg-studio-bg px-3.5 py-2.5 text-sm text-studio-ink placeholder:text-studio-muted/60 focus:border-studio-accent focus:outline-none"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold uppercase tracking-wider text-studio-muted mb-1.5">
+                      Optional Audio/Video Clip (Gemini Multimodal)
+                    </label>
+                    <label className="flex cursor-pointer items-center justify-center gap-2 rounded-xl border border-dashed border-studio-border bg-studio-bg px-4 py-3 text-xs text-studio-muted hover:border-studio-accent hover:text-studio-ink">
+                      <Upload className="h-4 w-4 text-studio-accent shrink-0" />
+                      <span className="truncate">
+                        {mediaClip ? mediaClip.name : "Upload MP3/MP4/WAV clip (optional)"}
+                      </span>
+                      <input
+                        type="file"
+                        accept="audio/*,video/*"
+                        onChange={(e) => setMediaClip(e.target.files?.[0] ?? null)}
+                        className="hidden"
+                      />
+                    </label>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold uppercase tracking-wider text-studio-muted mb-1.5">
+                      Supplementary Notes / Transcript (Optional)
+                    </label>
+                    <textarea
+                      rows={3}
+                      value={rawContent}
+                      onChange={(e) => setRawContent(e.target.value)}
+                      placeholder="Add extra context or timestamps..."
+                      className="w-full rounded-xl border border-studio-border bg-studio-bg p-3 text-xs text-studio-ink placeholder:text-studio-muted/60 focus:border-studio-accent focus:outline-none"
+                    />
+                  </div>
+                </div>
+              )}
+
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="block text-[11px] font-medium uppercase tracking-wider text-studio-muted mb-1">
+                    Tone
                   </label>
                   <input
                     type="text"
-                    value={youtubeUrl}
-                    onChange={(e) => setYoutubeUrl(e.target.value)}
-                    placeholder="https://www.youtube.com/@yourchannel"
-                    className="w-full rounded-xl border border-studio-border bg-studio-bg px-3.5 py-2.5 text-sm text-studio-ink focus:border-studio-accent focus:outline-none"
+                    value={tone}
+                    onChange={(e) => setTone(e.target.value)}
+                    className="w-full rounded-xl border border-studio-border bg-studio-bg px-3 py-2 text-xs text-studio-ink focus:border-studio-accent focus:outline-none"
                   />
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold uppercase tracking-wider text-studio-muted mb-1.5">
-                    Channel Goals / Game Niche Notes (Optional)
+                  <label className="block text-[11px] font-medium uppercase tracking-wider text-studio-muted mb-1">
+                    Reasoning Model
                   </label>
-                  <textarea
-                    rows={4}
-                    value={rawContent}
-                    onChange={(e) => setRawContent(e.target.value)}
-                    placeholder="e.g., Gaming channel focused on FPS & ranked highlights — want more comments, CTR, and Shorts-to-long-form engagement..."
-                    className="w-full rounded-xl border border-studio-border bg-studio-bg p-3 text-xs text-studio-ink placeholder:text-studio-muted/60 focus:border-studio-accent focus:outline-none"
-                  />
-                </div>
-              </>
-            )}
-
-            {mode === "TEXT" && (
-              <>
-                <div className="flex items-center justify-between">
-                  <label className="text-xs font-semibold uppercase tracking-wider text-studio-muted">
-                    Raw Transcript or Video Notes
-                  </label>
-                  <button
-                    type="button"
-                    onClick={() => setRawContent(SAMPLE_GAMING_TRANSCRIPT)}
-                    className="rounded-lg border border-studio-border bg-studio-bg px-2.5 py-1 text-[11px] text-studio-muted hover:border-studio-accent hover:text-studio-ink"
+                  <select
+                    value={selectedModel}
+                    onChange={(e) => setSelectedModel(e.target.value)}
+                    className="w-full rounded-xl border border-studio-border bg-studio-bg px-3 py-2 text-xs text-studio-ink focus:border-studio-accent focus:outline-none"
                   >
-                    Load Gaming Sample
-                  </button>
+                    {(aiStatus?.models ?? []).map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.label} ({m.tier})
+                      </option>
+                    ))}
+                  </select>
                 </div>
-                <textarea
-                  rows={8}
-                  value={rawContent}
-                  onChange={(e) => setRawContent(e.target.value)}
-                  placeholder="Paste your video transcript, timestamps, or rough outline..."
-                  className="w-full rounded-xl border border-studio-border bg-studio-bg p-3.5 text-sm text-studio-ink placeholder:text-studio-muted/60 focus:border-studio-accent focus:outline-none leading-relaxed"
-                />
-              </>
-            )}
-
-            {mode === "YOUTUBE_URL" && (
-              <>
-                <div>
-                  <label className="block text-xs font-semibold uppercase tracking-wider text-studio-muted mb-1.5">
-                    YouTube Video URL *
-                  </label>
-                  <input
-                    type="url"
-                    value={youtubeUrl}
-                    onChange={(e) => setYoutubeUrl(e.target.value)}
-                    placeholder="https://www.youtube.com/watch?v=..."
-                    className="w-full rounded-xl border border-studio-border bg-studio-bg px-3.5 py-2.5 text-sm text-studio-ink placeholder:text-studio-muted/60 focus:border-studio-accent focus:outline-none"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold uppercase tracking-wider text-studio-muted mb-1.5">
-                    Optional Audio/Video Clip (Gemini Multimodal)
-                  </label>
-                  <label className="flex cursor-pointer items-center justify-center gap-2 rounded-xl border border-dashed border-studio-border bg-studio-bg px-4 py-3 text-xs text-studio-muted hover:border-studio-accent hover:text-studio-ink">
-                    <Upload className="h-4 w-4 text-studio-accent" />
-                    <span>{mediaClip ? mediaClip.name : "Upload MP3/MP4/WAV clip (optional)"}</span>
-                    <input
-                      type="file"
-                      accept="audio/*,video/*"
-                      onChange={(e) => setMediaClip(e.target.files?.[0] ?? null)}
-                      className="hidden"
-                    />
-                  </label>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold uppercase tracking-wider text-studio-muted mb-1.5">
-                    Supplementary Notes / Transcript (Optional)
-                  </label>
-                  <textarea
-                    rows={4}
-                    value={rawContent}
-                    onChange={(e) => setRawContent(e.target.value)}
-                    placeholder="Add extra context or timestamps..."
-                    className="w-full rounded-xl border border-studio-border bg-studio-bg p-3 text-xs text-studio-ink placeholder:text-studio-muted/60 focus:border-studio-accent focus:outline-none"
-                  />
-                </div>
-              </>
-            )}
-
-            {mode === "THUMBNAIL" && (
-              <>
-                <div>
-                  <label className="block text-xs font-semibold uppercase tracking-wider text-studio-muted mb-1.5">
-                    Draft Thumbnail Image (PNG / JPG / WEBP) *
-                  </label>
-                  <label className="flex cursor-pointer flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-studio-border bg-studio-bg p-4 text-xs text-studio-muted hover:border-studio-pulse hover:text-studio-ink">
-                    {thumbPreview ? (
-                      // eslint-disable-next-line @next/next/no-img-element
-                      <img
-                        src={thumbPreview}
-                        alt="Thumbnail preview"
-                        className="max-h-44 rounded-lg object-contain"
-                      />
-                    ) : (
-                      <>
-                        <Upload className="h-6 w-6 text-studio-pulse" />
-                        <span>Click to upload draft thumbnail</span>
-                      </>
-                    )}
-                    <input
-                      type="file"
-                      accept="image/png,image/jpeg,image/webp"
-                      onChange={handleThumbUpload}
-                      className="hidden"
-                    />
-                  </label>
-                </div>
-
-                <div className="space-y-2">
-                  <label className="block text-xs font-semibold uppercase tracking-wider text-studio-muted">
-                    Up to 3 Title Candidates *
-                  </label>
-                  {titleCandidates.map((val, idx) => (
-                    <input
-                      key={idx}
-                      type="text"
-                      value={val}
-                      onChange={(e) => {
-                        const next: [string, string, string] = [...titleCandidates] as [
-                          string,
-                          string,
-                          string,
-                        ];
-                        next[idx] = e.target.value;
-                        setTitleCandidates(next);
-                      }}
-                      placeholder={`Title Candidate #${idx + 1}${idx === 0 ? " (required)" : " (optional)"}`}
-                      className="w-full rounded-xl border border-studio-border bg-studio-bg px-3 py-2 text-xs text-studio-ink placeholder:text-studio-muted/60 focus:border-studio-accent focus:outline-none"
-                    />
-                  ))}
-                </div>
-              </>
-            )}
-
-            <div className="grid gap-3 sm:grid-cols-2">
-              <div>
-                <label className="block text-[11px] font-medium uppercase tracking-wider text-studio-muted mb-1">
-                  Tone
-                </label>
-                <input
-                  type="text"
-                  value={tone}
-                  onChange={(e) => setTone(e.target.value)}
-                  className="w-full rounded-xl border border-studio-border bg-studio-bg px-3 py-2 text-xs text-studio-ink focus:border-studio-accent focus:outline-none"
-                />
               </div>
 
-              <div>
-                <label className="block text-[11px] font-medium uppercase tracking-wider text-studio-muted mb-1">
-                  Reasoning Model
-                </label>
-                <select
-                  value={selectedModel}
-                  onChange={(e) => setSelectedModel(e.target.value)}
-                  className="w-full rounded-xl border border-studio-border bg-studio-bg px-3 py-2 text-xs text-studio-ink focus:border-studio-accent focus:outline-none"
-                >
-                  {(aiStatus?.models ?? []).map((m) => (
-                    <option key={m.id} value={m.id}>
-                      {m.label} ({m.tier})
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
-
-            <div className="flex flex-wrap gap-1.5">
-              {STUDIO_TONE_PRESETS.map((preset) => (
-                <button
-                  key={preset}
-                  type="button"
-                  onClick={() => setTone(preset)}
-                  className={`rounded-md border px-2 py-0.5 text-[11px] transition ${
-                    tone === preset
-                      ? "border-studio-accent bg-studio-accent/15 text-studio-accent"
-                      : "border-studio-border bg-studio-bg text-studio-muted hover:text-studio-ink"
-                  }`}
-                >
-                  {preset}
-                </button>
-              ))}
-            </div>
-
-            {error && (
-              <div className="rounded-xl border border-studio-rose/40 bg-studio-rose/10 px-3.5 py-2.5 text-xs text-studio-rose">
-                {error}
-              </div>
-            )}
-
-            <button
-              type="button"
-              disabled={running}
-              onClick={handleRunStudio}
-              className="flex w-full items-center justify-center gap-2 rounded-xl bg-studio-accent px-4 py-2.5 text-sm font-semibold text-studio-accent-ink shadow-sm hover:opacity-90 disabled:opacity-50"
-            >
-              {running ? (
-                <>
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                  <span>Running 3-Step Pipeline...</span>
-                </>
-              ) : (
-                <>
-                  <Play className="h-4 w-4 fill-current" />
-                  <span>
-                    {mode === "THUMBNAIL"
-                      ? "Run Vision Packaging Critic"
-                      : mode === "CHANNEL_AUDIT"
-                      ? "Analyze Channel & Boost Engagement"
-                      : "Run Extractor → Strategist → Critic"}
-                  </span>
-                </>
-              )}
-            </button>
-          </div>
-
-          {/* Live Pipeline Stepper */}
-          <div className="rounded-2xl border border-studio-border bg-studio-surface p-4 space-y-3">
-            <p className="text-xs font-semibold uppercase tracking-wider text-studio-muted">
-              Live Pipeline Stepper
-            </p>
-            <div className="grid grid-cols-3 gap-2">
-              <PipelineStep
-                label="1. Extracting Facts"
-                active={pipelineStage === "STAGE:EXTRACTING"}
-                done={
-                  pipelineStage === "STAGE:DRAFTING" ||
-                  pipelineStage === "STAGE:SCORING" ||
-                  pipelineStage === "DONE"
-                }
-              />
-              <PipelineStep
-                label="2. Drafting Kit"
-                active={pipelineStage === "STAGE:DRAFTING"}
-                done={pipelineStage === "STAGE:SCORING" || pipelineStage === "DONE"}
-              />
-              <PipelineStep
-                label="3. Critic Scoring"
-                active={pipelineStage === "STAGE:SCORING"}
-                done={pipelineStage === "DONE"}
-              />
-            </div>
-          </div>
-
-          {/* Snapshots */}
-          <div className="rounded-2xl border border-studio-border bg-studio-surface p-4 space-y-3">
-            <h3 className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-studio-muted">
-              <History className="h-3.5 w-3.5 text-studio-accent" />
-              Channel History ({runs.length})
-            </h3>
-            {runs.length === 0 ? (
-              <p className="text-xs text-studio-muted">No AI audits or packaging runs yet.</p>
-            ) : (
-              <div className="space-y-2.5">
-                <div className="space-y-2">
-                  {pagedHistory.items.map((run) => (
-                    <div
-                      key={run.id}
-                      className={`group flex items-center justify-between gap-2 rounded-xl border p-2.5 text-xs transition ${
-                      activeRun?.id === run.id
-                        ? "border-studio-accent bg-studio-accent/10"
-                        : "border-studio-border bg-studio-bg hover:border-studio-muted/50"
+              <div className="flex flex-wrap gap-1.5">
+                {STUDIO_TONE_PRESETS.map((preset) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    onClick={() => setTone(preset)}
+                    className={`rounded-md border px-2 py-0.5 text-[11px] transition ${
+                      tone === preset
+                        ? "border-studio-accent bg-studio-accent/15 text-studio-accent"
+                        : "border-studio-border bg-studio-bg text-studio-muted hover:text-studio-ink"
                     }`}
                   >
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setActiveRun(run);
-                        if (run.channelSnapshot) setChannelSnapshot(run.channelSnapshot);
-                        if (run.channelAudit) setRightView("audit");
-                        else if (run.publishingKit) setRightView("kit");
-                      }}
-                      className="min-w-0 flex-1 text-left focus:outline-none"
-                    >
-                      <div className="flex items-center gap-1.5">
-                        <span className="font-semibold text-studio-accent">{run.runType}</span>
-                        {run.cacheHit && (
-                          <span className="rounded bg-studio-emerald/15 px-1.5 py-0.5 text-[10px] text-studio-emerald">
-                            CACHE
-                          </span>
-                        )}
-                        {run.parentRunId && (
-                          <span className="rounded bg-studio-pulse/15 px-1.5 py-0.5 text-[10px] text-studio-pulse">
-                            CHILD
-                          </span>
-                        )}
-                      </div>
-                      <p className="mt-0.5 truncate text-[11px] text-studio-muted">
-                        {new Date(run.createdAt).toLocaleString()} &bull; {run.totalTokens} tok
-                      </p>
-                    </button>
-                    <button
-                      type="button"
-                      aria-label="Delete snapshot"
-                      onClick={() => handleDeleteRun(run.id)}
-                      className="rounded p-1 text-studio-muted opacity-0 group-hover:opacity-100 focus:opacity-100 hover:bg-studio-rose/15 hover:text-studio-rose"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
+                    {preset}
+                  </button>
                 ))}
-                </div>
-                <PaginationBar
-                  compact
-                  page={pagedHistory.page}
-                  totalPages={pagedHistory.totalPages}
-                  totalItems={pagedHistory.totalItems}
-                  startIndex={pagedHistory.startIndex}
-                  endIndex={pagedHistory.endIndex}
-                  onPageChange={setHistoryPage}
-                />
               </div>
-            )}
-          </div>
-        </div>
 
-        {/* Right Pane: Analytics & Graphs | AI Audit | Publishing Kit */}
-        <div className="lg:col-span-7 space-y-4 lg:h-full lg:min-h-0 lg:overflow-y-auto lg:pr-2">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="inline-flex rounded-xl border border-studio-border bg-studio-surface p-1 gap-1">
+              {error && (
+                <div className="rounded-xl border border-studio-rose/40 bg-studio-rose/10 px-3.5 py-2.5 text-xs text-studio-rose">
+                  {error}
+                </div>
+              )}
+
               <button
                 type="button"
-                onClick={() => setRightView("analytics")}
-                className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
-                  rightView === "analytics"
-                    ? "bg-studio-accent text-studio-accent-ink"
-                    : "text-studio-muted hover:text-studio-ink"
-                }`}
+                disabled={running}
+                onClick={handleRunStudio}
+                className="flex w-full items-center justify-center gap-2 rounded-xl bg-studio-accent px-4 py-2.5 text-sm font-semibold text-studio-accent-ink shadow-sm hover:opacity-90 disabled:opacity-50"
               >
-                Analytics &amp; Videos{channelSnapshot ? ` (${channelSnapshot.videoCount})` : ""}
+                {running ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    <span>Running 3-Step Pipeline...</span>
+                  </>
+                ) : (
+                  <>
+                    <Play className="h-4 w-4 fill-current" />
+                    <span>Generate Publishing Kit</span>
+                  </>
+                )}
               </button>
-              {activeRun?.channelAudit && (
-                <button
-                  type="button"
-                  onClick={() => setRightView("audit")}
-                  className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
-                    rightView === "audit"
-                      ? "bg-studio-accent text-studio-accent-ink"
-                      : "text-studio-muted hover:text-studio-ink"
-                  }`}
-                >
-                  AI Growth Audit
-                </button>
-              )}
-              {activeRun?.publishingKit && (
-                <button
-                  type="button"
-                  onClick={() => setRightView("kit")}
-                  className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
-                    rightView === "kit"
-                      ? "bg-studio-accent text-studio-accent-ink"
-                      : "text-studio-muted hover:text-studio-ink"
-                  }`}
-                >
-                  Publishing Kit
-                </button>
+            </div>
+
+            {/* Live Pipeline Stepper */}
+            <div className="rounded-2xl border border-studio-border bg-studio-surface p-4 space-y-3">
+              <p className="text-xs font-semibold uppercase tracking-wider text-studio-muted">
+                Live Pipeline Stepper
+              </p>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <PipelineStep
+                  label="1. Extracting Facts"
+                  active={pipelineStage === "STAGE:EXTRACTING"}
+                  done={
+                    pipelineStage === "STAGE:DRAFTING" ||
+                    pipelineStage === "STAGE:SCORING" ||
+                    pipelineStage === "DONE"
+                  }
+                />
+                <PipelineStep
+                  label="2. Drafting Kit"
+                  active={pipelineStage === "STAGE:DRAFTING"}
+                  done={pipelineStage === "STAGE:SCORING" || pipelineStage === "DONE"}
+                />
+                <PipelineStep
+                  label="3. Critic Scoring"
+                  active={pipelineStage === "STAGE:SCORING"}
+                  done={pipelineStage === "DONE"}
+                />
+              </div>
+            </div>
+
+            {/* Publishing Kit History */}
+            <div className="rounded-2xl border border-studio-border bg-studio-surface p-4 space-y-3">
+              <h3 className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-studio-muted">
+                <History className="h-3.5 w-3.5 text-studio-accent" />
+                Publishing Kit History ({packagingRuns.length})
+              </h3>
+              {packagingRuns.length === 0 ? (
+                <p className="text-xs text-studio-muted">No publishing kits generated yet.</p>
+              ) : (
+                <div className="space-y-2.5">
+                  <div className="space-y-2">
+                    {pagedHistory.items.map((run) => (
+                      <div
+                        key={run.id}
+                        className={`group flex items-center justify-between gap-2 rounded-xl border p-2.5 text-xs transition ${
+                          activeRun?.id === run.id
+                            ? "border-studio-accent bg-studio-accent/10"
+                            : "border-studio-border bg-studio-bg hover:border-studio-muted/50"
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => setActiveRun(run)}
+                          className="min-w-0 flex-1 text-left focus:outline-none"
+                        >
+                          <div className="flex items-center gap-1.5">
+                            <span className="font-semibold text-studio-accent">{run.runType}</span>
+                            {run.cacheHit && (
+                              <span className="rounded bg-studio-emerald/15 px-1.5 py-0.5 text-[10px] text-studio-emerald">
+                                CACHE
+                              </span>
+                            )}
+                            {run.parentRunId && (
+                              <span className="rounded bg-studio-pulse/15 px-1.5 py-0.5 text-[10px] text-studio-pulse">
+                                CHILD
+                              </span>
+                            )}
+                          </div>
+                          <p className="mt-0.5 truncate text-[11px] text-studio-muted">
+                            {new Date(run.createdAt).toLocaleString()} &bull; {run.totalTokens} tok
+                          </p>
+                        </button>
+                        <button
+                          type="button"
+                          aria-label="Delete snapshot"
+                          onClick={() => handleDeleteRun(run.id)}
+                          className="rounded p-1 text-studio-muted opacity-80 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 hover:bg-studio-rose/15 hover:text-studio-rose"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                  <PaginationBar
+                    compact
+                    page={pagedHistory.page}
+                    totalPages={pagedHistory.totalPages}
+                    totalItems={pagedHistory.totalItems}
+                    startIndex={pagedHistory.startIndex}
+                    endIndex={pagedHistory.endIndex}
+                    onPageChange={setHistoryPage}
+                  />
+                </div>
               )}
             </div>
           </div>
 
-          {rightView === "analytics" && loadingSnapshot && !channelSnapshot && (
-            <div className="flex min-h-[320px] flex-col items-center justify-center rounded-2xl border border-studio-border bg-studio-surface p-8 text-center">
-              <Loader2 className="h-7 w-7 animate-spin text-studio-accent mb-3" />
-              <p className="text-sm text-studio-muted">
-                Fetching your channel videos and building analytics graphs...
-              </p>
-            </div>
-          )}
+          {/* Right Column: Active Publishing Kit Output */}
+          <div className="lg:col-span-7 space-y-4">
+            {activeRun?.publishingKit ? (
+              <>
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-studio-border bg-studio-surface px-4 py-3 text-xs">
+                  <div className="flex flex-wrap items-center gap-3">
+                    <span className="rounded bg-studio-bg px-2 py-0.5 font-mono text-studio-ink">
+                      {activeRun.modelUsed}
+                    </span>
+                    <span className="text-studio-muted">
+                      {activeRun.totalTokens.toLocaleString()} tok &bull; {activeRun.latencyMs}ms
+                    </span>
+                    <span className="inline-flex items-center gap-1 font-mono text-studio-emerald">
+                      <Coins className="h-3.5 w-3.5" />
+                      ${Number(activeRun.estimatedCostUsd ?? 0).toFixed(6)}
+                    </span>
+                  </div>
 
-          {rightView === "analytics" && channelSnapshot && (
-            <ChannelAnalyticsDashboard
-              snapshot={channelSnapshot}
-              refreshing={loadingSnapshot}
-              onRefresh={() => fetchSnapshot(channel.id, channel.youtubeUrl || youtubeUrl || undefined)}
-              onPackageVideo={handlePackageVideo}
-            />
-          )}
-
-          {rightView === "analytics" && !channelSnapshot && !loadingSnapshot && (
-            <div className="flex min-h-[420px] flex-col items-center justify-center rounded-2xl border border-dashed border-studio-border bg-studio-surface/50 p-8 text-center">
-              <Zap className="h-9 w-9 text-studio-accent mb-3" />
-              <h2 className="text-lg font-semibold text-studio-ink">Channel Connected</h2>
-              <p className="mt-1 max-w-md text-sm text-studio-muted">
-                Click Refresh or run Analyze Channel on the left to load your video catalog,
-                performance graphs, and engagement audit.
-              </p>
-            </div>
-          )}
-
-          {activeRun && (rightView === "audit" || rightView === "kit") && (
-            <>
-              <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-studio-border bg-studio-surface px-4 py-3 text-xs">
-                <div className="flex flex-wrap items-center gap-3">
-                  <span className="rounded bg-studio-bg px-2 py-0.5 font-mono text-studio-ink">
-                    {activeRun.modelUsed}
-                  </span>
-                  <span className="text-studio-muted">
-                    {activeRun.totalTokens.toLocaleString()} tok &bull; {activeRun.latencyMs}ms
-                  </span>
-                  <span className="inline-flex items-center gap-1 font-mono text-studio-emerald">
-                    <Coins className="h-3.5 w-3.5" />
-                    ${Number(activeRun.estimatedCostUsd ?? 0).toFixed(6)}
-                  </span>
+                  {activeRun.cacheHit && (
+                    <span className="inline-flex items-center gap-1 rounded-full border border-studio-emerald/40 bg-studio-emerald/15 px-2.5 py-0.5 text-[11px] font-semibold text-studio-emerald">
+                      <Database className="h-3 w-3" />
+                      X-Cache: HIT
+                    </span>
+                  )}
                 </div>
 
-                {activeRun.cacheHit && (
-                  <span className="inline-flex items-center gap-1 rounded-full border border-studio-emerald/40 bg-studio-emerald/15 px-2.5 py-0.5 text-[11px] font-semibold text-studio-emerald">
-                    <Database className="h-3 w-3" />
-                    X-Cache: HIT
-                  </span>
-                )}
-              </div>
-
-              {rightView === "audit" && activeRun.channelAudit && (
-                <ChannelAuditCard audit={activeRun.channelAudit} />
-              )}
-
-              {rightView === "kit" && activeRun.publishingKit && (
                 <StudioOutputCards
                   kit={activeRun.publishingKit}
                   regeneratingSection={regeneratingSection}
                   onRegenerateSection={handleRegenerateSection}
                 />
-              )}
-            </>
-          )}
-        </div>
-      </div>
+              </>
+            ) : (
+              <div className="flex min-h-[360px] flex-col items-center justify-center rounded-2xl border border-dashed border-studio-border bg-studio-surface/60 p-8 text-center space-y-3">
+                <Sparkles className="h-8 w-8 text-studio-accent" />
+                <h3 className="text-base font-bold text-studio-ink">Ready to Package Your Next Upload</h3>
+                <p className="max-w-md text-xs text-studio-muted leading-relaxed">
+                  Paste any YouTube video URL or transcript on the left and click{" "}
+                  <strong>Generate Publishing Kit</strong> to get ranked titles, validated 00:00 chapters,
+                  Shorts clip ranges, and social hooks.
+                </p>
+              </div>
+            )}
+          </div>
+        </section>
+      </main>
 
       <VersionDiffDrawer
         open={diffOpen}
-        runs={runs}
+        runs={packagingRuns}
         activeRun={activeRun}
         onClose={() => setDiffOpen(false)}
         onRestoreRun={(run) => {
           setActiveRun(run);
-          if (run.channelAudit) setRightView("audit");
-          else if (run.publishingKit) setRightView("kit");
         }}
         onCherryPickSection={handleCherryPick}
       />
     </StudioShell>
+  );
+}
+
+function SummaryStat({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="rounded-xl border border-studio-border bg-studio-bg px-3.5 py-2.5">
+      <p className="text-[11px] text-studio-muted">{label}</p>
+      <p className="mt-0.5 font-mono text-sm font-bold text-studio-ink truncate">{value}</p>
+    </div>
+  );
+}
+
+function WorkspaceLinkCard({
+  href,
+  title,
+  description,
+  icon,
+  badge,
+}: {
+  href: string;
+  title: string;
+  description: string;
+  icon: React.ReactNode;
+  badge?: string;
+}) {
+  return (
+    <Link
+      href={href}
+      className="group flex flex-col justify-between rounded-2xl border border-studio-border bg-studio-surface p-4 transition hover:border-studio-accent/60 hover:bg-studio-surface/80"
+    >
+      <div className="space-y-2">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex h-8 w-8 items-center justify-center rounded-xl border border-studio-border bg-studio-bg">
+            {icon}
+          </div>
+          {badge ? (
+            <span className="rounded border border-studio-amber/40 bg-studio-amber/15 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider text-studio-amber">
+              {badge}
+            </span>
+          ) : (
+            <ArrowRight className="h-3.5 w-3.5 text-studio-muted transition group-hover:translate-x-0.5 group-hover:text-studio-accent" />
+          )}
+        </div>
+        <h3 className="text-xs font-bold text-studio-ink group-hover:text-studio-accent">{title}</h3>
+        <p className="text-[11px] leading-relaxed text-studio-muted">{description}</p>
+      </div>
+    </Link>
   );
 }
 

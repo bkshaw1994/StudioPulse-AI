@@ -18,6 +18,12 @@ import {
   Wand2,
 } from "lucide-react";
 import { PaginationBar } from "@/components/PaginationBar";
+import {
+  computeFormatMetrics,
+  formatAvgDeltaPct,
+  formatVideoDuration,
+  getTitleLimitForVideo,
+} from "@/lib/formatMetrics";
 import { paginateItems } from "@/lib/pagination";
 import { ChannelSnapshotDto, ChannelVideoDto } from "@/types/api";
 
@@ -66,9 +72,21 @@ export function ChannelAnalyticsDashboard({
     return [...snapshot.videos].sort((a, b) => b.views - a.views).slice(0, 5);
   }, [snapshot.videos]);
 
-  // Title length health
+  // Format-separated metrics (Shorts vs Long-Form)
+  const longMetrics = useMemo(
+    () => computeFormatMetrics(snapshot.videos.filter((v) => !v.shortVideo), "long"),
+    [snapshot.videos]
+  );
+  const shortMetrics = useMemo(
+    () => computeFormatMetrics(snapshot.videos.filter((v) => v.shortVideo), "short"),
+    [snapshot.videos]
+  );
+
+  // Title length health (format-aware: <=60ch Long, <=50ch Shorts)
   const titleHealth = useMemo(() => {
-    const optimal = snapshot.videos.filter((v) => v.titleLength <= 60).length;
+    const optimal = snapshot.videos.filter(
+      (v) => v.titleLength <= getTitleLimitForVideo(v)
+    ).length;
     const truncated = snapshot.videos.length - optimal;
     return { optimal, truncated };
   }, [snapshot.videos]);
@@ -252,18 +270,27 @@ export function ChannelAnalyticsDashboard({
           <div className="grid gap-5 lg:grid-cols-2">
             {/* Graph 1: Views per Video Bar Chart + Avg Benchmark */}
             <section className="rounded-2xl border border-studio-border bg-studio-surface p-5 space-y-3">
-              <div className="flex items-center justify-between">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <h3 className="text-sm font-semibold text-studio-ink">
                     Views per Upload (Chronological)
                   </h3>
                   <p className="text-[11px] text-studio-muted">
-                    Hover any bar to inspect video performance vs channel average
+                    Hover or tap any bar to compare against its own format average (Long vs Shorts)
                   </p>
                 </div>
-                <span className="rounded-full border border-studio-border bg-studio-bg px-2.5 py-0.5 font-mono text-[11px] text-studio-muted">
-                  Avg: {formatCompact(Math.round(snapshot.averageViews))}
-                </span>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {longMetrics.count > 0 && (
+                    <span className="rounded-full border border-studio-accent/35 bg-studio-bg px-2.5 py-0.5 font-mono text-[11px] text-studio-accent">
+                      Long Avg: {formatCompact(Math.round(longMetrics.avgViews))}
+                    </span>
+                  )}
+                  {shortMetrics.count > 0 && (
+                    <span className="rounded-full border border-studio-rose/35 bg-studio-bg px-2.5 py-0.5 font-mono text-[11px] text-studio-rose">
+                      Short Avg: {formatCompact(Math.round(shortMetrics.avgViews))}
+                    </span>
+                  )}
+                </div>
               </div>
 
               <div className="relative h-52 w-full pt-2">
@@ -356,21 +383,33 @@ export function ChannelAnalyticsDashboard({
                   })}
                 </svg>
 
-                {hoveredVideo && (
-                  <div className="mt-1 rounded-xl border border-studio-border bg-studio-bg px-3 py-2 text-xs flex flex-wrap items-center justify-between gap-2">
-                    <span className="font-medium text-studio-ink truncate max-w-[340px]">
-                      {hoveredVideo.title}
-                    </span>
-                    <span className="font-mono text-studio-accent">
-                      {hoveredVideo.views.toLocaleString()} views (
-                      {hoveredVideo.views >= snapshot.averageViews ? "+" : ""}
-                      {Math.round(
-                        ((hoveredVideo.views - snapshot.averageViews) / avgViews) * 100
-                      )}
-                      % vs avg)
-                    </span>
-                  </div>
-                )}
+                {hoveredVideo && (() => {
+                  const fmtAvg = hoveredVideo.shortVideo
+                    ? shortMetrics.avgViews
+                    : longMetrics.avgViews;
+                  const fmtDelta = formatAvgDeltaPct(hoveredVideo.views, fmtAvg);
+                  return (
+                    <div className="mt-1 rounded-xl border border-studio-border bg-studio-bg px-3 py-2 text-xs flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-medium text-studio-ink truncate max-w-[340px]">
+                        <span
+                          className={`mr-1.5 rounded px-1 py-0.5 text-[9px] font-bold ${
+                            hoveredVideo.shortVideo
+                              ? "bg-studio-rose/15 text-studio-rose"
+                              : "bg-studio-accent/15 text-studio-accent"
+                          }`}
+                        >
+                          {hoveredVideo.shortVideo ? "SHORT" : "LONG"}
+                        </span>
+                        {hoveredVideo.title}
+                      </span>
+                      <span className="font-mono text-studio-accent">
+                        {hoveredVideo.views.toLocaleString()} views (
+                        {fmtDelta >= 0 ? "+" : ""}
+                        {fmtDelta}% vs {hoveredVideo.shortVideo ? "Short" : "Long"} avg)
+                      </span>
+                    </div>
+                  );
+                })()}
               </div>
             </section>
 
@@ -541,15 +580,25 @@ export function ChannelAnalyticsDashboard({
                   })()}
                   <div className="space-y-1.5 text-xs">
                     <div className="flex items-center gap-2">
-                      <span className="h-2.5 w-2.5 rounded-full bg-studio-accent" />
+                      <span className="h-2.5 w-2.5 rounded-full bg-studio-accent shrink-0" />
                       <span className="text-studio-ink">
                         Long-Form: <strong>{snapshot.longFormCount}</strong>
+                        {longMetrics.count > 0 && (
+                          <span className="ml-1.5 font-mono text-[11px] text-studio-muted">
+                            (avg {formatCompact(Math.round(longMetrics.avgViews))}, {longMetrics.avgEngagementPct}% eng)
+                          </span>
+                        )}
                       </span>
                     </div>
                     <div className="flex items-center gap-2">
-                      <span className="h-2.5 w-2.5 rounded-full bg-studio-rose" />
+                      <span className="h-2.5 w-2.5 rounded-full bg-studio-rose shrink-0" />
                       <span className="text-studio-ink">
                         Shorts: <strong>{snapshot.shortsCount}</strong>
+                        {shortMetrics.count > 0 && (
+                          <span className="ml-1.5 font-mono text-[11px] text-studio-muted">
+                            (avg {formatCompact(Math.round(shortMetrics.avgViews))}, {shortMetrics.avgEngagementPct}% eng)
+                          </span>
+                        )}
                       </span>
                     </div>
                   </div>
@@ -558,7 +607,7 @@ export function ChannelAnalyticsDashboard({
                 {/* Mobile Title Length Health */}
                 <div className="space-y-2.5 rounded-xl border border-studio-border bg-studio-bg p-3.5">
                   <p className="text-xs font-semibold text-studio-ink">
-                    Mobile Title Legibility (&le;60 chars)
+                    Mobile Title Limits (&le;60ch Long / &le;50ch Shorts)
                   </p>
                   <div className="flex h-3 w-full overflow-hidden rounded-full bg-studio-surface">
                     <div
@@ -641,10 +690,11 @@ export function ChannelAnalyticsDashboard({
 
             <div className="space-y-2.5">
               {pagedVideos.items.map((video) => {
-                const deltaPct = Math.round(
-                  ((video.views - snapshot.averageViews) / avgViews) * 100
-                );
-                const aboveAvg = video.views >= snapshot.averageViews;
+                const formatAvg = video.shortVideo ? shortMetrics.avgViews : longMetrics.avgViews;
+                const deltaPct = formatAvgDeltaPct(video.views, formatAvg);
+                const aboveAvg = video.views >= formatAvg;
+                const titleLimit = getTitleLimitForVideo(video);
+                const durText = formatVideoDuration(video.durationSeconds);
 
                 return (
                   <div
@@ -671,17 +721,22 @@ export function ChannelAnalyticsDashboard({
                                 : "bg-studio-accent/15 text-studio-accent"
                             }`}
                           >
-                            {video.shortVideo ? "SHORT" : "VIDEO"}
+                            {video.shortVideo ? "SHORT" : "LONG VIDEO"}
                           </span>
                           <span className="font-mono text-[11px] text-studio-muted">
                             {video.publishedAt ? video.publishedAt.slice(0, 10) : "—"}
                           </span>
+                          {durText !== "—" && (
+                            <span className="font-mono text-[10px] text-studio-ink">
+                              {durText}
+                            </span>
+                          )}
                           <span
                             className={`font-mono text-[10px] ${
-                              video.titleLength <= 60 ? "text-studio-emerald" : "text-studio-amber"
+                              video.titleLength <= titleLimit ? "text-studio-emerald" : "text-studio-amber"
                             }`}
                           >
-                            {video.titleLength}ch
+                            {video.titleLength}/{titleLimit}ch
                           </span>
                         </div>
 
@@ -704,11 +759,12 @@ export function ChannelAnalyticsDashboard({
                                 : "bg-studio-amber/15 text-studio-amber"
                             }`}
                           >
-                            {aboveAvg ? `+${deltaPct}%` : `${deltaPct}%`} vs avg
+                            {aboveAvg ? `+${deltaPct}%` : `${deltaPct}%`} vs {video.shortVideo ? "Short" : "Long"} avg
                           </span>
                           <span className="inline-flex items-center gap-1 font-mono">
                             <ThumbsUp className="h-3 w-3 text-studio-accent" />
-                            {video.ratingCount.toLocaleString()}
+                            {video.ratingCount.toLocaleString()} (
+                            {video.views > 0 ? ((video.ratingCount / video.views) * 100).toFixed(2) : "0.00"}%)
                           </span>
                         </div>
                       </div>

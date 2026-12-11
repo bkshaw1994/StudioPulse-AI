@@ -1,8 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   ArrowRight,
   BarChart3,
@@ -24,7 +23,6 @@ import {
 } from "lucide-react";
 import { PaginationBar } from "@/components/PaginationBar";
 import { StudioShell } from "@/components/StudioShell";
-import { api, getStoredToken } from "@/lib/api";
 import { paginateItems } from "@/lib/pagination";
 import {
   buildUploadGaps,
@@ -37,77 +35,36 @@ import {
   sortVideosChronological,
   TopComparisonPreset,
 } from "@/lib/uploadComparison";
-import type {
-  AiStatusResponse,
-  ChannelSnapshotDto,
-  ChannelVideoDto,
-  ProjectResponse,
-  UserSummary,
-} from "@/types/api";
+import { useStudioWorkspace } from "@/store/useStudioWorkspace";
+import type { ChannelVideoDto } from "@/types/api";
 
 export default function UploadComparisonPage() {
-  const router = useRouter();
-
-  const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
-  const [user, setUser] = useState<UserSummary | null>(null);
-  const [channel, setChannel] = useState<ProjectResponse | null>(null);
-  const [snapshot, setSnapshot] = useState<ChannelSnapshotDto | null>(null);
-  const [aiStatus, setAiStatus] = useState<AiStatusResponse | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const {
+    user,
+    channel,
+    snapshot,
+    aiStatus,
+    loading,
+    loadingSnapshot: refreshing,
+    error: workspaceError,
+    forceRefreshSnapshot,
+  } = useStudioWorkspace();
+  const [localError, setLocalError] = useState<string | null>(null);
+  const error = localError ?? workspaceError;
 
   const [gapPage, setGapPage] = useState(1);
   const [topPreset, setTopPreset] = useState<TopComparisonPreset>("top_pair");
   const [customLeftId, setCustomLeftId] = useState<string>("");
   const [customRightId, setCustomRightId] = useState<string>("");
 
-  const refreshLiveCatalog = useCallback(async (projectId: string, url?: string) => {
-    setRefreshing(true);
-    setError(null);
+  const refreshLiveCatalog = async () => {
+    setLocalError(null);
     try {
-      const fresh = await api.getChannelAnalytics(projectId, url);
-      setSnapshot(fresh);
+      await forceRefreshSnapshot();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load channel videos");
-    } finally {
-      setRefreshing(false);
+      setLocalError(err instanceof Error ? err.message : "Failed to load channel videos");
     }
-  }, []);
-
-  useEffect(() => {
-    if (!getStoredToken()) {
-      router.replace("/login");
-      return;
-    }
-
-    const load = async () => {
-      const [me, myChannel, ai] = await Promise.all([
-        api.me(),
-        api.getMyChannel(),
-        api.getAiStatus(),
-      ]);
-      setUser(me);
-      setChannel(myChannel);
-      setAiStatus(ai);
-
-      if (myChannel) {
-        const runs = await api.listProjectRuns(myChannel.id);
-        const snapRun = runs.find((r) => r.channelSnapshot != null);
-        if (snapRun?.channelSnapshot) {
-          setSnapshot(snapRun.channelSnapshot);
-          if (myChannel.youtubeUrl) {
-            void refreshLiveCatalog(myChannel.id, myChannel.youtubeUrl);
-          }
-        } else if (myChannel.youtubeUrl) {
-          await refreshLiveCatalog(myChannel.id, myChannel.youtubeUrl);
-        }
-      }
-    };
-
-    load()
-      .catch((err) => setError(err instanceof Error ? err.message : "Failed to load upload comparison"))
-      .finally(() => setLoading(false));
-  }, [router, refreshLiveCatalog]);
+  };
 
   const videos = useMemo(() => snapshot?.videos ?? [], [snapshot]);
   const chronological = useMemo(() => sortVideosChronological(videos), [videos]);
@@ -201,7 +158,7 @@ export default function UploadComparisonPage() {
             <button
               type="button"
               disabled={refreshing}
-              onClick={() => refreshLiveCatalog(channel.id, channel.youtubeUrl || undefined)}
+              onClick={() => refreshLiveCatalog()}
               className="inline-flex items-center gap-1.5 rounded-xl border border-studio-border bg-studio-elevated px-3 py-1.5 text-xs font-semibold text-studio-ink hover:border-studio-accent disabled:opacity-50"
             >
               {refreshing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
