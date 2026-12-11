@@ -1,46 +1,44 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630" fill="none">
   <defs>
     <linearGradient id="bgGrad" x1="0" y1="0" x2="1200" y2="630" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#11151D"/>
-      <stop offset="55%" stop-color="#181E29"/>
-      <stop offset="100%" stop-color="#152130"/>
+      <stop offset="0%" stop-color="#0B0E17"/>
+      <stop offset="55%" stop-color="#131826"/>
+      <stop offset="100%" stop-color="#1A2134"/>
     </linearGradient>
-    <radialGradient id="amberGlow" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(220 120) rotate(35) scale(520 340)">
-      <stop stop-color="#E0A458" stop-opacity="0.28"/>
-      <stop offset="100%" stop-color="#E0A458" stop-opacity="0"/>
+    <radialGradient id="coralGlow" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(220 110) rotate(35) scale(520 340)">
+      <stop stop-color="#FF7A59" stop-opacity="0.32"/>
+      <stop offset="100%" stop-color="#FF7A59" stop-opacity="0"/>
     </radialGradient>
-    <radialGradient id="blueGlow" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(980 510) rotate(-25) scale(500 320)">
-      <stop stop-color="#68A4D8" stop-opacity="0.24"/>
-      <stop offset="100%" stop-color="#68A4D8" stop-opacity="0"/>
+    <radialGradient id="cyanGlow" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(980 510) rotate(-25) scale(500 320)">
+      <stop stop-color="#38BDF8" stop-opacity="0.28"/>
+      <stop offset="100%" stop-color="#38BDF8" stop-opacity="0"/>
     </radialGradient>
   </defs>
   <rect width="1200" height="630" fill="url(#bgGrad)"/>
-  <rect width="1200" height="630" fill="url(#amberGlow)"/>
-  <rect width="1200" height="630" fill="url(#blueGlow)"/>
-  <rect x="48" y="48" width="1104" height="534" rx="28" stroke="#2B3546" stroke-width="2" fill="#181E29" fill-opacity="0.55"/>
+  <rect width="1200" height="630" fill="url(#coralGlow)"/>
+  <rect width="1200" height="630" fill="url(#cyanGlow)"/>
+  <rect x="48" y="48" width="1104" height="534" rx="28" stroke="#38BDF8" stroke-opacity="0.22" stroke-width="2" fill="#131826" fill-opacity="0.65"/>
 
-  <!-- Brand Icon -->
-  <rect x="96" y="102" width="54" height="54" rx="14" fill="#232B3A" stroke="#E0A458" stroke-opacity="0.5"/>
-  <path d="M115 117L136 129L115 141V117Z" fill="#E0A458"/>
-  <text x="168" y="138" fill="#EEF2F7" font-family="system-ui, -apple-system, sans-serif" font-size="30" font-weight="800">StudioPulse AI v2</text>
+  <rect x="96" y="102" width="54" height="54" rx="14" fill="#1A2134" stroke="#FF7A59" stroke-opacity="0.55"/>
+  <path d="M115 117L136 129L115 141V117Z" fill="#FF7A59"/>
+  <text x="168" y="138" fill="#F4F7FB" font-family="system-ui, -apple-system, sans-serif" font-size="30" font-weight="800">StudioPulse AI v2</text>
 
-  <rect x="96" y="182" width="335" height="36" rx="18" fill="#48B99A" fill-opacity="0.14" stroke="#48B99A" stroke-opacity="0.45"/>
-  <text x="116" y="206" fill="#48B99A" font-family="system-ui, sans-serif" font-size="16" font-weight="700">YOUTUBE SEO &amp; ANALYTICS STUDIO</text>
+  <rect x="96" y="182" width="335" height="36" rx="18" fill="#34D399" fill-opacity="0.14" stroke="#34D399" stroke-opacity="0.45"/>
+  <text x="116" y="206" fill="#34D399" font-family="system-ui, sans-serif" font-size="16" font-weight="700">YOUTUBE SEO &amp; ANALYTICS STUDIO</text>
 
-  <text x="96" y="292" fill="#EEF2F7" font-family="system-ui, -apple-system, sans-serif" font-size="56" font-weight="800">Package Every Video for</text>
-  <text x="96" y="362" fill="#E0A458" font-family="system-ui, -apple-system, sans-serif" font-size="56" font-weight="800">Clicks, Retention &amp; Reach</text>
-  <text x="96" y="422" fill="#98A4B7" font-family="system-ui, -apple-system, sans-serif" font-size="24">3-Step Gemini Pipeline • Separate Shorts vs. Long Metrics • Best Upload Time</text>
+  <text x="96" y="292" fill="#F4F7FB" font-family="system-ui, -apple-system, sans-serif" font-size="56" font-weight="800">Turn Every Upload Into</text>
+  <text x="96" y="362" fill="#FF7A59" font-family="system-ui, -apple-system, sans-serif" font-size="56" font-weight="800">High-CTR Packaging &amp; Growth</text>
+  <text x="96" y="422" fill="#A2B0C8" font-family="system-ui, -apple-system, sans-serif" font-size="24">3-Step Gemini Pipeline • Separate Shorts vs. Long Metrics • Best Upload Time</text>
 
-  <!-- Bottom Feature Pills -->
-  <rect x="96" y="476" width="220" height="48" rx="12" fill="#11151D" stroke="#2B3546"/>
-  <text x="122" y="506" fill="#EEF2F7" font-family="monospace" font-size="18" font-weight="700">00:00 Chapters</text>
+  <rect x="96" y="476" width="220" height="48" rx="12" fill="#0B0E17" stroke="#38BDF8" stroke-opacity="0.35"/>
+  <text x="122" y="506" fill="#F4F7FB" font-family="monospace" font-size="18" font-weight="700">00:00 Chapters</text>
 
-  <rect x="336" y="476" width="248" height="48" rx="12" fill="#11151D" stroke="#2B3546"/>
-  <text x="362" y="506" fill="#68A4D8" font-family="monospace" font-size="18" font-weight="700">Vision CTR Critic</text>
+  <rect x="336" y="476" width="248" height="48" rx="12" fill="#0B0E17" stroke="#A78BFA" stroke-opacity="0.4"/>
+  <text x="362" y="506" fill="#38BDF8" font-family="monospace" font-size="18" font-weight="700">Vision CTR Critic</text>
 
-  <rect x="604" y="476" width="244" height="48" rx="12" fill="#11151D" stroke="#2B3546"/>
-  <text x="630" y="506" fill="#48B99A" font-family="monospace" font-size="18" font-weight="700">Best Time Advisor</text>
+  <rect x="604" y="476" width="244" height="48" rx="12" fill="#0B0E17" stroke="#34D399" stroke-opacity="0.4"/>
+  <text x="630" y="506" fill="#34D399" font-family="monospace" font-size="18" font-weight="700">Best Time Advisor</text>
 
-  <rect x="868" y="476" width="236" height="48" rx="12" fill="#E0A458"/>
-  <text x="900" y="506" fill="#17120A" font-family="system-ui, sans-serif" font-size="18" font-weight="800">Launch Studio →</text>
+  <rect x="868" y="476" width="236" height="48" rx="12" fill="#FF7A59"/>
+  <text x="900" y="506" fill="#190D07" font-family="system-ui, sans-serif" font-size="18" font-weight="800">Launch Studio →</text>
 </svg>

@@ -1,6 +1,12 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
-  <rect width="64" height="64" rx="16" fill="#232B3A"/>
-  <rect x="4" y="4" width="56" height="56" rx="13" stroke="#E0A458" stroke-opacity="0.35" stroke-width="2"/>
-  <path d="M24 20L46 32L24 44V20Z" fill="#E0A458"/>
-  <circle cx="48" cy="18" r="5" fill="#46B89A"/>
+  <defs>
+    <linearGradient id="iconGrad" x1="18" y1="16" x2="48" y2="48" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FF7A59"/>
+      <stop offset="100%" stop-color="#FFB067"/>
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="16" fill="#131826"/>
+  <rect x="3" y="3" width="58" height="58" rx="13" stroke="#FF7A59" stroke-opacity="0.4" stroke-width="2"/>
+  <path d="M24 20L46 32L24 44V20Z" fill="url(#iconGrad)"/>
+  <circle cx="48" cy="18" r="5" fill="#38BDF8"/>
 </svg>
