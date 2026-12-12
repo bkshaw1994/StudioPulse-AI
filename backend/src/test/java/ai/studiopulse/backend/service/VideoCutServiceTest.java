@@ -37,10 +37,15 @@ class VideoCutServiceTest {
             (cmd, timeout) -> {
                 String joined = String.join(" ", cmd);
                 if (joined.contains("yt-dlp")) {
-                    Files.write(tempDir.resolve(shortId + "_src.mp4"), new byte[] {1, 2, 3});
+                    for (int i = 0; i < cmd.size() - 1; i++) {
+                        if ("-o".equals(cmd.get(i))) {
+                            Files.write(Path.of(cmd.get(i + 1).replace("%(ext)s", "mp4")), new byte[] {1, 2, 3});
+                            break;
+                        }
+                    }
                     return new CommandResult(0, "downloaded");
                 }
-                Files.write(tempDir.resolve(shortId + ".mp4"), new byte[] {9, 8, 7, 6});
+                Files.write(Path.of(cmd.getLast()), new byte[] {9, 8, 7, 6});
                 return new CommandResult(0, "encoded");
             },
             "/usr/bin/ffmpeg",
@@ -64,7 +69,7 @@ class VideoCutServiceTest {
                 if (String.join(" ", cmd).contains("drawtext")) {
                     return new CommandResult(1, "font fail");
                 }
-                Files.write(tempDir.resolve(shortId + ".mp4"), new byte[] {4, 5, 6});
+                Files.write(Path.of(cmd.getLast()), new byte[] {4, 5, 6});
                 return new CommandResult(0, "ok");
             },
             "/usr/bin/ffmpeg",

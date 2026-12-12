@@ -81,31 +81,34 @@ public class VideoCutService {
         List<CutTimeWindow> windows = parseTimeWindows(clipTimeRange);
         ensureDirectory();
 
+        String runToken = shortId + "_" + UUID.randomUUID().toString().substring(0, 8);
         Path outputClip = clipsDirectory.resolve(shortId + ".mp4");
+        Path stagedOutput = clipsDirectory.resolve(runToken + "_out.mp4");
         List<Path> tempFiles = new ArrayList<>();
+        tempFiles.add(stagedOutput);
         try {
-            Files.deleteIfExists(outputClip);
             if (windows.size() == 1) {
                 CutTimeWindow single = windows.getFirst();
-                Path tempSource = clipsDirectory.resolve(shortId + "_src.mp4");
+                Path tempSource = clipsDirectory.resolve(runToken + "_src.mp4");
                 tempFiles.add(tempSource);
                 downloadYoutubeSection(
                     ytDlp,
                     ffmpeg,
                     sourceVideoId,
                     single,
-                    clipsDirectory.resolve(shortId + "_src.%(ext)s"),
+                    clipsDirectory.resolve(runToken + "_src.%(ext)s"),
                     tempSource
                 );
-                encodeVerticalShort(ffmpeg, tempSource, outputClip, -1, single.durationSeconds(), onScreenText);
+                encodeVerticalShort(ffmpeg, tempSource, stagedOutput, -1, single.durationSeconds(), onScreenText);
+                Files.move(stagedOutput, outputClip, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
                 return outputClip;
             }
 
             List<Path> partOutputs = new ArrayList<>();
             for (int i = 0; i < windows.size(); i++) {
                 CutTimeWindow partWindow = windows.get(i);
-                Path rawPart = clipsDirectory.resolve(shortId + "_p" + i + "_src.mp4");
-                Path encodedPart = clipsDirectory.resolve(shortId + "_p" + i + ".mp4");
+                Path rawPart = clipsDirectory.resolve(runToken + "_p" + i + "_src.mp4");
+                Path encodedPart = clipsDirectory.resolve(runToken + "_p" + i + ".mp4");
                 tempFiles.add(rawPart);
                 tempFiles.add(encodedPart);
                 downloadYoutubeSection(
@@ -113,19 +116,19 @@ public class VideoCutService {
                     ffmpeg,
                     sourceVideoId,
                     partWindow,
-                    clipsDirectory.resolve(shortId + "_p" + i + "_src.%(ext)s"),
+                    clipsDirectory.resolve(runToken + "_p" + i + "_src.%(ext)s"),
                     rawPart
                 );
                 String partOverlay = i == 0 ? onScreenText : "";
                 encodeVerticalShort(ffmpeg, rawPart, encodedPart, -1, partWindow.durationSeconds(), partOverlay);
                 partOutputs.add(encodedPart);
             }
-            concatenateNormalizedParts(ffmpeg, shortId, partOutputs, outputClip, tempFiles);
+            concatenateNormalizedParts(ffmpeg, runToken, partOutputs, stagedOutput, tempFiles);
+            Files.move(stagedOutput, outputClip, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
             return outputClip;
         } catch (BadRequestException bre) {
             throw bre;
         } catch (Exception ex) {
-            deleteQuietly(outputClip);
             throw new IllegalStateException("Automatic Short video cut failed: " + ex.getMessage(), ex);
         } finally {
             tempFiles.forEach(VideoCutService::deleteQuietly);
@@ -147,31 +150,34 @@ public class VideoCutService {
         List<CutTimeWindow> windows = parseTimeWindows(clipTimeRange);
         ensureDirectory();
 
-        Path tempSource = clipsDirectory.resolve(shortId + "_upload.mp4");
+        String runToken = shortId + "_" + UUID.randomUUID().toString().substring(0, 8);
+        Path tempSource = clipsDirectory.resolve(runToken + "_upload.mp4");
         Path outputClip = clipsDirectory.resolve(shortId + ".mp4");
+        Path stagedOutput = clipsDirectory.resolve(runToken + "_out.mp4");
         List<Path> tempFiles = new ArrayList<>();
         tempFiles.add(tempSource);
+        tempFiles.add(stagedOutput);
         try {
             Files.write(tempSource, sourceVideoBytes);
-            Files.deleteIfExists(outputClip);
 
             if (windows.size() == 1) {
                 CutTimeWindow window = windows.getFirst();
                 encodeVerticalShort(
                     ffmpeg,
                     tempSource,
-                    outputClip,
+                    stagedOutput,
                     window.startSeconds(),
                     window.durationSeconds(),
                     onScreenText
                 );
+                Files.move(stagedOutput, outputClip, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
                 return outputClip;
             }
 
             List<Path> partOutputs = new ArrayList<>();
             for (int i = 0; i < windows.size(); i++) {
                 CutTimeWindow window = windows.get(i);
-                Path encodedPart = clipsDirectory.resolve(shortId + "_up" + i + ".mp4");
+                Path encodedPart = clipsDirectory.resolve(runToken + "_up" + i + ".mp4");
                 tempFiles.add(encodedPart);
                 String partOverlay = i == 0 ? onScreenText : "";
                 encodeVerticalShort(
@@ -184,12 +190,12 @@ public class VideoCutService {
                 );
                 partOutputs.add(encodedPart);
             }
-            concatenateNormalizedParts(ffmpeg, shortId, partOutputs, outputClip, tempFiles);
+            concatenateNormalizedParts(ffmpeg, runToken, partOutputs, stagedOutput, tempFiles);
+            Files.move(stagedOutput, outputClip, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
             return outputClip;
         } catch (BadRequestException bre) {
             throw bre;
         } catch (Exception ex) {
-            deleteQuietly(outputClip);
             throw new IllegalStateException("Local video trim failed: " + ex.getMessage(), ex);
         } finally {
             tempFiles.forEach(VideoCutService::deleteQuietly);
@@ -277,12 +283,12 @@ public class VideoCutService {
 
     private void concatenateNormalizedParts(
         String ffmpeg,
-        UUID shortId,
+        String runToken,
         List<Path> parts,
         Path outputClip,
         List<Path> tempFiles
     ) throws IOException, InterruptedException {
-        Path concatManifest = clipsDirectory.resolve(shortId + "_concat.txt");
+        Path concatManifest = clipsDirectory.resolve(runToken + "_concat.txt");
         tempFiles.add(concatManifest);
         StringBuilder manifestBody = new StringBuilder();
         for (Path part : parts) {

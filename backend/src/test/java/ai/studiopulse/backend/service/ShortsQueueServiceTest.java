@@ -419,12 +419,18 @@ class ShortsQueueServiceTest {
             tempDir,
             (cmd, timeout) -> {
                 String joined = String.join(" ", cmd);
-                UUID foundId = db.keySet().iterator().next();
                 if (joined.contains("yt-dlp")) {
-                    Files.write(tempDir.resolve(foundId + "_src.mp4"), new byte[] {1, 2, 3});
+                    for (int i = 0; i < cmd.size() - 1; i++) {
+                        if ("-o".equals(cmd.get(i))) {
+                            Path out = Path.of(cmd.get(i + 1).replace("%(ext)s", "mp4"));
+                            Files.write(out, new byte[] {1, 2, 3});
+                            break;
+                        }
+                    }
                     return new VideoCutService.CommandResult(0, "ok");
                 }
-                Files.write(tempDir.resolve(foundId + ".mp4"), new byte[] {7, 8, 9, 10});
+                Path out = Path.of(cmd.getLast());
+                Files.write(out, new byte[] {7, 8, 9, 10});
                 return new VideoCutService.CommandResult(0, "encoded");
             },
             "/usr/bin/ffmpeg",
