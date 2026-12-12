@@ -11,6 +11,7 @@ import {
   Film,
   Heart,
   Layers,
+  Link2,
   Loader2,
   MessageCircle,
   Play,
@@ -42,7 +43,7 @@ import {
   toDatetimeLocalValue,
 } from "@/lib/shortsQueue";
 import { useStudioWorkspace } from "@/store/useStudioWorkspace";
-import { ChannelVideoDto, QueuedShortResponse, QueuedShortStatus, ShortCutMode } from "@/types/api";
+import { ChannelVideoDto, QueuedShortResponse, QueuedShortStatus, ShortCutMode, YoutubeConnectionStatusResponse } from "@/types/api";
 
 const AUTO_QUEUE_KEY = "studiopulse_auto_queue_shorts";
 const SEEN_LONG_IDS_KEY = "studiopulse_seen_long_video_ids";
@@ -79,6 +80,8 @@ export default function ShortsQueuePage() {
   const [localVideoUrl, setLocalVideoUrl] = useState<string | null>(null);
   const [autoCutBlobUrl, setAutoCutBlobUrl] = useState<string | null>(null);
   const [loadingClipBlob, setLoadingClipBlob] = useState(false);
+  const [youtubeStatus, setYoutubeStatus] = useState<YoutubeConnectionStatusResponse | null>(null);
+  const [connectingYoutube, setConnectingYoutube] = useState(false);
   const [statusFilter, setStatusFilter] = useState<"ALL" | QueuedShortStatus>("ALL");
   const [longSearch, setLongSearch] = useState("");
   const [longPage, setLongPage] = useState(1);
@@ -161,14 +164,32 @@ export default function ShortsQueuePage() {
   const loadQueue = useCallback(async () => {
     setLoadingQueue(true);
     try {
-      const items = await api.listQueuedShorts();
+      const [items, ytStatus] = await Promise.all([
+        api.listQueuedShorts(),
+        api.getYoutubePublishStatus().catch(() => null),
+      ]);
       setQueuedShorts(items);
+      if (ytStatus) {
+        setYoutubeStatus(ytStatus);
+      }
     } catch (err) {
       setLocalError(err instanceof Error ? err.message : "Failed to load Shorts Queue");
     } finally {
       setLoadingQueue(false);
     }
   }, []);
+
+  const handleConnectYoutubeOauth = async () => {
+    setLocalError(null);
+    setConnectingYoutube(true);
+    try {
+      const res = await api.getYoutubeOauthAuthorizeUrl();
+      window.location.href = res.authorizeUrl;
+    } catch (err) {
+      setLocalError(err instanceof Error ? err.message : "Failed to start YouTube OAuth flow");
+      setConnectingYoutube(false);
+    }
+  };
 
   useEffect(() => {
     if (!loading && user) {
@@ -493,6 +514,37 @@ export default function ShortsQueuePage() {
               <RefreshCw className={`h-3.5 w-3.5 ${loadingSnapshot ? "animate-spin" : ""}`} />
               Sync Channel
             </button>
+            {youtubeStatus?.connected ? (
+              <Link
+                href="/youtube-publish"
+                className="inline-flex items-center gap-1.5 rounded-xl border border-studio-emerald/40 bg-studio-emerald/15 px-3 py-1.5 text-xs font-semibold text-studio-emerald"
+              >
+                <CheckCircle2 className="h-3.5 w-3.5" />
+                YouTube Upload Ready
+              </Link>
+            ) : youtubeStatus?.oauthConfigured ? (
+              <button
+                type="button"
+                disabled={connectingYoutube}
+                onClick={() => void handleConnectYoutubeOauth()}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-studio-accent/45 bg-studio-accent/15 px-3 py-1.5 text-xs font-semibold text-studio-accent hover:bg-studio-accent/25 disabled:opacity-50"
+              >
+                {connectingYoutube ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Link2 className="h-3.5 w-3.5" />
+                )}
+                Connect YouTube to Upload
+              </button>
+            ) : (
+              <Link
+                href="/youtube-publish"
+                className="inline-flex items-center gap-1.5 rounded-xl border border-studio-amber/40 bg-studio-amber/15 px-3 py-1.5 text-xs font-semibold text-studio-amber hover:bg-studio-amber/25"
+              >
+                <Link2 className="h-3.5 w-3.5" />
+                Setup YouTube OAuth
+              </Link>
+            )}
           </div>
         ) : undefined
       }
@@ -508,8 +560,29 @@ export default function ShortsQueuePage() {
         )}
 
         {error && (
-          <div className="rounded-xl border border-studio-rose/40 bg-studio-rose/10 px-4 py-3 text-xs text-studio-rose">
-            {error}
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-studio-rose/40 bg-studio-rose/10 px-4 py-3 text-xs text-studio-rose">
+            <span>{error}</span>
+            {(error.toLowerCase().includes("oauth") || error.toLowerCase().includes("not connected")) && (
+              <div className="flex items-center gap-2">
+                {youtubeStatus?.oauthConfigured && (
+                  <button
+                    type="button"
+                    disabled={connectingYoutube}
+                    onClick={() => void handleConnectYoutubeOauth()}
+                    className="inline-flex items-center gap-1 rounded-lg bg-studio-accent px-2.5 py-1 text-[11px] font-semibold text-studio-accent-ink hover:opacity-90"
+                  >
+                    <Link2 className="h-3 w-3" />
+                    Connect YouTube Now
+                  </button>
+                )}
+                <Link
+                  href="/youtube-publish"
+                  className="inline-flex items-center gap-1 rounded-lg border border-studio-rose/40 bg-studio-surface px-2.5 py-1 text-[11px] font-semibold text-studio-ink hover:border-studio-accent"
+                >
+                  Open Direct Publish (Beta) <ExternalLink className="h-3 w-3" />
+                </Link>
+              </div>
+            )}
           </div>
         )}
 
@@ -869,14 +942,37 @@ export default function ShortsQueuePage() {
                                 <span className="text-xs font-bold text-studio-ink">
                                   Post This Short Immediately
                                 </span>
-                                <a
-                                  href="https://studio.youtube.com"
-                                  target="_blank"
-                                  rel="noreferrer"
-                                  className="inline-flex items-center gap-1 text-[11px] font-medium text-studio-accent hover:underline"
-                                >
-                                  YouTube Studio <ExternalLink className="h-3 w-3" />
-                                </a>
+                                <div className="flex flex-wrap items-center gap-2">
+                                  {youtubeStatus && !youtubeStatus.connected && (
+                                    youtubeStatus.oauthConfigured ? (
+                                      <button
+                                        type="button"
+                                        disabled={connectingYoutube}
+                                        onClick={() => void handleConnectYoutubeOauth()}
+                                        className="inline-flex items-center gap-1 rounded-lg border border-studio-accent/45 bg-studio-accent/15 px-2 py-0.5 text-[11px] font-semibold text-studio-accent hover:bg-studio-accent/25"
+                                      >
+                                        <Link2 className="h-3 w-3" />
+                                        Connect YouTube OAuth
+                                      </button>
+                                    ) : (
+                                      <Link
+                                        href="/youtube-publish"
+                                        className="inline-flex items-center gap-1 rounded-lg border border-studio-amber/40 bg-studio-amber/15 px-2 py-0.5 text-[11px] font-semibold text-studio-amber hover:bg-studio-amber/25"
+                                      >
+                                        <Link2 className="h-3 w-3" />
+                                        Setup YouTube OAuth (Beta)
+                                      </Link>
+                                    )
+                                  )}
+                                  <a
+                                    href="https://studio.youtube.com"
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    className="inline-flex items-center gap-1 text-[11px] font-medium text-studio-accent hover:underline"
+                                  >
+                                    YouTube Studio <ExternalLink className="h-3 w-3" />
+                                  </a>
+                                </div>
                               </div>
 
                               <div className="flex flex-wrap items-center gap-2">
@@ -1331,6 +1427,31 @@ export default function ShortsQueuePage() {
                     <p className="text-xs font-bold text-studio-ink">
                       Ready to Post This Short?
                     </p>
+                    {youtubeStatus && !youtubeStatus.connected && (
+                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-studio-amber/40 bg-studio-amber/10 px-3 py-2 text-[11px] text-studio-amber">
+                        <span>
+                          Direct upload to YouTube requires YouTube OAuth. &ldquo;Post Immediately&rdquo; works right away without OAuth.
+                        </span>
+                        {youtubeStatus.oauthConfigured ? (
+                          <button
+                            type="button"
+                            disabled={connectingYoutube}
+                            onClick={() => void handleConnectYoutubeOauth()}
+                            className="inline-flex items-center gap-1 rounded-lg bg-studio-accent px-2.5 py-1 text-[11px] font-semibold text-studio-accent-ink hover:opacity-90"
+                          >
+                            <Link2 className="h-3 w-3" />
+                            Connect YouTube
+                          </button>
+                        ) : (
+                          <Link
+                            href="/youtube-publish"
+                            className="inline-flex items-center gap-1 rounded-lg border border-studio-amber/45 bg-studio-surface px-2.5 py-1 text-[11px] font-semibold text-studio-ink hover:border-studio-accent"
+                          >
+                            Setup OAuth <ExternalLink className="h-3 w-3" />
+                          </Link>
+                        )}
+                      </div>
+                    )}
                     <p className="text-[11px] text-studio-muted">
                       Attach your trimmed vertical clip (.mp4/.mov) to preview the exact local file above and publish directly to YouTube, or mark it posted immediately with the copy kit.
                     </p>
