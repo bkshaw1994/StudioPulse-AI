@@ -484,6 +484,12 @@ class ShortsQueueServiceTest {
         assertThatThrownBy(() -> failingCutSvc.cutClipNow(created.id(), null, userId))
             .isInstanceOf(IllegalStateException.class);
 
+        org.springframework.mock.web.MockHttpServletRequest req =
+            new org.springframework.mock.web.MockHttpServletRequest("POST", "/api/shorts-queue/" + created.id() + "/cut");
+        var problem = controller.handleCutExecutionFailure(new IllegalStateException("YouTube requires viewer verification"), req);
+        assertThat(problem.getStatus()).isEqualTo(422);
+        assertThat(problem.getDetail()).contains("YouTube requires viewer verification");
+
         // Async auto-cut afterCommit path (both success and failure)
         db.clear();
         QueuedShortResponse asyncRes;

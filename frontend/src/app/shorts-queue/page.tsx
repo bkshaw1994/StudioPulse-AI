@@ -73,6 +73,7 @@ export default function ShortsQueuePage() {
   const [cuttingId, setCuttingId] = useState<string | null>(null);
   const [previewShort, setPreviewShort] = useState<QueuedShortResponse | null>(null);
   const [previewReplayKey, setPreviewReplayKey] = useState(0);
+  const [activeMixPart, setActiveMixPart] = useState(0);
   const [showSafeZone, setShowSafeZone] = useState(true);
   const [showOverlayText, setShowOverlayText] = useState(true);
   const [localVideoUrl, setLocalVideoUrl] = useState<string | null>(null);
@@ -770,6 +771,7 @@ export default function ShortsQueuePage() {
                                 type="button"
                                 onClick={() => {
                                   setPreviewShort(item);
+                                  setActiveMixPart(0);
                                   setPreviewReplayKey((k) => k + 1);
                                 }}
                                 className="inline-flex items-center gap-1 rounded-lg border border-studio-pulse/45 bg-studio-pulse/10 px-2.5 py-1 text-[11px] font-semibold text-studio-pulse hover:bg-studio-pulse/20"
@@ -790,6 +792,25 @@ export default function ShortsQueuePage() {
                                 )}
                                 {item.cutClipReady ? "Re-Cut MP4" : "Cut Video Now"}
                               </button>
+                              <label
+                                title="Upload your original long video MP4/MOV to auto-cut into a 9:16 Short in your browser preview"
+                                className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-studio-border bg-studio-surface px-2.5 py-1 text-[11px] font-medium text-studio-ink hover:border-studio-accent"
+                              >
+                                <Upload className="h-3 w-3 text-studio-accent" />
+                                Cut Local File
+                                <input
+                                  type="file"
+                                  accept="video/mp4,video/quicktime,video/webm,video/*"
+                                  className="hidden"
+                                  onChange={(e) => {
+                                    const file = e.target.files?.[0];
+                                    e.target.value = "";
+                                    if (file) {
+                                      void handleCutClipNow(item, file);
+                                    }
+                                  }}
+                                />
+                              </label>
                               {item.publishedYoutubeUrl && (
                                 <a
                                   href={item.publishedYoutubeUrl}
@@ -1180,8 +1201,12 @@ export default function ShortsQueuePage() {
                       </div>
                     ) : (
                       <iframe
-                        key={`${previewShort.id}-${previewReplayKey}`}
-                        src={buildShortCutPreviewUrl(previewShort.sourceVideoId, previewShort.clipTimeRange)}
+                        key={`${previewShort.id}-${activeMixPart}-${previewReplayKey}`}
+                        src={buildShortCutPreviewUrl(
+                          previewShort.sourceVideoId,
+                          (previewShort.clipSegments && previewShort.clipSegments[activeMixPart]) ||
+                            previewShort.clipTimeRange
+                        )}
                         title={`Preview ${previewShort.shortTitle}`}
                         allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
                         allowFullScreen
@@ -1224,6 +1249,27 @@ export default function ShortsQueuePage() {
                   </div>
 
                   <div className="flex flex-wrap items-center justify-center gap-2 text-[11px]">
+                    {!localVideoUrl && !autoCutBlobUrl && (previewShort.clipSegments?.length ?? 0) > 1 && (
+                      <div className="w-full flex flex-wrap items-center justify-center gap-1 pb-1">
+                        {previewShort.clipSegments.map((seg, idx) => (
+                          <button
+                            key={`modal-seg-${idx}`}
+                            type="button"
+                            onClick={() => {
+                              setActiveMixPart(idx);
+                              setPreviewReplayKey((k) => k + 1);
+                            }}
+                            className={`rounded-md border px-2 py-0.5 font-mono text-[10px] transition ${
+                              activeMixPart === idx
+                                ? "border-studio-pulse bg-studio-pulse text-white"
+                                : "border-studio-border bg-studio-bg text-studio-muted hover:text-studio-ink"
+                            }`}
+                          >
+                            Part {idx + 1}: {seg}
+                          </button>
+                        ))}
+                      </div>
+                    )}
                     {!localVideoUrl && (
                       <button
                         type="button"
@@ -1288,6 +1334,11 @@ export default function ShortsQueuePage() {
                     <p className="text-[11px] text-studio-muted">
                       Attach your trimmed vertical clip (.mp4/.mov) to preview the exact local file above and publish directly to YouTube, or mark it posted immediately with the copy kit.
                     </p>
+                    {previewShort.cutClipStatus === "FAILED" && previewShort.cutClipError && (
+                      <div className="rounded-lg border border-studio-rose/35 bg-studio-rose/10 px-3 py-2 text-[11px] text-studio-rose">
+                        {previewShort.cutClipError}
+                      </div>
+                    )}
                     <div className="flex flex-wrap items-center gap-2">
                       <input
                         type="file"

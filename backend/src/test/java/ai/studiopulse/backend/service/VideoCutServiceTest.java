@@ -97,6 +97,16 @@ class VideoCutServiceTest {
             .isInstanceOf(IllegalStateException.class)
             .hasMessageContaining("yt-dlp");
 
+        VideoCutService botGated = new VideoCutService(
+            tempDir,
+            (cmd, timeout) -> new CommandResult(1, "ERROR: Sign in to confirm you're not a bot. Use --cookies"),
+            "/usr/bin/ffmpeg",
+            "/usr/bin/yt-dlp"
+        );
+        assertThatThrownBy(() -> botGated.cutYoutubeClipToShort(shortId, "CoHMn6F2cQk", "00:10 - 00:30", "HOOK"))
+            .isInstanceOf(IllegalStateException.class)
+            .hasMessageContaining("Upload your original local video file");
+
         VideoCutService failingEncode = new VideoCutService(
             tempDir,
             (cmd, timeout) -> new CommandResult(1, "ffmpeg error"),

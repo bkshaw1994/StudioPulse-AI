@@ -9,13 +9,17 @@ import ai.studiopulse.backend.security.CustomUserDetails;
 import ai.studiopulse.backend.service.ShortsQueueService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.core.io.Resource;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
+import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -145,5 +149,18 @@ public class ShortsQueueController {
     ) {
         shortsQueueService.deleteQueuedShort(shortId, principal.getId());
         return ResponseEntity.noContent().build();
+    }
+
+    @ExceptionHandler(IllegalStateException.class)
+    public ProblemDetail handleCutExecutionFailure(IllegalStateException ex, HttpServletRequest request) {
+        String detail = ex.getMessage() != null && !ex.getMessage().isBlank()
+            ? ex.getMessage()
+            : "Automatic video cutting failed";
+        ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.UNPROCESSABLE_ENTITY, detail);
+        problem.setTitle("Video Cut Unsuccessful");
+        problem.setType(java.net.URI.create("https://studiopulse.ai/errors/422"));
+        problem.setInstance(java.net.URI.create(request.getRequestURI()));
+        problem.setProperty("timestamp", java.time.Instant.now());
+        return problem;
     }
 }
