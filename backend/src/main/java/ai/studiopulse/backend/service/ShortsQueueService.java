@@ -62,10 +62,12 @@ import java.util.regex.Pattern;
 public class ShortsQueueService {
 
     private static final Set<String> ALLOWED_STATUSES = Set.of("READY", "SCHEDULED", "POSTED");
+    private static final Set<String> ALLOWED_CUT_MODES = Set.of("SINGLE", "MIX");
     private static final Pattern RANGE_PATTERN = Pattern.compile(
         "(\\d{1,2}:\\d{2})\\s*[-–—to]+\\s*(\\d{1,2}:\\d{2})"
     );
     private static final int MAX_SYNC_BATCH = 5;
+    private static final int MAX_MIX_SEGMENTS = 4;
 
     private final QueuedShortRepository queuedShortRepository;
     private final ProjectService projectService;
@@ -184,9 +186,10 @@ public class ShortsQueueService {
             throw new BadRequestException("Connect your YouTube channel first to create Shorts from long videos");
         }
 
+        String cutMode = normalizeCutMode(request.cutMode());
         boolean regenerate = Boolean.TRUE.equals(request.regenerate());
         Optional<QueuedShort> existing = queuedShortRepository
-            .findFirstByUserIdAndSourceVideoIdOrderByCreatedAtDesc(userId, videoId);
+            .findFirstByUserIdAndSourceVideoIdAndCutModeOrderByCreatedAtDesc(userId, videoId, cutMode);
         if (existing.isPresent() && !regenerate) {
             return toResponse(existing.get());
         }
@@ -196,8 +199,8 @@ public class ShortsQueueService {
         Instant scheduledFor = parseScheduledInstant(request.scheduledForIso())
             .orElseGet(() -> Instant.now().plus(1, ChronoUnit.DAYS).truncatedTo(ChronoUnit.HOURS));
 
-        ShortDraftPayload draft = generateCrispShortDraft(userId, videoDetails, tone);
-        ClipRange normalizedRange = normalizeClipRange(draft.clipTimeRange(), videoDetails.durationSeconds());
+        ShortDraftPayload draft = generateCrispShortDraft(userId, videoDetails, tone, cutMode);
+        ClipRange normalizedRange = normalizeClipRange(draft.clipTimeRange(), videoDetails.durationSeconds(), cutMode);
 
         QueuedShort entity = existing.filter(ignored -> regenerate).orElseGet(QueuedShort::new);
         entity.setUserId(userId);
@@ -209,7 +212,8 @@ public class ShortsQueueService {
             ? videoDetails.thumbnailUrl()
             : "https://i.ytimg.com/vi/" + videoId + "/hqdefault.jpg");
         entity.setSourceDurationSeconds(Math.max(0, videoDetails.durationSeconds()));
-        entity.setClipTimeRange(normalizedRange.range());
+        entity.setCutMode(cutMode);
+        entity.setClipTimeRange(truncate(normalizedRange.range(), 240));
         entity.setClipDurationSeconds(normalizedRange.durationSeconds());
         entity.setShortTitle(clampTitle50(draft.shortTitle(), videoDetails.title()));
         entity.setHookLine(truncate(ensureNonBlank(draft.hookLine(), "Watch this clutch moment before scrolling!"), 240));
@@ -270,6 +274,7 @@ public class ShortsQueueService {
                 continue;
             }
             Instant slot = baseSlot.plus(created * 2L, ChronoUnit.DAYS);
+            String syncMode = normalizeCutMode(request.cutMode());
             QueuedShortResponse queued = createFromLongVideo(
                 new CreateQueuedShortRequest(
                     vid,
@@ -279,7 +284,8 @@ public class ShortsQueueService {
                     request.tone(),
                     slot.toString(),
                     true,
-                    false
+                    false,
+                    syncMode
                 ),
                 userId
             );
@@ -301,9 +307,20 @@ public class ShortsQueueService {
         if (hasText(request.hookLine())) {
             entity.setHookLine(truncate(request.hookLine().trim(), 240));
         }
+        if (hasText(request.cutMode())) {
+            String normalizedMode = normalizeCutMode(request.cutMode());
+            if (!ALLOWED_CUT_MODES.contains(normalizedMode)) {
+                throw new BadRequestException("Invalid cutMode. Allowed values: SINGLE, MIX");
+            }
+            entity.setCutMode(normalizedMode);
+        }
         if (hasText(request.clipTimeRange())) {
-            ClipRange range = normalizeClipRange(request.clipTimeRange(), entity.getSourceDurationSeconds());
-            entity.setClipTimeRange(range.range());
+            ClipRange range = normalizeClipRange(
+                request.clipTimeRange(),
+                entity.getSourceDurationSeconds(),
+                entity.getCutMode()
+            );
+            entity.setClipTimeRange(truncate(range.range(), 240));
             entity.setClipDurationSeconds(range.durationSeconds());
         }
         if (hasText(request.onScreenText())) {
@@ -512,29 +529,46 @@ public class ShortsQueueService {
         }
     }
 
-    private ShortDraftPayload generateCrispShortDraft(UUID userId, ChannelVideoDto video, String tone) {
+    private ShortDraftPayload generateCrispShortDraft(UUID userId, ChannelVideoDto video, String tone, String cutMode) {
+        boolean mixMode = "MIX".equals(cutMode);
         try {
             ResolvedApiKey resolvedKey = settingsService.resolveKeyForExecution(userId, false);
             String model = hasText(appProperties.getGemini().getFastModel())
                 ? appProperties.getGemini().getFastModel()
                 : AiOrchestratorService.MODEL_FAST;
 
-            String systemInstruction = """
-                You are StudioPulse AI's Senior YouTube Shorts Editor.
-                Convert a Long-Form YouTube video into ONE crisp, high-retention 15-to-40 second vertical YouTube Short ready to post in the future.
-                Rules:
-                - clipTimeRange: exact tight slice in "MM:SS - MM:SS" inside the long video's duration (15 to 40 seconds, zero slow intro/filler).
-                - shortTitle: <= 50 characters, punchy scroll-stopping hook without spoiling the ending.
-                - hookLine: 1 sharp spoken/opening hook sentence (< 12 words) for the first 2.5 seconds.
-                - onScreenText: 2 to 5 bold words displayed in top-third vertical safe zone.
-                - verticalCropNotes: concise 9:16 crop/framing/zoom cut instructions so the clip looks crisp and native.
-                - shortsCaption: punchy 1-2 line vertical caption ending with #shorts and 2 relevant tags (NO 00:00 chapters).
-                - scriptBeats: 3 crisp timing beats (0-3s Hook, 3-22s Payoff, 22-30s Loop/CTA).
-                - crispScore: 80-99 quality/retention rating.
-                Return ONLY valid JSON matching the schema.
-                """;
+            String systemInstruction = mixMode
+                ? """
+                    You are StudioPulse AI's Senior YouTube Shorts Story Editor.
+                    Create ONE cohesive **Mix Short (Full Video Summary)** by stitching 3 or 4 crisp small sub-clips taken across the entire Long-Form video so viewers get a clear, complete mini-summary.
+                    Rules:
+                    - clipTimeRange: 3 or 4 chronological small clip windows separated by commas, e.g. "00:18 - 00:26, 02:12 - 02:21, 05:30 - 05:40" (each part 6-12 seconds, total 24-42 seconds across beginning, middle, and ending highlights).
+                    - shortTitle: <= 50 characters summarizing the full video payoff clearly.
+                    - hookLine: 1 sharp spoken/opening hook sentence (< 12 words) introducing the full video summary.
+                    - onScreenText: 2 to 5 bold words displayed in top-third vertical safe zone (e.g. "FULL SUMMARY IN 30S").
+                    - verticalCropNotes: concise 9:16 crop + crisp jump-cut transition cues connecting all small parts clearly.
+                    - shortsCaption: punchy 1-2 line summary caption ending with #shorts and 2 relevant tags (NO 00:00 chapters).
+                    - scriptBeats: map each stitched Part 1 / Part 2 / Part 3 clearly with what happens in the story.
+                    - crispScore: 84-99 quality/retention rating.
+                    Return ONLY valid JSON matching the schema.
+                    """
+                : """
+                    You are StudioPulse AI's Senior YouTube Shorts Editor.
+                    Convert a Long-Form YouTube video into ONE crisp, high-retention 15-to-40 second vertical YouTube Short ready to post in the future.
+                    Rules:
+                    - clipTimeRange: exact tight slice in "MM:SS - MM:SS" inside the long video's duration (15 to 40 seconds, zero slow intro/filler).
+                    - shortTitle: <= 50 characters, punchy scroll-stopping hook without spoiling the ending.
+                    - hookLine: 1 sharp spoken/opening hook sentence (< 12 words) for the first 2.5 seconds.
+                    - onScreenText: 2 to 5 bold words displayed in top-third vertical safe zone.
+                    - verticalCropNotes: concise 9:16 crop/framing/zoom cut instructions so the clip looks crisp and native.
+                    - shortsCaption: punchy 1-2 line vertical caption ending with #shorts and 2 relevant tags (NO 00:00 chapters).
+                    - scriptBeats: 3 crisp timing beats (0-3s Hook, 3-22s Payoff, 22-30s Loop/CTA).
+                    - crispScore: 80-99 quality/retention rating.
+                    Return ONLY valid JSON matching the schema.
+                    """;
 
             String prompt = """
+                Cut Mode: %s
                 Target Tone: %s
                 Long Video Title: %s
                 Duration Seconds: %d
@@ -542,11 +576,17 @@ public class ShortsQueueService {
                 Timestamped Transcript / Context:
                 %s
                 """.formatted(
+                mixMode ? "MIX_SUMMARY_MULTI_CLIP" : "SINGLE_BEST_MOMENT",
                 tone,
                 video.title(),
                 video.durationSeconds(),
                 ensureNonBlank(video.descriptionSnippet(), "None"),
-                ensureNonBlank(video.transcriptPreview(), "No transcript available; base cut on strongest middle payoff segment.")
+                ensureNonBlank(
+                    video.transcriptPreview(),
+                    mixMode
+                        ? "No transcript available; summarize the full video cleanly using 3-4 small parts spanning intro hook, mid breakdown, and climax."
+                        : "No transcript available; base cut on strongest middle payoff segment."
+                )
             );
 
             GenerateContentConfig config = GenerateContentConfig.builder()
@@ -563,11 +603,48 @@ public class ShortsQueueService {
         } catch (Exception ex) {
             log.debug("Using smart fallback Short draft for video {}: {}", video.videoId(), ex.getMessage());
         }
-        return buildFallbackShortDraft(video);
+        return buildFallbackShortDraft(video, cutMode);
     }
 
-    private ShortDraftPayload buildFallbackShortDraft(ChannelVideoDto video) {
+    private ShortDraftPayload buildFallbackShortDraft(ChannelVideoDto video, String cutMode) {
         int dur = video.durationSeconds();
+        String baseTitle = ensureNonBlank(video.title(), "Best Highlight Moment");
+        String crispTitle = clampTitle50(baseTitle.replaceAll("\\|.*$", "").trim(), baseTitle);
+
+        if ("MIX".equals(cutMode)) {
+            int safeDur = dur > 30 ? dur : 180;
+            int segLen = safeDur < 60 ? 6 : 9;
+            int s1 = Math.max(4, (int) Math.round(safeDur * 0.10));
+            int s2 = Math.max(s1 + segLen + 4, (int) Math.round(safeDur * 0.45));
+            int s3 = Math.max(s2 + segLen + 4, Math.min(safeDur - segLen - 1, (int) Math.round(safeDur * 0.80)));
+            if (s3 <= s2 + segLen) {
+                s1 = 0;
+                s2 = Math.max(segLen + 2, safeDur / 3);
+                s3 = Math.max(s2 + segLen + 2, (safeDur * 2) / 3);
+            }
+            int e1 = Math.min(safeDur, s1 + segLen);
+            int e2 = Math.min(safeDur, s2 + segLen);
+            int e3 = Math.min(safeDur, s3 + segLen);
+            String range = formatMmSs(s1) + " - " + formatMmSs(e1)
+                + ", " + formatMmSs(s2) + " - " + formatMmSs(e2)
+                + ", " + formatMmSs(s3) + " - " + formatMmSs(e3);
+            int totalSec = (e1 - s1) + (e2 - s2) + (e3 - s3);
+            return new ShortDraftPayload(
+                range,
+                Math.max(15, totalSec),
+                clampTitle50("Recap: " + crispTitle, crispTitle),
+                "The entire story of " + clampWords(crispTitle, 5) + " summarized in 3 crisp moments!",
+                "FULL VIDEO RECAP",
+                "9:16 Mix Short: clean hard-cuts linking Hook, Mid Breakthrough, and Final Payoff so viewers grasp the full video fast.",
+                "Quick 3-part recap of " + crispTitle + " — watch the full breakdown on the channel! #shorts #recap",
+                List.of("shorts", "recap", "highlights"),
+                92,
+                "Part 1 (" + formatMmSs(s1) + "-" + formatMmSs(e1) + "): Opening hook & stakes\n"
+                    + "Part 2 (" + formatMmSs(s2) + "-" + formatMmSs(e2) + "): Key turning point\n"
+                    + "Part 3 (" + formatMmSs(s3) + "-" + formatMmSs(e3) + "): Final payoff & clear takeaway"
+            );
+        }
+
         int startSec = dur > 90 ? Math.min(dur / 3, 45) : (dur > 45 ? 10 : 0);
         int endSec = dur > 0 ? Math.min(dur, startSec + 30) : 30;
         if (endSec - startSec < 15 && dur >= 15) {
@@ -575,8 +652,6 @@ public class ShortsQueueService {
             endSec = dur;
         }
         String range = formatMmSs(startSec) + " - " + formatMmSs(Math.max(startSec + 15, endSec));
-        String baseTitle = ensureNonBlank(video.title(), "Best Highlight Moment");
-        String crispTitle = clampTitle50(baseTitle.replaceAll("\\|.*$", "").trim(), baseTitle);
 
         return new ShortDraftPayload(
             range,
@@ -705,7 +780,9 @@ public class ShortsQueueService {
             entity.getSourceVideoUrl(),
             entity.getSourceThumbnailUrl(),
             entity.getSourceDurationSeconds() != null ? entity.getSourceDurationSeconds() : 0,
+            normalizeCutMode(entity.getCutMode()),
             entity.getClipTimeRange(),
+            splitSegments(entity.getClipTimeRange()),
             entity.getClipDurationSeconds() != null ? entity.getClipDurationSeconds() : 30,
             entity.getShortTitle(),
             entity.getHookLine(),
@@ -731,8 +808,70 @@ public class ShortsQueueService {
 
     private record ClipRange(String range, int durationSeconds) {}
 
-    private static ClipRange normalizeClipRange(String rawRange, Integer totalDurationSeconds) {
+    private static String normalizeCutMode(String rawMode) {
+        if (hasText(rawMode) && "MIX".equalsIgnoreCase(rawMode.trim())) {
+            return "MIX";
+        }
+        return "SINGLE";
+    }
+
+    private static List<String> splitSegments(String clipTimeRange) {
+        if (!hasText(clipTimeRange)) {
+            return List.of();
+        }
+        Matcher m = RANGE_PATTERN.matcher(clipTimeRange.trim());
+        List<String> segments = new ArrayList<>();
+        while (m.find() && segments.size() < MAX_MIX_SEGMENTS) {
+            segments.add(m.group(1) + " - " + m.group(2));
+        }
+        return segments.isEmpty() ? List.of(clipTimeRange.trim()) : segments;
+    }
+
+    private static ClipRange normalizeClipRange(String rawRange, Integer totalDurationSeconds, String cutMode) {
         int maxDur = (totalDurationSeconds != null && totalDurationSeconds > 0) ? totalDurationSeconds : 600;
+        if ("MIX".equals(cutMode)) {
+            List<String> parts = new ArrayList<>();
+            int totalSec = 0;
+            int prevEnd = -1;
+            if (hasText(rawRange)) {
+                Matcher m = RANGE_PATTERN.matcher(rawRange.trim());
+                while (m.find() && parts.size() < MAX_MIX_SEGMENTS) {
+                    int s = parseMmSs(m.group(1));
+                    int e = parseMmSs(m.group(2));
+                    if (s >= maxDur) continue;
+                    if (s < prevEnd) s = prevEnd;
+                    if (e <= s) e = Math.min(maxDur, s + 9);
+                    if (e - s > 14) e = s + 12;
+                    if (e - s < 4 && maxDur >= s + 5) e = Math.min(maxDur, s + 6);
+                    e = Math.min(maxDur, e);
+                    if (e - s >= 4) {
+                        parts.add(formatMmSs(s) + " - " + formatMmSs(e));
+                        totalSec += (e - s);
+                        prevEnd = e;
+                    }
+                }
+            }
+            if (parts.size() >= 2) {
+                return new ClipRange(String.join(", ", parts), Math.max(12, Math.min(55, totalSec)));
+            }
+            int segLen = maxDur < 60 ? 6 : 9;
+            int s1 = Math.max(0, Math.min(maxDur - segLen, (int) Math.round(maxDur * 0.10)));
+            int s2 = Math.max(s1 + segLen + 2, Math.min(maxDur - segLen, (int) Math.round(maxDur * 0.45)));
+            int s3 = Math.max(s2 + segLen + 2, Math.min(maxDur - segLen, (int) Math.round(maxDur * 0.80)));
+            List<String> fallbackParts = new ArrayList<>();
+            int fallbackTotal = 0;
+            for (int start : new int[] {s1, s2, s3}) {
+                int end = Math.min(maxDur, start + segLen);
+                if (end - start >= 4) {
+                    fallbackParts.add(formatMmSs(start) + " - " + formatMmSs(end));
+                    fallbackTotal += (end - start);
+                }
+            }
+            if (!fallbackParts.isEmpty()) {
+                return new ClipRange(String.join(", ", fallbackParts), Math.max(10, fallbackTotal));
+            }
+        }
+
         int start = 0;
         int end = Math.min(30, maxDur);
         if (hasText(rawRange)) {

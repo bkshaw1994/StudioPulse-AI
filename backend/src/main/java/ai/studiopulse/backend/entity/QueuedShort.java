@@ -59,8 +59,12 @@ public class QueuedShort {
     @Builder.Default
     private Integer sourceDurationSeconds = 0;
 
-    @Column(name = "clip_time_range", nullable = false, length = 48)
+    @Column(name = "clip_time_range", nullable = false, length = 240)
     private String clipTimeRange;
+
+    @Column(name = "cut_mode", nullable = false, length = 16)
+    @Builder.Default
+    private String cutMode = "SINGLE";
 
     @Column(name = "clip_duration_seconds", nullable = false)
     @Builder.Default

@@ -158,6 +158,29 @@ class VideoCutServiceTest {
         Path uploadedClip = procSvc.cutUploadedSourceToShort(uploadId, new byte[] {9, 8, 7}, "00:05 - 00:20", "BOSS TIP");
         assertThat(Files.exists(uploadedClip)).isTrue();
 
+        // Multi-segment Mix Short window parsing + YouTube & local concatenation
+        var mixWindows = VideoCutService.parseTimeWindows("00:10 - 00:18, 01:20 - 01:29, 03:40 - 03:49");
+        assertThat(mixWindows).hasSize(3);
+
+        UUID mixId = UUID.randomUUID();
+        Path mixClip = procSvc.cutYoutubeClipToShort(
+            mixId,
+            "vid12345678",
+            "00:10 - 00:18, 01:20 - 01:29, 03:40 - 03:49",
+            "FULL VIDEO RECAP"
+        );
+        assertThat(Files.exists(mixClip)).isTrue();
+        assertThat(Files.exists(tempDir.resolve(mixId + "_concat.txt"))).isFalse();
+
+        UUID uploadMixId = UUID.randomUUID();
+        Path uploadMix = procSvc.cutUploadedSourceToShort(
+            uploadMixId,
+            new byte[] {1, 2, 3, 4},
+            "00:05 - 00:12, 01:00 - 01:08",
+            "RECAP"
+        );
+        assertThat(Files.exists(uploadMix)).isTrue();
+
         // Empty bytes and invalid path cleanup
         assertThatThrownBy(() -> procSvc.cutUploadedSourceToShort(uploadId, new byte[0], "00:05 - 00:20", "HOOK"))
             .isInstanceOf(BadRequestException.class);

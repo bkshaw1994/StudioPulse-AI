@@ -363,6 +363,7 @@ export interface GeneratedThumbnailImageResponse {
 }
 
 export type QueuedShortStatus = "READY" | "SCHEDULED" | "POSTED";
+export type ShortCutMode = "SINGLE" | "MIX";
 
 export interface QueuedShortResponse {
   id: string;
@@ -372,7 +373,9 @@ export interface QueuedShortResponse {
   sourceVideoUrl: string;
   sourceThumbnailUrl: string | null;
   sourceDurationSeconds: number;
+  cutMode: ShortCutMode;
   clipTimeRange: string;
+  clipSegments: string[];
   clipDurationSeconds: number;
   shortTitle: string;
   hookLine: string;

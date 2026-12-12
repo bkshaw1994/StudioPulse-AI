@@ -55,6 +55,7 @@ export function formatQueuedShortCopyBundle(item: QueuedShortResponse): string {
     .join(" ");
   return [
     `Title: ${item.shortTitle}`,
+    `Mode: ${item.cutMode === "MIX" ? "Mix Short (Full Video Summary)" : "Single Highlight Cut"}`,
     `Source Long Video: ${item.sourceVideoTitle} (${item.sourceVideoUrl})`,
     `Cut Range: ${item.clipTimeRange} (${item.clipDurationSeconds}s)`,
     `3s Hook: ${item.hookLine}`,
@@ -66,6 +67,14 @@ export function formatQueuedShortCopyBundle(item: QueuedShortResponse): string {
   ]
     .filter(Boolean)
     .join("\n\n");
+}
+
+/** Splits comma/multi-segment cut ranges into normalized individual timestamp slices. */
+export function parseClipSegments(clipTimeRange?: string | null): string[] {
+  if (!clipTimeRange) return [];
+  const matches = [...clipTimeRange.matchAll(/(\d{1,2}:\d{2})\s*[-–—to]+\s*(\d{1,2}:\d{2})/g)];
+  if (matches.length === 0) return [clipTimeRange.trim()].filter(Boolean);
+  return matches.map((m) => `${m[1]} - ${m[2]}`);
 }
 
 /** Parses a `MM:SS - MM:SS` clip time range into start and end seconds. */

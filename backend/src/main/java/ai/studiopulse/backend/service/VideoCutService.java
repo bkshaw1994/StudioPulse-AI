@@ -28,6 +28,7 @@ public class VideoCutService {
         "(\\d{1,2}):(\\d{2})\\s*[-–—to]+\\s*(\\d{1,2}):(\\d{2})"
     );
     private static final int MAX_CUT_DURATION_SECONDS = 58;
+    private static final int MAX_MIX_SEGMENTS = 4;
 
     public interface CommandRunner {
         CommandResult run(List<String> command, Duration timeout) throws IOException, InterruptedException;
@@ -77,44 +78,49 @@ public class VideoCutService {
         String ytDlp = resolveYtDlpExecutable()
             .orElseThrow(() -> new BadRequestException("yt-dlp binary not found on server for automatic video download"));
 
-        CutTimeWindow window = parseTimeWindow(clipTimeRange);
+        List<CutTimeWindow> windows = parseTimeWindows(clipTimeRange);
         ensureDirectory();
 
-        Path tempSource = clipsDirectory.resolve(shortId + "_src.mp4");
         Path outputClip = clipsDirectory.resolve(shortId + ".mp4");
+        List<Path> tempFiles = new ArrayList<>();
         try {
-            Files.deleteIfExists(tempSource);
             Files.deleteIfExists(outputClip);
-
-            List<String> dlCmd = new ArrayList<>();
-            dlCmd.add(ytDlp);
-            dlCmd.add("--ffmpeg-location");
-            dlCmd.add(ffmpeg);
-            resolveNodeExecutable().ifPresent(nodeBin -> {
-                dlCmd.add("--js-runtimes");
-                dlCmd.add("node:" + nodeBin);
-            });
-            dlCmd.add("--download-sections");
-            dlCmd.add("*" + window.startMmSs() + "-" + window.endMmSs());
-            dlCmd.add("--force-keyframes-at-cuts");
-            dlCmd.add("-f");
-            dlCmd.add("bv*[height<=1080][ext=mp4]+ba[ext=m4a]/b[height<=1080][ext=mp4]/b");
-            dlCmd.add("--merge-output-format");
-            dlCmd.add("mp4");
-            dlCmd.add("--no-playlist");
-            dlCmd.add("--no-warnings");
-            dlCmd.add("-o");
-            dlCmd.add(clipsDirectory.resolve(shortId + "_src.%(ext)s").toString());
-            dlCmd.add("https://www.youtube.com/watch?v=" + sourceVideoId);
-
-            CommandResult dlRes = commandRunner.run(dlCmd, Duration.ofSeconds(120));
-            if (dlRes.exitCode() != 0 || !Files.exists(tempSource)) {
-                throw new IllegalStateException(
-                    "Unable to fetch video segment via yt-dlp: " + tailOutput(dlRes.output())
+            if (windows.size() == 1) {
+                CutTimeWindow single = windows.getFirst();
+                Path tempSource = clipsDirectory.resolve(shortId + "_src.mp4");
+                tempFiles.add(tempSource);
+                downloadYoutubeSection(
+                    ytDlp,
+                    ffmpeg,
+                    sourceVideoId,
+                    single,
+                    clipsDirectory.resolve(shortId + "_src.%(ext)s"),
+                    tempSource
                 );
+                encodeVerticalShort(ffmpeg, tempSource, outputClip, -1, single.durationSeconds(), onScreenText);
+                return outputClip;
             }
 
-            encodeVerticalShort(ffmpeg, tempSource, outputClip, window.durationSeconds(), onScreenText, false);
+            List<Path> partOutputs = new ArrayList<>();
+            for (int i = 0; i < windows.size(); i++) {
+                CutTimeWindow partWindow = windows.get(i);
+                Path rawPart = clipsDirectory.resolve(shortId + "_p" + i + "_src.mp4");
+                Path encodedPart = clipsDirectory.resolve(shortId + "_p" + i + ".mp4");
+                tempFiles.add(rawPart);
+                tempFiles.add(encodedPart);
+                downloadYoutubeSection(
+                    ytDlp,
+                    ffmpeg,
+                    sourceVideoId,
+                    partWindow,
+                    clipsDirectory.resolve(shortId + "_p" + i + "_src.%(ext)s"),
+                    rawPart
+                );
+                String partOverlay = i == 0 ? onScreenText : "";
+                encodeVerticalShort(ffmpeg, rawPart, encodedPart, -1, partWindow.durationSeconds(), partOverlay);
+                partOutputs.add(encodedPart);
+            }
+            concatenateNormalizedParts(ffmpeg, shortId, partOutputs, outputClip, tempFiles);
             return outputClip;
         } catch (BadRequestException bre) {
             throw bre;
@@ -122,7 +128,7 @@ public class VideoCutService {
             deleteQuietly(outputClip);
             throw new IllegalStateException("Automatic Short video cut failed: " + ex.getMessage(), ex);
         } finally {
-            deleteQuietly(tempSource);
+            tempFiles.forEach(VideoCutService::deleteQuietly);
         }
     }
 
@@ -138,40 +144,47 @@ public class VideoCutService {
         String ffmpeg = resolveFfmpegExecutable()
             .orElseThrow(() -> new BadRequestException("FFmpeg binary not found on server for automatic video cutting"));
 
-        CutTimeWindow window = parseTimeWindow(clipTimeRange);
+        List<CutTimeWindow> windows = parseTimeWindows(clipTimeRange);
         ensureDirectory();
 
         Path tempSource = clipsDirectory.resolve(shortId + "_upload.mp4");
         Path outputClip = clipsDirectory.resolve(shortId + ".mp4");
+        List<Path> tempFiles = new ArrayList<>();
+        tempFiles.add(tempSource);
         try {
             Files.write(tempSource, sourceVideoBytes);
             Files.deleteIfExists(outputClip);
 
-            List<String> cmd = buildFfmpegTrimAndCropCommand(
-                ffmpeg,
-                tempSource,
-                outputClip,
-                window.startSeconds(),
-                window.durationSeconds(),
-                onScreenText,
-                true
-            );
-            CommandResult res = commandRunner.run(cmd, Duration.ofSeconds(120));
-            if (res.exitCode() != 0 || !Files.exists(outputClip)) {
-                List<String> fallbackCmd = buildFfmpegTrimAndCropCommand(
+            if (windows.size() == 1) {
+                CutTimeWindow window = windows.getFirst();
+                encodeVerticalShort(
                     ffmpeg,
                     tempSource,
                     outputClip,
                     window.startSeconds(),
                     window.durationSeconds(),
-                    onScreenText,
-                    false
+                    onScreenText
                 );
-                CommandResult fallbackRes = commandRunner.run(fallbackCmd, Duration.ofSeconds(120));
-                if (fallbackRes.exitCode() != 0 || !Files.exists(outputClip)) {
-                    throw new IllegalStateException("FFmpeg cut failed: " + tailOutput(fallbackRes.output()));
-                }
+                return outputClip;
             }
+
+            List<Path> partOutputs = new ArrayList<>();
+            for (int i = 0; i < windows.size(); i++) {
+                CutTimeWindow window = windows.get(i);
+                Path encodedPart = clipsDirectory.resolve(shortId + "_up" + i + ".mp4");
+                tempFiles.add(encodedPart);
+                String partOverlay = i == 0 ? onScreenText : "";
+                encodeVerticalShort(
+                    ffmpeg,
+                    tempSource,
+                    encodedPart,
+                    window.startSeconds(),
+                    window.durationSeconds(),
+                    partOverlay
+                );
+                partOutputs.add(encodedPart);
+            }
+            concatenateNormalizedParts(ffmpeg, shortId, partOutputs, outputClip, tempFiles);
             return outputClip;
         } catch (BadRequestException bre) {
             throw bre;
@@ -179,7 +192,7 @@ public class VideoCutService {
             deleteQuietly(outputClip);
             throw new IllegalStateException("Local video trim failed: " + ex.getMessage(), ex);
         } finally {
-            deleteQuietly(tempSource);
+            tempFiles.forEach(VideoCutService::deleteQuietly);
         }
     }
 
@@ -192,16 +205,54 @@ public class VideoCutService {
         }
     }
 
+    private void downloadYoutubeSection(
+        String ytDlp,
+        String ffmpeg,
+        String sourceVideoId,
+        CutTimeWindow window,
+        Path templatePath,
+        Path expectedMp4
+    ) throws IOException, InterruptedException {
+        deleteQuietly(expectedMp4);
+        List<String> dlCmd = new ArrayList<>();
+        dlCmd.add(ytDlp);
+        dlCmd.add("--ffmpeg-location");
+        dlCmd.add(ffmpeg);
+        resolveNodeExecutable().ifPresent(nodeBin -> {
+            dlCmd.add("--js-runtimes");
+            dlCmd.add("node:" + nodeBin);
+        });
+        dlCmd.add("--download-sections");
+        dlCmd.add("*" + window.startMmSs() + "-" + window.endMmSs());
+        dlCmd.add("--force-keyframes-at-cuts");
+        dlCmd.add("-f");
+        dlCmd.add("bv*[height<=1080][ext=mp4]+ba[ext=m4a]/b[height<=1080][ext=mp4]/b");
+        dlCmd.add("--merge-output-format");
+        dlCmd.add("mp4");
+        dlCmd.add("--no-playlist");
+        dlCmd.add("--no-warnings");
+        dlCmd.add("-o");
+        dlCmd.add(templatePath.toString());
+        dlCmd.add("https://www.youtube.com/watch?v=" + sourceVideoId);
+
+        CommandResult dlRes = commandRunner.run(dlCmd, Duration.ofSeconds(120));
+        if (dlRes.exitCode() != 0 || !Files.exists(expectedMp4)) {
+            throw new IllegalStateException(
+                "Unable to fetch video segment via yt-dlp: " + tailOutput(dlRes.output())
+            );
+        }
+    }
+
     private void encodeVerticalShort(
         String ffmpeg,
         Path input,
         Path output,
+        int startSeconds,
         int maxDurationSec,
-        String onScreenText,
-        boolean seekFromStart
+        String onScreenText
     ) throws IOException, InterruptedException {
         List<String> withTextCmd = buildFfmpegTrimAndCropCommand(
-            ffmpeg, input, output, seekFromStart ? 0 : -1, maxDurationSec, onScreenText, true
+            ffmpeg, input, output, startSeconds, maxDurationSec, onScreenText, true
         );
         CommandResult res = commandRunner.run(withTextCmd, Duration.ofSeconds(120));
         if (res.exitCode() == 0 && Files.exists(output)) {
@@ -209,11 +260,48 @@ public class VideoCutService {
         }
         // Fallback cleanly without drawtext if font rendering is unavailable on host
         List<String> cleanCmd = buildFfmpegTrimAndCropCommand(
-            ffmpeg, input, output, seekFromStart ? 0 : -1, maxDurationSec, onScreenText, false
+            ffmpeg, input, output, startSeconds, maxDurationSec, onScreenText, false
         );
         CommandResult fallbackRes = commandRunner.run(cleanCmd, Duration.ofSeconds(120));
         if (fallbackRes.exitCode() != 0 || !Files.exists(output)) {
             throw new IllegalStateException("FFmpeg vertical encode failed: " + tailOutput(fallbackRes.output()));
+        }
+    }
+
+    private void concatenateNormalizedParts(
+        String ffmpeg,
+        UUID shortId,
+        List<Path> parts,
+        Path outputClip,
+        List<Path> tempFiles
+    ) throws IOException, InterruptedException {
+        Path concatManifest = clipsDirectory.resolve(shortId + "_concat.txt");
+        tempFiles.add(concatManifest);
+        StringBuilder manifestBody = new StringBuilder();
+        for (Path part : parts) {
+            String safePath = part.toAbsolutePath().toString().replace("'", "'\\''");
+            manifestBody.append("file '").append(safePath).append("'\n");
+        }
+        Files.writeString(concatManifest, manifestBody.toString(), StandardCharsets.UTF_8);
+
+        List<String> cmd = List.of(
+            ffmpeg,
+            "-y",
+            "-f", "concat",
+            "-safe", "0",
+            "-i", concatManifest.toString(),
+            "-c:v", "libx264",
+            "-preset", "veryfast",
+            "-crf", "22",
+            "-pix_fmt", "yuv420p",
+            "-c:a", "aac",
+            "-b:a", "128k",
+            "-movflags", "+faststart",
+            outputClip.toString()
+        );
+        CommandResult res = commandRunner.run(cmd, Duration.ofSeconds(120));
+        if (res.exitCode() != 0 || !Files.exists(outputClip)) {
+            throw new IllegalStateException("FFmpeg mix short concat failed: " + tailOutput(res.output()));
         }
     }
 
@@ -227,7 +315,7 @@ public class VideoCutService {
         boolean includeOverlayText
     ) {
         StringBuilder filter = new StringBuilder(
-            "crop=ih*9/16:ih:(iw-ih*9/16)/2:0,scale=1080:1920:flags=lanczos"
+            "crop=ih*9/16:ih:(iw-ih*9/16)/2:0,scale=1080:1920:flags=lanczos,setsar=1,fps=30"
         );
         Optional<Path> fontPath = includeOverlayText ? resolveOverlayFont() : Optional.empty();
         if (fontPath.isPresent() && onScreenText != null && !onScreenText.isBlank()) {
@@ -263,12 +351,42 @@ public class VideoCutService {
         cmd.add("22");
         cmd.add("-c:a");
         cmd.add("aac");
+        cmd.add("-ar");
+        cmd.add("44100");
+        cmd.add("-ac");
+        cmd.add("2");
         cmd.add("-b:a");
         cmd.add("128k");
         cmd.add("-movflags");
         cmd.add("+faststart");
         cmd.add(output.toString());
         return cmd;
+    }
+
+    public static List<CutTimeWindow> parseTimeWindows(String clipTimeRange) {
+        List<CutTimeWindow> windows = new ArrayList<>();
+        if (clipTimeRange != null && !clipTimeRange.isBlank()) {
+            Matcher m = RANGE_PATTERN.matcher(clipTimeRange.trim());
+            int totalSeconds = 0;
+            while (m.find() && windows.size() < MAX_MIX_SEGMENTS && totalSeconds < MAX_CUT_DURATION_SECONDS) {
+                int start = Integer.parseInt(m.group(1)) * 60 + Integer.parseInt(m.group(2));
+                int end = Integer.parseInt(m.group(3)) * 60 + Integer.parseInt(m.group(4));
+                if (end <= start) {
+                    end = start + 10;
+                }
+                int remaining = MAX_CUT_DURATION_SECONDS - totalSeconds;
+                if (end - start > remaining) {
+                    end = start + Math.max(4, remaining);
+                }
+                CutTimeWindow win = new CutTimeWindow(start, end, formatMmSs(start), formatMmSs(end));
+                windows.add(win);
+                totalSeconds += win.durationSeconds();
+            }
+        }
+        if (windows.isEmpty()) {
+            windows.add(parseTimeWindow(clipTimeRange));
+        }
+        return windows;
     }
 
     public static CutTimeWindow parseTimeWindow(String clipTimeRange) {

@@ -14,6 +14,7 @@ import type {
   ProjectResponse,
   QueuedShortResponse,
   SectionType,
+  ShortCutMode,
   SourceType,
   SyncNewLongUploadsResponse,
   ThumbnailRecommendationResponse,
@@ -642,6 +643,7 @@ export const api = {
     scheduledForIso?: string;
     autoCreated?: boolean;
     regenerate?: boolean;
+    cutMode?: ShortCutMode;
   }) =>
     request<QueuedShortResponse>("/api/shorts-queue/from-video", {
       method: "POST",
@@ -657,6 +659,7 @@ export const api = {
     }>;
     tone?: string;
     scheduledForIso?: string;
+    cutMode?: ShortCutMode;
   }) =>
     request<SyncNewLongUploadsResponse>("/api/shorts-queue/sync-uploads", {
       method: "POST",
@@ -675,6 +678,7 @@ export const api = {
       hashtagsCsv?: string;
       status?: string;
       scheduledForIso?: string;
+      cutMode?: ShortCutMode;
     }
   ) =>
     request<QueuedShortResponse>(`/api/shorts-queue/${encodeURIComponent(shortId)}`, {

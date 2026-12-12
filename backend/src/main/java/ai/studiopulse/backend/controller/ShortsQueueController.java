@@ -97,7 +97,7 @@ public class ShortsQueueController {
     }
 
     @GetMapping(value = "/{shortId}/clip.mp4", produces = "video/mp4")
-    @Operation(summary = "Stream or download the automatically cut 9:16 MP4 Short clip")
+    @Operation(summary = "Stream the automatically cut 9:16 MP4 Short clip inline for in-browser preview")
     public ResponseEntity<Resource> downloadCutClip(
         @PathVariable UUID shortId,
         @AuthenticationPrincipal CustomUserDetails principal
@@ -105,6 +105,8 @@ public class ShortsQueueController {
         Resource clip = shortsQueueService.loadCutClipResource(shortId, principal.getId());
         return ResponseEntity.ok()
             .contentType(MediaType.valueOf("video/mp4"))
+            .header("Content-Disposition", "inline; filename=\"short-preview.mp4\"")
+            .cacheControl(org.springframework.http.CacheControl.noStore())
             .body(clip);
     }
 

@@ -19,8 +19,32 @@ public final class ShortsQueueDtos {
         @Size(max = 120) String tone,
         String scheduledForIso,
         Boolean autoCreated,
-        Boolean regenerate
-    ) {}
+        Boolean regenerate,
+        @Size(max = 16) String cutMode
+    ) {
+        public CreateQueuedShortRequest(
+            String sourceVideoId,
+            String sourceVideoTitle,
+            String sourceThumbnailUrl,
+            Integer sourceDurationSeconds,
+            String tone,
+            String scheduledForIso,
+            Boolean autoCreated,
+            Boolean regenerate
+        ) {
+            this(
+                sourceVideoId,
+                sourceVideoTitle,
+                sourceThumbnailUrl,
+                sourceDurationSeconds,
+                tone,
+                scheduledForIso,
+                autoCreated,
+                regenerate,
+                "SINGLE"
+            );
+        }
+    }
 
     public record LongVideoSeed(
         @NotBlank @Size(max = 32) String videoId,
@@ -32,20 +56,55 @@ public final class ShortsQueueDtos {
     public record SyncNewLongUploadsRequest(
         List<LongVideoSeed> videos,
         @Size(max = 120) String tone,
-        String scheduledForIso
-    ) {}
+        String scheduledForIso,
+        @Size(max = 16) String cutMode
+    ) {
+        public SyncNewLongUploadsRequest(
+            List<LongVideoSeed> videos,
+            String tone,
+            String scheduledForIso
+        ) {
+            this(videos, tone, scheduledForIso, "SINGLE");
+        }
+    }
 
     public record UpdateQueuedShortRequest(
         @Size(max = 120) String shortTitle,
         @Size(max = 240) String hookLine,
-        @Size(max = 48) String clipTimeRange,
+        @Size(max = 240) String clipTimeRange,
         @Size(max = 160) String onScreenText,
         @Size(max = 260) String verticalCropNotes,
         @Size(max = 2000) String shortsCaption,
         @Size(max = 400) String hashtagsCsv,
         @Size(max = 24) String status,
-        String scheduledForIso
-    ) {}
+        String scheduledForIso,
+        @Size(max = 16) String cutMode
+    ) {
+        public UpdateQueuedShortRequest(
+            String shortTitle,
+            String hookLine,
+            String clipTimeRange,
+            String onScreenText,
+            String verticalCropNotes,
+            String shortsCaption,
+            String hashtagsCsv,
+            String status,
+            String scheduledForIso
+        ) {
+            this(
+                shortTitle,
+                hookLine,
+                clipTimeRange,
+                onScreenText,
+                verticalCropNotes,
+                shortsCaption,
+                hashtagsCsv,
+                status,
+                scheduledForIso,
+                null
+            );
+        }
+    }
 
     public record QueuedShortResponse(
         UUID id,
@@ -55,7 +114,9 @@ public final class ShortsQueueDtos {
         String sourceVideoUrl,
         String sourceThumbnailUrl,
         int sourceDurationSeconds,
+        String cutMode,
         String clipTimeRange,
+        List<String> clipSegments,
         int clipDurationSeconds,
         String shortTitle,
         String hookLine,

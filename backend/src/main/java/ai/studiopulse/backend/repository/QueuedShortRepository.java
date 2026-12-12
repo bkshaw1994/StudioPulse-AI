@@ -15,5 +15,11 @@ public interface QueuedShortRepository extends JpaRepository<QueuedShort, UUID> 
 
     Optional<QueuedShort> findFirstByUserIdAndSourceVideoIdOrderByCreatedAtDesc(UUID userId, String sourceVideoId);
 
+    Optional<QueuedShort> findFirstByUserIdAndSourceVideoIdAndCutModeOrderByCreatedAtDesc(
+        UUID userId,
+        String sourceVideoId,
+        String cutMode
+    );
+
     boolean existsByUserIdAndSourceVideoId(UUID userId, String sourceVideoId);
 }

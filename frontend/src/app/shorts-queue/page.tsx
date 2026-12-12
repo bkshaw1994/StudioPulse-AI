@@ -6,11 +6,11 @@ import {
   Calendar,
   CheckCircle2,
   Clock,
-  Download,
   ExternalLink,
   Eye,
   Film,
   Heart,
+  Layers,
   Loader2,
   MessageCircle,
   Play,
@@ -38,10 +38,11 @@ import {
   findUnqueuedLongVideos,
   formatQueuedShortCopyBundle,
   getLongFormVideos,
+  parseClipSegments,
   toDatetimeLocalValue,
 } from "@/lib/shortsQueue";
 import { useStudioWorkspace } from "@/store/useStudioWorkspace";
-import { ChannelVideoDto, QueuedShortResponse, QueuedShortStatus } from "@/types/api";
+import { ChannelVideoDto, QueuedShortResponse, QueuedShortStatus, ShortCutMode } from "@/types/api";
 
 const AUTO_QUEUE_KEY = "studiopulse_auto_queue_shorts";
 const SEEN_LONG_IDS_KEY = "studiopulse_seen_long_video_ids";
@@ -61,7 +62,8 @@ export default function ShortsQueuePage() {
   const [queuedShorts, setQueuedShorts] = useState<QueuedShortResponse[]>([]);
   const [loadingQueue, setLoadingQueue] = useState(true);
   const [autoQueueEnabled, setAutoQueueEnabled] = useState(true);
-  const [creatingVideoId, setCreatingVideoId] = useState<string | null>(null);
+  const [batchCutMode, setBatchCutMode] = useState<ShortCutMode>("SINGLE");
+  const [creatingVideoKey, setCreatingVideoKey] = useState<string | null>(null);
   const [syncingBatch, setSyncingBatch] = useState(false);
   const [updatingId, setUpdatingId] = useState<string | null>(null);
   const [postDrawerId, setPostDrawerId] = useState<string | null>(null);
@@ -251,10 +253,14 @@ export default function ShortsQueuePage() {
     }
   };
 
-  const handleCreateForVideo = async (video: ChannelVideoDto, regenerate = false) => {
+  const handleCreateForVideo = async (
+    video: ChannelVideoDto,
+    regenerate = false,
+    cutMode: ShortCutMode = "SINGLE"
+  ) => {
     setLocalError(null);
     setNotice(null);
-    setCreatingVideoId(video.videoId);
+    setCreatingVideoKey(`${video.videoId}:${cutMode}`);
     try {
       const nextSlot = computeNextFutureShortSlotIso(queuedShorts);
       const created = await api.createShortFromLongVideo({
@@ -266,18 +272,20 @@ export default function ShortsQueuePage() {
         scheduledForIso: nextSlot,
         autoCreated: false,
         regenerate,
+        cutMode,
       });
       setQueuedShorts((prev) => {
         const filtered = prev.filter((item) => item.id !== created.id);
         return [created, ...filtered];
       });
+      const modeLabel = cutMode === "MIX" ? "Mix Short Summary" : "Short";
       setNotice(
-        `${regenerate ? "Recut" : "Created"} crisp Short "${created.shortTitle}" (${created.clipTimeRange}) ready for future posting.`
+        `${regenerate ? "Recut" : "Created"} crisp ${modeLabel} "${created.shortTitle}" (${created.clipTimeRange}) — cutting 9:16 video for in-browser preview.`
       );
     } catch (err) {
       setLocalError(err instanceof Error ? err.message : "Failed to create Short from long video");
     } finally {
-      setCreatingVideoId(null);
+      setCreatingVideoKey(null);
     }
   };
 
@@ -297,10 +305,13 @@ export default function ShortsQueuePage() {
         })),
         tone: channel?.defaultTone,
         scheduledForIso: slotIso,
+        cutMode: batchCutMode,
       });
       if (res.createdCount > 0) {
         setQueuedShorts((prev) => [...res.createdShorts, ...prev]);
-        setNotice(`Queued ${res.createdCount} crisp future Short(s) from your long videos.`);
+        setNotice(
+          `Queued ${res.createdCount} crisp future ${batchCutMode === "MIX" ? "Mix Short(s)" : "Short(s)"} from your long videos.`
+        );
       } else {
         setNotice("All long videos in this batch already have queued Shorts.");
       }
@@ -358,21 +369,6 @@ export default function ShortsQueuePage() {
     }
   };
 
-  const handleDownloadCutClip = async (item: QueuedShortResponse) => {
-    setLocalError(null);
-    try {
-      const blob = await api.fetchCutShortClipBlob(item.id);
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = `${item.sourceVideoId}-short.mp4`;
-      a.click();
-      URL.revokeObjectURL(url);
-    } catch (err) {
-      setLocalError(err instanceof Error ? err.message : "Failed to download cut MP4");
-    }
-  };
-
   const handlePostNow = async (
     item: QueuedShortResponse,
     mode: "mark" | "file" | "autocut"
@@ -419,10 +415,20 @@ export default function ShortsQueuePage() {
     return queuedShorts.filter((s) => s.status === statusFilter);
   }, [queuedShorts, statusFilter]);
 
-  const queuedBySourceVideo = useMemo(() => {
+  const singleQueuedBySourceVideo = useMemo(() => {
     const map = new Map<string, QueuedShortResponse>();
     for (const q of queuedShorts) {
-      if (!map.has(q.sourceVideoId)) {
+      if ((q.cutMode ?? "SINGLE") === "SINGLE" && !map.has(q.sourceVideoId)) {
+        map.set(q.sourceVideoId, q);
+      }
+    }
+    return map;
+  }, [queuedShorts]);
+
+  const mixQueuedBySourceVideo = useMemo(() => {
+    const map = new Map<string, QueuedShortResponse>();
+    for (const q of queuedShorts) {
+      if (q.cutMode === "MIX" && !map.has(q.sourceVideoId)) {
         map.set(q.sourceVideoId, q);
       }
     }
@@ -565,7 +571,13 @@ export default function ShortsQueuePage() {
                 <div className="grid gap-4 lg:grid-cols-2">
                   {filteredQueue.map((item) => {
                     const sourceVideo = longVideos.find((v) => v.videoId === item.sourceVideoId);
-                    const busy = updatingId === item.id || creatingVideoId === item.sourceVideoId;
+                    const busy =
+                      updatingId === item.id ||
+                      creatingVideoKey?.startsWith(`${item.sourceVideoId}:`) === true;
+                    const segments =
+                      item.clipSegments && item.clipSegments.length > 0
+                        ? item.clipSegments
+                        : parseClipSegments(item.clipTimeRange);
 
                     return (
                       <article
@@ -631,6 +643,16 @@ export default function ShortsQueuePage() {
                                 >
                                   {item.status}
                                 </span>
+                                {item.cutMode === "MIX" ? (
+                                  <span className="inline-flex items-center gap-1 rounded-full border border-studio-accent/45 bg-studio-accent/15 px-2 py-0.5 text-[10px] font-bold text-studio-accent">
+                                    <Layers className="h-2.5 w-2.5" />
+                                    Mix Short ({segments.length} Parts)
+                                  </span>
+                                ) : (
+                                  <span className="rounded-full border border-studio-border bg-studio-surface px-2 py-0.5 text-[10px] font-medium text-studio-muted">
+                                    Single Clip
+                                  </span>
+                                )}
                                 {item.autoCreated && (
                                   <span className="rounded-full border border-studio-accent/35 bg-studio-accent/10 px-2 py-0.5 text-[10px] font-semibold text-studio-accent">
                                     Auto-Created
@@ -662,6 +684,22 @@ export default function ShortsQueuePage() {
                             </div>
 
                             <h3 className="text-sm font-bold text-studio-ink">{item.shortTitle}</h3>
+
+                            {segments.length > 1 && (
+                              <div className="flex flex-wrap items-center gap-1">
+                                <span className="text-[10px] font-semibold text-studio-accent uppercase tracking-wide">
+                                  Stitched Parts:
+                                </span>
+                                {segments.map((seg, idx) => (
+                                  <span
+                                    key={`${item.id}-seg-${idx}`}
+                                    className="rounded-md border border-studio-border bg-studio-surface px-1.5 py-0.5 font-mono text-[10px] text-studio-ink"
+                                  >
+                                    Part {idx + 1}: {seg}
+                                  </span>
+                                ))}
+                              </div>
+                            )}
 
                             <p className="text-xs text-studio-pulse">
                               <strong>3s Hook:</strong> {item.hookLine}
@@ -752,16 +790,6 @@ export default function ShortsQueuePage() {
                                 )}
                                 {item.cutClipReady ? "Re-Cut MP4" : "Cut Video Now"}
                               </button>
-                              {item.cutClipReady && (
-                                <button
-                                  type="button"
-                                  onClick={() => void handleDownloadCutClip(item)}
-                                  className="inline-flex items-center gap-1 rounded-lg border border-studio-border bg-studio-surface px-2.5 py-1 text-[11px] font-medium text-studio-ink hover:border-studio-emerald"
-                                >
-                                  <Download className="h-3 w-3 text-studio-emerald" />
-                                  Download MP4
-                                </button>
-                              )}
                               {item.publishedYoutubeUrl && (
                                 <a
                                   href={item.publishedYoutubeUrl}
@@ -926,6 +954,32 @@ export default function ShortsQueuePage() {
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
+                  <div className="inline-flex rounded-xl border border-studio-border bg-studio-bg p-0.5 text-[11px]">
+                    <button
+                      type="button"
+                      onClick={() => setBatchCutMode("SINGLE")}
+                      className={`rounded-lg px-2.5 py-1 font-medium transition ${
+                        batchCutMode === "SINGLE"
+                          ? "bg-studio-accent text-studio-accent-ink"
+                          : "text-studio-muted hover:text-studio-ink"
+                      }`}
+                    >
+                      Single Moment
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setBatchCutMode("MIX")}
+                      className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 font-medium transition ${
+                        batchCutMode === "MIX"
+                          ? "bg-studio-pulse text-white"
+                          : "text-studio-muted hover:text-studio-ink"
+                      }`}
+                    >
+                      <Layers className="h-3 w-3" />
+                      Mix Short (Summary)
+                    </button>
+                  </div>
+
                   <div className="relative">
                     <Search className="h-3.5 w-3.5 text-studio-muted absolute left-3 top-1/2 -translate-y-1/2" />
                     <input
@@ -949,7 +1003,8 @@ export default function ShortsQueuePage() {
                       ) : (
                         <Sparkles className="h-3.5 w-3.5" />
                       )}
-                      Queue Next {Math.min(5, unqueuedLongVideos.length)} Missing Long Videos
+                      Queue Next {Math.min(5, unqueuedLongVideos.length)} as{" "}
+                      {batchCutMode === "MIX" ? "Mix Short" : "Single Short"}
                     </button>
                   )}
                 </div>
@@ -962,8 +1017,10 @@ export default function ShortsQueuePage() {
               ) : (
                 <div className="space-y-2.5">
                   {pagedLong.items.map((video) => {
-                    const existingShort = queuedBySourceVideo.get(video.videoId);
-                    const creating = creatingVideoId === video.videoId;
+                    const existingSingle = singleQueuedBySourceVideo.get(video.videoId);
+                    const existingMix = mixQueuedBySourceVideo.get(video.videoId);
+                    const creatingSingle = creatingVideoKey === `${video.videoId}:SINGLE`;
+                    const creatingMix = creatingVideoKey === `${video.videoId}:MIX`;
 
                     return (
                       <div
@@ -992,9 +1049,14 @@ export default function ShortsQueuePage() {
                                 </span>
                               )}
                               <span>{video.views.toLocaleString()} views</span>
-                              {existingShort && (
+                              {existingSingle && (
                                 <span className="rounded-full bg-studio-emerald/15 px-2 py-0.5 text-[10px] font-semibold text-studio-emerald">
-                                  Short Queued ({existingShort.clipTimeRange})
+                                  Single Queued ({existingSingle.clipTimeRange})
+                                </span>
+                              )}
+                              {existingMix && (
+                                <span className="rounded-full bg-studio-pulse/15 px-2 py-0.5 text-[10px] font-semibold text-studio-pulse">
+                                  Mix Short Queued ({existingMix.clipSegments?.length || 3} Parts)
                                 </span>
                               )}
                             </div>
@@ -1020,16 +1082,30 @@ export default function ShortsQueuePage() {
                           </a>
                           <button
                             type="button"
-                            disabled={creating}
-                            onClick={() => void handleCreateForVideo(video, Boolean(existingShort))}
+                            disabled={creatingSingle || creatingMix}
+                            onClick={() => void handleCreateForVideo(video, Boolean(existingSingle), "SINGLE")}
                             className="inline-flex items-center gap-1.5 rounded-lg bg-studio-accent px-3 py-1.5 text-xs font-semibold text-studio-accent-ink hover:opacity-90 disabled:opacity-50"
                           >
-                            {creating ? (
+                            {creatingSingle ? (
                               <Loader2 className="h-3.5 w-3.5 animate-spin" />
                             ) : (
                               <Scissors className="h-3.5 w-3.5" />
                             )}
-                            {existingShort ? "Regenerate Short" : "Create Future Short"}
+                            {existingSingle ? "Regenerate Single" : "Create Future Short"}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={creatingSingle || creatingMix}
+                            onClick={() => void handleCreateForVideo(video, Boolean(existingMix), "MIX")}
+                            title="Summarize the full video by stitching 3-4 small parts into one clear Mix Short"
+                            className="inline-flex items-center gap-1.5 rounded-lg border border-studio-pulse/45 bg-studio-pulse/15 px-3 py-1.5 text-xs font-semibold text-studio-pulse hover:bg-studio-pulse/25 disabled:opacity-50"
+                          >
+                            {creatingMix ? (
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            ) : (
+                              <Layers className="h-3.5 w-3.5" />
+                            )}
+                            {existingMix ? "Regenerate Mix Short" : "Mix Short (Summary)"}
                           </button>
                         </div>
                       </div>
@@ -1089,6 +1165,9 @@ export default function ShortsQueuePage() {
                         key={localVideoUrl || autoCutBlobUrl}
                         src={localVideoUrl || autoCutBlobUrl || undefined}
                         controls
+                        controlsList="nodownload noplaybackrate"
+                        disablePictureInPicture
+                        onContextMenu={(e) => e.preventDefault()}
                         autoPlay
                         loop
                         playsInline
@@ -1232,16 +1311,7 @@ export default function ShortsQueuePage() {
 
                     <div className="flex flex-wrap items-center gap-2 pt-1">
                       <CopyButton text={formatQueuedShortCopyBundle(previewShort)} label="Copy Short Kit" />
-                      {previewShort.cutClipReady ? (
-                        <button
-                          type="button"
-                          onClick={() => void handleDownloadCutClip(previewShort)}
-                          className="inline-flex items-center gap-1.5 rounded-lg border border-studio-border bg-studio-surface px-3 py-1.5 text-xs font-medium text-studio-ink hover:border-studio-emerald"
-                        >
-                          <Download className="h-3.5 w-3.5 text-studio-emerald" />
-                          Download Cut MP4
-                        </button>
-                      ) : (
+                      {!previewShort.cutClipReady && (
                         <button
                           type="button"
                           disabled={cuttingId === previewShort.id}

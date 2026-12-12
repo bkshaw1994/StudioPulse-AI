@@ -6,6 +6,7 @@ import {
   findUnqueuedLongVideos,
   formatQueuedShortCopyBundle,
   getLongFormVideos,
+  parseClipSegments,
   parseClipTimeRangeSeconds,
   toDatetimeLocalValue,
 } from "../src/lib/shortsQueue.ts";
@@ -36,7 +37,9 @@ function makeQueued(id: string, sourceVideoId: string, scheduledFor: string | nu
     sourceVideoUrl: `https://www.youtube.com/watch?v=${sourceVideoId}`,
     sourceThumbnailUrl: null,
     sourceDurationSeconds: 600,
+    cutMode: "SINGLE",
     clipTimeRange: "01:10 - 01:40",
+    clipSegments: ["01:10 - 01:40"],
     clipDurationSeconds: 30,
     shortTitle: "Insane Clutch Counter!",
     hookLine: "Watch what happens next!",
@@ -92,11 +95,27 @@ describe("shortsQueue helpers", () => {
     assert.match(toDatetimeLocalValue("2026-12-20T20:30:00Z"), /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/);
   });
 
-  it("formats a complete copy-ready Short bundle", () => {
+  it("formats a complete copy-ready Short bundle and parses multi-part Mix Short segments", () => {
     const bundle = formatQueuedShortCopyBundle(makeQueued("q1", "v1", null));
     assert.ok(bundle.includes("Title: Insane Clutch Counter!"));
+    assert.ok(bundle.includes("Mode: Single Highlight Cut"));
     assert.ok(bundle.includes("Cut Range: 01:10 - 01:40 (30s)"));
     assert.ok(bundle.includes("#shorts #gaming"));
+
+    const mixItem: QueuedShortResponse = {
+      ...makeQueued("q2", "v2", null),
+      cutMode: "MIX",
+      clipTimeRange: "00:15 - 00:24, 02:10 - 02:19, 05:30 - 05:39",
+      clipSegments: ["00:15 - 00:24", "02:10 - 02:19", "05:30 - 05:39"],
+    };
+    const mixBundle = formatQueuedShortCopyBundle(mixItem);
+    assert.ok(mixBundle.includes("Mode: Mix Short (Full Video Summary)"));
+    assert.deepEqual(
+      parseClipSegments("00:15 - 00:24, 02:10 - 02:19, 05:30 - 05:39"),
+      ["00:15 - 00:24", "02:10 - 02:19", "05:30 - 05:39"]
+    );
+    assert.deepEqual(parseClipSegments(""), []);
+    assert.deepEqual(parseClipSegments("custom"), ["custom"]);
   });
 
   it("parses clip ranges and builds YouTube cut preview URLs", () => {

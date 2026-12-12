@@ -89,6 +89,13 @@ class ShortsQueueServiceTest {
             .thenAnswer(inv -> db.values().stream()
                 .filter(q -> inv.getArgument(0).equals(q.getUserId()) && inv.getArgument(1).equals(q.getSourceVideoId()))
                 .findFirst());
+        when(repository.findFirstByUserIdAndSourceVideoIdAndCutModeOrderByCreatedAtDesc(
+            any(UUID.class), any(String.class), any(String.class)
+        )).thenAnswer(inv -> db.values().stream()
+            .filter(q -> inv.getArgument(0).equals(q.getUserId())
+                && inv.getArgument(1).equals(q.getSourceVideoId())
+                && inv.getArgument(2).equals(q.getCutMode() != null ? q.getCutMode() : "SINGLE"))
+            .findFirst());
         when(repository.existsByUserIdAndSourceVideoId(any(UUID.class), any(String.class)))
             .thenAnswer(inv -> db.values().stream()
                 .anyMatch(q -> inv.getArgument(0).equals(q.getUserId()) && inv.getArgument(1).equals(q.getSourceVideoId())));
@@ -445,6 +452,7 @@ class ShortsQueueServiceTest {
         var downloaded = controller.downloadCutClip(created.id(), principal);
         assertThat(downloaded.getBody()).isNotNull();
         assertThat(downloaded.getBody().contentLength()).isEqualTo(4L);
+        assertThat(downloaded.getHeaders().getFirst("Content-Disposition")).contains("inline");
 
         QueuedShortResponse published = controller.postQueuedShortNowImmediate(created.id(), true, "public", principal).getBody();
         assertThat(published).isNotNull();
@@ -508,5 +516,88 @@ class ShortsQueueServiceTest {
         assertThat(db.get(failRes.id()).getCutClipError()).isNotBlank();
 
         service.shutdownClients();
+    }
+
+    @Test
+    void createsMixShortSummarizingFullVideoIntoMultiplePartsAndValidatesMode() {
+        when(settingsService.resolveKeyForExecution(userId, false)).thenReturn(new ResolvedApiKey("byok", true));
+        when(youtubeIngestionService.fetchVideoDetails("MixVid12345", "https://www.youtube.com/@bkshaw1994"))
+            .thenReturn(new ChannelVideoDto(
+                "MixVid12345",
+                "Complete 15-Minute Elden Ring Boss & Build Guide",
+                "https://www.youtube.com/watch?v=MixVid12345",
+                "https://i.ytimg.com/vi/MixVid12345/hqdefault.jpg",
+                "2026-12-09T10:00:00Z",
+                5000,
+                5.0,
+                120,
+                "Full guide",
+                false,
+                48,
+                900,
+                30,
+                0.0,
+                0.0,
+                0L,
+                true,
+                "00:15 Hook 03:30 Phase 1 07:45 Final Victory"
+            ));
+
+        java.util.concurrent.atomic.AtomicInteger calls = new java.util.concurrent.atomic.AtomicInteger(0);
+        ShortsQueueService.ShortDraftCaller mixCaller = (key, model, prompt, cfg) -> {
+            calls.incrementAndGet();
+            assertThat(prompt).contains("MIX_SUMMARY_MULTI_CLIP");
+            return """
+                {
+                  "clipTimeRange": "00:15 - 00:24, 03:30 - 03:39, 07:45 - 07:55",
+                  "clipDurationSeconds": 28,
+                  "shortTitle": "Full Elden Ring Build in 28s",
+                  "hookLine": "Here is the entire 15-minute build guide summarized fast!",
+                  "onScreenText": "FULL BUILD RECAP",
+                  "verticalCropNotes": "Mix Short jump cuts across intro, mid phase, and final boss win",
+                  "shortsCaption": "Complete recap from start to finish! #shorts #eldenring",
+                  "hashtags": ["shorts", "recap"],
+                  "crispScore": 95,
+                  "scriptBeats": "Part 1: Build setup\\nPart 2: Mid-fight swap\\nPart 3: Final blow"
+                }
+                """;
+        };
+        ShortsQueueService mixSvc = new ShortsQueueService(
+            repository, projectService, settingsService, youtubeIngestionService, appProperties, objectMapper, mixCaller
+        );
+
+        QueuedShortResponse aiMix = mixSvc.createFromLongVideo(
+            new CreateQueuedShortRequest("MixVid12345", null, null, 900, "Energetic", null, false, false, "MIX"),
+            userId
+        );
+        assertThat(calls.get()).isEqualTo(1);
+        assertThat(aiMix.cutMode()).isEqualTo("MIX");
+        assertThat(aiMix.clipSegments()).containsExactly("00:15 - 00:24", "03:30 - 03:39", "07:45 - 07:55");
+        assertThat(aiMix.clipDurationSeconds()).isEqualTo(28);
+
+        // Offline fallback Mix Short spreads 3 chronological parts across the full video duration
+        when(settingsService.resolveKeyForExecution(userId, false))
+            .thenThrow(new BadRequestException("No key"));
+        QueuedShortResponse fallbackMix = mixSvc.createFromLongVideo(
+            new CreateQueuedShortRequest("MixFallback1", "10 Minute Story", null, 600, null, null, false, false, "MIX"),
+            userId
+        );
+        assertThat(fallbackMix.cutMode()).isEqualTo("MIX");
+        assertThat(fallbackMix.clipSegments()).hasSize(3);
+        assertThat(fallbackMix.shortTitle()).startsWith("Recap:");
+
+        QueuedShortResponse updated = mixSvc.updateQueuedShort(
+            fallbackMix.id(),
+            new UpdateQueuedShortRequest(null, null, "00:10 - 00:18, 02:00 - 02:08", null, null, null, null, null, null, "MIX"),
+            userId
+        );
+        assertThat(updated.clipSegments()).containsExactly("00:10 - 00:18", "02:00 - 02:08");
+
+        SyncNewLongUploadsResponse syncedMix = mixSvc.syncNewLongUploads(
+            new SyncNewLongUploadsRequest(List.of(new LongVideoSeed("MixBatch01", "Batch Mix", null, 480)), "Hype", null, "MIX"),
+            userId
+        );
+        assertThat(syncedMix.createdCount()).isEqualTo(1);
+        assertThat(syncedMix.createdShorts().getFirst().cutMode()).isEqualTo("MIX");
     }
 }
