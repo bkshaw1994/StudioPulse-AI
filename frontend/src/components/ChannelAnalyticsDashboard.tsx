@@ -280,6 +280,14 @@ export function ChannelAnalyticsDashboard({
                   </p>
                 </div>
                   <div className="flex flex-wrap items-center gap-2">
+                    <span className="inline-flex items-center gap-1.5 rounded-full border border-studio-border bg-studio-bg px-2.5 py-0.5 text-[11px] text-studio-ink">
+                      <span className="h-2.5 w-2.5 rounded-sm bg-studio-accent" />
+                      Long Video
+                    </span>
+                    <span className="inline-flex items-center gap-1.5 rounded-full border border-studio-border bg-studio-bg px-2.5 py-0.5 text-[11px] text-studio-ink">
+                      <span className="h-2.5 w-2.5 rounded-sm bg-studio-rose" />
+                      Short Video
+                    </span>
                     <span className="inline-flex items-center gap-1.5 rounded-full border border-studio-amber/40 bg-studio-bg px-2.5 py-0.5 font-mono text-[11px] text-studio-amber">
                       <span className="w-3 border-t-2 border-dashed border-studio-amber" />
                       Overall Avg: {formatCompact(Math.round(snapshot.averageViews))}
@@ -398,7 +406,8 @@ export function ChannelAnalyticsDashboard({
                     const x = 40 + idx * slotWidth + (slotWidth - barW) / 2;
                     const barH = Math.max(4, (v.views / maxViews) * 140);
                     const y = 160 - barH;
-                    const aboveAvg = v.views >= snapshot.averageViews;
+                    const fmtAvg = v.shortVideo ? shortMetrics.avgViews : longMetrics.avgViews;
+                    const aboveFmtAvg = v.views >= fmtAvg;
                     const isHovered = hoveredIdx === idx;
 
                     return (
@@ -415,11 +424,11 @@ export function ChannelAnalyticsDashboard({
                           height={barH}
                           rx={4}
                           fill={
-                            aboveAvg
-                              ? "rgb(var(--studio-accent))"
-                              : "rgb(var(--studio-pulse))"
+                            v.shortVideo
+                              ? "rgb(var(--studio-rose))"
+                              : "rgb(var(--studio-accent))"
                           }
-                          opacity={hoveredIdx === null || isHovered ? 0.92 : 0.4}
+                          opacity={hoveredIdx === null ? (aboveFmtAvg ? 0.95 : 0.65) : isHovered ? 1 : 0.35}
                         />
                         <text
                           x={x + barW / 2}
