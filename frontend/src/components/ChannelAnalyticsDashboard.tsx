@@ -279,18 +279,24 @@ export function ChannelAnalyticsDashboard({
                     Hover or tap any bar to compare against its own format average (Long vs Shorts)
                   </p>
                 </div>
-                <div className="flex flex-wrap items-center gap-1.5">
-                  {longMetrics.count > 0 && (
-                    <span className="rounded-full border border-studio-accent/35 bg-studio-bg px-2.5 py-0.5 font-mono text-[11px] text-studio-accent">
-                      Long Avg: {formatCompact(Math.round(longMetrics.avgViews))}
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="inline-flex items-center gap-1.5 rounded-full border border-studio-amber/40 bg-studio-bg px-2.5 py-0.5 font-mono text-[11px] text-studio-amber">
+                      <span className="w-3 border-t-2 border-dashed border-studio-amber" />
+                      Overall Avg: {formatCompact(Math.round(snapshot.averageViews))}
                     </span>
-                  )}
-                  {shortMetrics.count > 0 && (
-                    <span className="rounded-full border border-studio-rose/35 bg-studio-bg px-2.5 py-0.5 font-mono text-[11px] text-studio-rose">
-                      Short Avg: {formatCompact(Math.round(shortMetrics.avgViews))}
-                    </span>
-                  )}
-                </div>
+                    {longMetrics.count > 0 && (
+                      <span className="inline-flex items-center gap-1.5 rounded-full border border-studio-accent/40 bg-studio-bg px-2.5 py-0.5 font-mono text-[11px] text-studio-accent">
+                        <span className="w-3 border-t-2 border-dashed border-studio-accent" />
+                        Long Avg: {formatCompact(Math.round(longMetrics.avgViews))}
+                      </span>
+                    )}
+                    {shortMetrics.count > 0 && (
+                      <span className="inline-flex items-center gap-1.5 rounded-full border border-studio-rose/40 bg-studio-bg px-2.5 py-0.5 font-mono text-[11px] text-studio-rose">
+                        <span className="w-3 border-t-2 border-dotted border-studio-rose" />
+                        Short Avg: {formatCompact(Math.round(shortMetrics.avgViews))}
+                      </span>
+                    )}
+                  </div>
               </div>
 
               <div className="relative h-52 w-full pt-2">
@@ -322,21 +328,68 @@ export function ChannelAnalyticsDashboard({
                     );
                   })}
 
-                  {/* Average benchmark line */}
-                  {(() => {
-                    const avgY = 160 - (snapshot.averageViews / maxViews) * 140;
-                    return (
-                      <line
-                        x1={36}
-                        y1={avgY}
-                        x2={590}
-                        y2={avgY}
-                        stroke="rgb(var(--studio-amber))"
-                        strokeDasharray="5 4"
-                        strokeWidth={1.5}
-                      />
-                    );
-                  })()}
+                  {/* Average benchmark lines (Overall, Long-Form, Shorts) */}
+                  {[
+                    {
+                      key: "overall",
+                      label: "Overall",
+                      value: snapshot.averageViews,
+                      color: "rgb(var(--studio-amber))",
+                      dash: "5 4",
+                      anchorX: 40,
+                      anchor: "start" as const,
+                      show: snapshot.videoCount > 0,
+                    },
+                    {
+                      key: "long",
+                      label: "Long Avg",
+                      value: longMetrics.avgViews,
+                      color: "rgb(var(--studio-accent))",
+                      dash: "7 3",
+                      anchorX: 315,
+                      anchor: "middle" as const,
+                      show: longMetrics.count > 0,
+                    },
+                    {
+                      key: "short",
+                      label: "Short Avg",
+                      value: shortMetrics.avgViews,
+                      color: "rgb(var(--studio-rose))",
+                      dash: "2 3",
+                      anchorX: 588,
+                      anchor: "end" as const,
+                      show: shortMetrics.count > 0,
+                    },
+                  ]
+                    .filter((ref) => ref.show)
+                    .map((ref) => {
+                      const rawY = 160 - (ref.value / maxViews) * 140;
+                      const y = Math.max(18, Math.min(158, rawY));
+                      return (
+                        <g key={ref.key}>
+                          <line
+                            x1={36}
+                            y1={y}
+                            x2={590}
+                            y2={y}
+                            stroke={ref.color}
+                            strokeDasharray={ref.dash}
+                            strokeWidth={1.6}
+                          />
+                          <text
+                            x={ref.anchorX}
+                            y={Math.max(13, y - 4)}
+                            textAnchor={ref.anchor}
+                            fill={ref.color}
+                            fontSize="9"
+                            fontWeight="700"
+                            fontFamily="monospace"
+                          >
+                            {ref.label} ({formatCompact(Math.round(ref.value))})
+                          </text>
+                        </g>
+                      );
+                    })}
 
                   {/* Bars */}
                   {chronologicalVideos.map((v, idx) => {
