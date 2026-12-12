@@ -15,6 +15,7 @@ import {
   Image as ImageIcon,
   Loader2,
   RefreshCw,
+  Scissors,
   Search,
   Sparkles,
   Target,
@@ -68,6 +69,9 @@ export default function VideoAnalyticsPage() {
   const auditRun = generatedAuditRun ?? latestAuditFromRuns;
 
   const [runningReachPlan, setRunningReachPlan] = useState(false);
+  const [creatingShortId, setCreatingShortId] = useState<string | null>(null);
+  const [queuedVideoIds, setQueuedVideoIds] = useState<Record<string, boolean>>({});
+  const [shortQueueMessage, setShortQueueMessage] = useState<string | null>(null);
   const [localError, setLocalError] = useState<string | null>(null);
   const error = localError ?? workspaceError;
 
@@ -84,6 +88,50 @@ export default function VideoAnalyticsPage() {
       setLocalError(err instanceof Error ? err.message : "Failed to fetch video analytics");
     }
   }, [forceRefreshSnapshot]);
+
+  useEffect(() => {
+    if (!user) return;
+    api
+      .listQueuedShorts()
+      .then((items) => {
+        const next: Record<string, boolean> = {};
+        for (const item of items) {
+          next[item.sourceVideoId] = true;
+        }
+        setQueuedVideoIds(next);
+      })
+      .catch(() => {
+        // ignore background fetch error
+      });
+  }, [user]);
+
+  const handleCreateFutureShort = useCallback(
+    async (video: ChannelVideoDto) => {
+      setLocalError(null);
+      setShortQueueMessage(null);
+      setCreatingShortId(video.videoId);
+      try {
+        const created = await api.createShortFromLongVideo({
+          sourceVideoId: video.videoId,
+          sourceVideoTitle: video.title,
+          sourceThumbnailUrl: video.thumbnailUrl,
+          sourceDurationSeconds: video.durationSeconds ?? 0,
+          tone: channel?.defaultTone,
+          autoCreated: false,
+          regenerate: Boolean(queuedVideoIds[video.videoId]),
+        });
+        setQueuedVideoIds((prev) => ({ ...prev, [video.videoId]: true }));
+        setShortQueueMessage(
+          `Future Short ready: "${created.shortTitle}" (${created.clipTimeRange})`
+        );
+      } catch (err) {
+        setLocalError(err instanceof Error ? err.message : "Failed to create future Short");
+      } finally {
+        setCreatingShortId(null);
+      }
+    },
+    [channel?.defaultTone, queuedVideoIds]
+  );
 
   const videos = useMemo(() => snapshot?.videos ?? [], [snapshot]);
   const rawLongVideos = useMemo(() => videos.filter((v) => !v.shortVideo), [videos]);
@@ -412,6 +460,15 @@ export default function VideoAnalyticsPage() {
       }
     >
       <main className="mx-auto w-full max-w-[1440px] px-4 sm:px-6 py-6 space-y-6">
+        {shortQueueMessage && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-studio-emerald/40 bg-studio-emerald/10 px-4 py-3 text-xs text-studio-emerald">
+            <span className="font-medium">{shortQueueMessage}</span>
+            <Link href="/shorts-queue" className="font-semibold underline">
+              Open Shorts Queue &rarr;
+            </Link>
+          </div>
+        )}
+
         {!channel ? (
           <div className="rounded-2xl border border-dashed border-studio-border bg-studio-surface p-10 text-center space-y-3">
             <Tv className="h-8 w-8 text-studio-accent mx-auto" />
@@ -944,6 +1001,9 @@ export default function VideoAnalyticsPage() {
                 rawVideos={rawLongVideos}
                 filteredVideos={longVideos}
                 metrics={longMetrics}
+                creatingShortId={creatingShortId}
+                queuedVideoIds={queuedVideoIds}
+                onCreateFutureShort={handleCreateFutureShort}
                 emptyMessage="No long-form videos matched your current filter."
               />
             )}
@@ -980,6 +1040,9 @@ function ContentFormatSection({
   rawVideos,
   filteredVideos,
   metrics,
+  creatingShortId,
+  queuedVideoIds,
+  onCreateFutureShort,
   emptyMessage,
 }: {
   title: string;
@@ -989,6 +1052,9 @@ function ContentFormatSection({
   rawVideos: ChannelVideoDto[];
   filteredVideos: ChannelVideoDto[];
   metrics: FormatMetrics;
+  creatingShortId?: string | null;
+  queuedVideoIds?: Record<string, boolean>;
+  onCreateFutureShort?: (video: ChannelVideoDto) => Promise<void>;
   emptyMessage: string;
 }) {
   const [page, setPage] = useState(1);
@@ -1209,6 +1275,21 @@ function ContentFormatSection({
                     <ImageIcon className="h-3.5 w-3.5" />
                     Thumbnails
                   </Link>
+                  {!video.shortVideo && onCreateFutureShort && (
+                    <button
+                      type="button"
+                      disabled={creatingShortId === video.videoId}
+                      onClick={() => void onCreateFutureShort(video)}
+                      className="inline-flex items-center gap-1 rounded-lg border border-studio-rose/40 bg-studio-rose/10 px-2.5 py-1.5 text-xs font-medium text-studio-rose hover:bg-studio-rose/20 disabled:opacity-50"
+                    >
+                      {creatingShortId === video.videoId ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Scissors className="h-3.5 w-3.5" />
+                      )}
+                      {queuedVideoIds?.[video.videoId] ? "Short Queued" : "Create Future Short"}
+                    </button>
+                  )}
                   <Link
                     href={`/videos/${video.videoId}`}
                     className="inline-flex items-center gap-1.5 rounded-lg bg-studio-accent px-3 py-1.5 text-xs font-semibold text-studio-accent-ink hover:opacity-90"

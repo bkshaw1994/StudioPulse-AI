@@ -125,8 +125,16 @@ export function YoutubePublishBetaPanel({
     return null;
   }, [suggestedKit, activeVideoId, findSuggestedKitForVideo]);
 
+  const activeVideoMeta = useMemo(() => {
+    if (initialVideo && initialVideo.videoId === activeVideoId) return initialVideo;
+    return availableVideos.find((v) => v.videoId === activeVideoId) ?? initialVideo ?? null;
+  }, [initialVideo, availableVideos, activeVideoId]);
+
   const formatYoutubeDescriptionFromKit = (kit: PublishingKitDto): string => {
-    const chapters = (kit.chapters ?? []).map((c) => `${c.timestamp} ${c.title}`).join("\n");
+    const isShort = Boolean(activeVideoMeta?.shortVideo);
+    const chapters = isShort
+      ? ""
+      : (kit.chapters ?? []).map((c) => `${c.timestamp} ${c.title}`).join("\n");
     const hashtags = (kit.tags ?? [])
       .slice(0, 6)
       .map((t) => `#${t.replace(/\s+/g, "")}`)

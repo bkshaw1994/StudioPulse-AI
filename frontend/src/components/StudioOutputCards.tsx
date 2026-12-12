@@ -18,21 +18,26 @@ import { CopyButton } from "./CopyButton";
 
 interface StudioOutputCardsProps {
   kit: PublishingKitDto;
+  isShortVideo?: boolean;
   regeneratingSection: SectionType | null;
   onRegenerateSection: (section: SectionType, modifier: ModifierType) => Promise<void>;
 }
 
 export function StudioOutputCards({
   kit,
+  isShortVideo = false,
   regeneratingSection,
   onRegenerateSection,
 }: StudioOutputCardsProps) {
   const seoTitles = kit.seoTitles ?? [];
-  const chapters = kit.chapters ?? [];
-  const shortsClips = kit.shortsClips ?? [];
+  const chapters = isShortVideo ? [] : (kit.chapters ?? []);
+  const shortsClips = isShortVideo ? [] : (kit.shortsClips ?? []);
   const tags = kit.tags ?? [];
   const socialHooks = kit.socialHooks ?? [];
   const targetKeywords = kit.targetKeywords ?? [];
+
+  const showChapters = !isShortVideo && chapters.length > 0;
+  const showShortsExtractor = !isShortVideo && shortsClips.length > 0;
 
   const youtubeChaptersBlock = chapters
     .map((c) => `${c.timestamp} ${c.title}`)
@@ -40,9 +45,7 @@ export function StudioOutputCards({
 
   const youtubeDescriptionExport = [
     kit.seoDescription ?? "",
-    "",
-    "Chapters:",
-    youtubeChaptersBlock,
+    ...(showChapters ? ["", "Chapters:", youtubeChaptersBlock] : []),
     "",
     tags.map((t) => `#${t.replace(/\s+/g, "")}`).join(" "),
   ].join("\n");
@@ -54,16 +57,24 @@ export function StudioOutputCards({
     "## Ranked SEO Titles",
     ...seoTitles.map((t, i) => `${i + 1}. **[${t.retentionScore}/100]** ${t.title} — _${t.rationale}_`),
     "",
-    "## SEO Description",
+    `## ${isShortVideo ? "Shorts Caption & Hashtags" : "SEO Description"}`,
     kit.seoDescription ?? "",
-    "",
-    "## Validated YouTube Chapters",
-    ...chapters.map((c) => `- **${c.timestamp} ${c.title}**: ${c.summary}`),
-    "",
-    "## Shorts & Reels Clips",
-    ...shortsClips.map(
-      (s) => `- **${s.timeRange} | ${s.title}**\n  - Hook: ${s.hookLine}\n  - Crop: ${s.verticalCropNotes}\n  - Overlay: ${s.onScreenText}`
-    ),
+    ...(showChapters
+      ? [
+          "",
+          "## Validated YouTube Chapters",
+          ...chapters.map((c) => `- **${c.timestamp} ${c.title}**: ${c.summary}`),
+        ]
+      : []),
+    ...(showShortsExtractor
+      ? [
+          "",
+          "## Shorts & Reels Clips",
+          ...shortsClips.map(
+            (s) => `- **${s.timeRange} | ${s.title}**\n  - Hook: ${s.hookLine}\n  - Crop: ${s.verticalCropNotes}\n  - Overlay: ${s.onScreenText}`
+          ),
+        ]
+      : []),
     "",
     "## Tags",
     tags.join(", "),
@@ -77,13 +88,15 @@ export function StudioOutputCards({
     ...seoTitles.map((t) =>
       csvRow("Title", "Ranked Title", String(t.retentionScore), t.title, t.rationale)
     ),
-    csvRow("Description", "YouTube SEO Description", "", kit.seoDescription ?? "", ""),
-    ...chapters.map((c) =>
-      csvRow("Chapter", c.title, c.timestamp, c.summary, "")
-    ),
-    ...shortsClips.map((s) =>
-      csvRow("Short", s.title, s.timeRange, s.hookLine, `${s.verticalCropNotes} | Overlay: ${s.onScreenText}`)
-    ),
+    csvRow("Description", isShortVideo ? "YouTube Shorts Caption" : "YouTube SEO Description", "", kit.seoDescription ?? "", ""),
+    ...(showChapters
+      ? chapters.map((c) => csvRow("Chapter", c.title, c.timestamp, c.summary, ""))
+      : []),
+    ...(showShortsExtractor
+      ? shortsClips.map((s) =>
+          csvRow("Short", s.title, s.timeRange, s.hookLine, `${s.verticalCropNotes} | Overlay: ${s.onScreenText}`)
+        )
+      : []),
     ...socialHooks.map((h) =>
       csvRow("SocialHook", h.platform, "", h.hook, h.cta)
     ),
@@ -224,10 +237,10 @@ export function StudioOutputCards({
         </div>
       </section>
 
-      {/* Card 2: Validated Chapters & SEO Description */}
+      {/* Card 2: Validated Chapters & SEO Description (Chapters omitted for Shorts) */}
       <section className="rounded-2xl border border-studio-border bg-studio-surface p-5 space-y-4">
         <SectionHeader
-          title="Validated Chapters & SEO Description"
+          title={showChapters ? "Validated Chapters & SEO Description" : isShortVideo ? "Shorts Caption & Hashtags" : "SEO Description"}
           copyText={youtubeDescriptionExport}
           section="DESCRIPTION"
           regenerating={regeneratingSection === "DESCRIPTION"}
@@ -238,72 +251,76 @@ export function StudioOutputCards({
           {kit.seoDescription}
         </div>
 
-        <div className="space-y-2">
-          <div className="flex items-center justify-between">
-            <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-studio-emerald">
-              <ShieldCheck className="h-3.5 w-3.5" />
-              YouTube Chapters Validated (00:00 start, &ge;10s spacing, chronological)
-            </span>
-            <CopyButton text={youtubeChaptersBlock} label="Copy Chapters" />
-          </div>
-          <div className="grid gap-2 sm:grid-cols-2">
-            {chapters.map((ch, idx) => (
-              <div
-                key={`${ch.timestamp}-${idx}`}
-                className="rounded-xl border border-studio-border bg-studio-bg p-3"
-              >
-                <div className="flex items-center gap-2">
-                  <span className="inline-flex items-center gap-1 rounded bg-studio-pulse/15 px-2 py-0.5 font-mono text-xs font-semibold text-studio-pulse">
-                    <Clock className="h-3 w-3" />
-                    {ch.timestamp}
-                  </span>
-                  <span className="text-xs font-semibold text-studio-ink">{ch.title}</span>
+        {showChapters && (
+          <div className="space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-studio-emerald">
+                <ShieldCheck className="h-3.5 w-3.5" />
+                YouTube Chapters Validated (00:00 start, &ge;10s spacing, chronological)
+              </span>
+              <CopyButton text={youtubeChaptersBlock} label="Copy Chapters" />
+            </div>
+            <div className="grid gap-2 sm:grid-cols-2">
+              {chapters.map((ch, idx) => (
+                <div
+                  key={`${ch.timestamp}-${idx}`}
+                  className="rounded-xl border border-studio-border bg-studio-bg p-3"
+                >
+                  <div className="flex items-center gap-2">
+                    <span className="inline-flex items-center gap-1 rounded bg-studio-pulse/15 px-2 py-0.5 font-mono text-xs font-semibold text-studio-pulse">
+                      <Clock className="h-3 w-3" />
+                      {ch.timestamp}
+                    </span>
+                    <span className="text-xs font-semibold text-studio-ink">{ch.title}</span>
+                  </div>
+                  <p className="mt-1 text-[11px] text-studio-muted">{ch.summary}</p>
                 </div>
-                <p className="mt-1 text-[11px] text-studio-muted">{ch.summary}</p>
+              ))}
+            </div>
+          </div>
+        )}
+      </section>
+
+      {/* Card 3: Shorts & Reels Clips (only shown for Long-Form videos) */}
+      {showShortsExtractor && (
+        <section className="rounded-2xl border border-studio-border bg-studio-surface p-5 space-y-3">
+          <SectionHeader
+            title="Shorts & Reels Timestamp Extractor"
+            copyText={shortsClips
+              .map((s) => `${s.timeRange} ${s.title}\nHook: ${s.hookLine}\nOverlay: ${s.onScreenText}`)
+              .join("\n\n")}
+            section="SHORTS"
+            regenerating={regeneratingSection === "SHORTS"}
+            onRegenerate={onRegenerateSection}
+          />
+          <div className="grid gap-3 md:grid-cols-2">
+            {shortsClips.map((clip, idx) => (
+              <div
+                key={`${clip.timeRange}-${idx}`}
+                className="rounded-xl border border-studio-border bg-studio-bg p-3.5 space-y-2"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 rounded bg-studio-rose/15 border border-studio-rose/30 px-2 py-0.5 font-mono text-[11px] font-semibold text-studio-rose">
+                    <Film className="h-3 w-3" />
+                    {clip.timeRange}
+                  </span>
+                  <CopyButton text={`${clip.hookLine}\n[Overlay: ${clip.onScreenText}]`} />
+                </div>
+                <p className="text-sm font-semibold text-studio-ink">{clip.title}</p>
+                <p className="text-xs text-studio-pulse">
+                  <strong>Hook:</strong> {clip.hookLine}
+                </p>
+                <p className="text-[11px] text-studio-muted">
+                  <strong>Crop:</strong> {clip.verticalCropNotes}
+                </p>
+                <p className="text-[11px] text-studio-amber">
+                  <strong>On-screen text:</strong> {clip.onScreenText}
+                </p>
               </div>
             ))}
           </div>
-        </div>
-      </section>
-
-      {/* Card 3: Shorts & Reels Clips */}
-      <section className="rounded-2xl border border-studio-border bg-studio-surface p-5 space-y-3">
-        <SectionHeader
-          title="Shorts & Reels Timestamp Extractor"
-          copyText={shortsClips
-            .map((s) => `${s.timeRange} ${s.title}\nHook: ${s.hookLine}\nOverlay: ${s.onScreenText}`)
-            .join("\n\n")}
-          section="SHORTS"
-          regenerating={regeneratingSection === "SHORTS"}
-          onRegenerate={onRegenerateSection}
-        />
-        <div className="grid gap-3 md:grid-cols-2">
-          {shortsClips.map((clip, idx) => (
-            <div
-              key={`${clip.timeRange}-${idx}`}
-              className="rounded-xl border border-studio-border bg-studio-bg p-3.5 space-y-2"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <span className="inline-flex items-center gap-1.5 rounded bg-studio-rose/15 border border-studio-rose/30 px-2 py-0.5 font-mono text-[11px] font-semibold text-studio-rose">
-                  <Film className="h-3 w-3" />
-                  {clip.timeRange}
-                </span>
-                <CopyButton text={`${clip.hookLine}\n[Overlay: ${clip.onScreenText}]`} />
-              </div>
-              <p className="text-sm font-semibold text-studio-ink">{clip.title}</p>
-              <p className="text-xs text-studio-pulse">
-                <strong>Hook:</strong> {clip.hookLine}
-              </p>
-              <p className="text-[11px] text-studio-muted">
-                <strong>Crop:</strong> {clip.verticalCropNotes}
-              </p>
-              <p className="text-[11px] text-studio-amber">
-                <strong>On-screen text:</strong> {clip.onScreenText}
-              </p>
-            </div>
-          ))}
-        </div>
-      </section>
+        </section>
+      )}
 
       {/* Card 4: Tags & Social Hooks */}
       <section className="rounded-2xl border border-studio-border bg-studio-surface p-5 space-y-4">

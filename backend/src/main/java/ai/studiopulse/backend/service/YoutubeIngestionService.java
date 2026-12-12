@@ -33,6 +33,8 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executors;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -67,7 +69,26 @@ public class YoutubeIngestionService {
         Pattern.CASE_INSENSITIVE
     );
     private static final Pattern SUBSCRIBER_TEXT_PATTERN = Pattern.compile(
-        "\"subscriberCountText\"\\s*:\\s*\\{[^}]*\"simpleText\"\\s*:\\s*\"([^\"]+)\""
+        "\"subscriberCountText\"\\s*:\\s*\\{.{0,200}?\"simpleText\"\\s*:\\s*\"([^\"]+)\""
+    );
+    private static final Pattern SUBSCRIBER_ABOUT_PATTERN = Pattern.compile(
+        "\"subscriberCountText\"\\s*:\\s*\"([^\"]+)\""
+    );
+    private static final Pattern SUBSCRIBER_CONTENT_PATTERN = Pattern.compile(
+        "\"content\"\\s*:\\s*\"([0-9][0-9.,]*\\s*[KMBkmb]?\\s+subscribers?)\"",
+        Pattern.CASE_INSENSITIVE
+    );
+    private static final Pattern CHANNEL_ABOUT_VIEWS_PATTERN = Pattern.compile(
+        "\"viewCountText\"\\s*:\\s*\"([^\"]+)\""
+    );
+    private static final Pattern WATCH_COMMENT_COUNT_PATTERN = Pattern.compile(
+        "\"title\"\\s*:\\s*\\{\"runs\"\\s*:\\s*\\[\\{\"text\"\\s*:\\s*\"Comments\"\\}\\]\\},\"contextualInfo\"\\s*:\\s*\\{\"runs\"\\s*:\\s*\\[\\{\"text\"\\s*:\\s*\"([^\"]+)\""
+    );
+    private static final Pattern WATCH_SIMPLE_COMMENT_PATTERN = Pattern.compile(
+        "\"commentCount\"\\s*:\\s*\\{\"simpleText\"\\s*:\\s*\"([^\"]+)\""
+    );
+    private static final Pattern HEX_ESCAPED_COMMENTS_PATTERN = Pattern.compile(
+        "\\\\x22text\\\\x22:\\\\x22Comments\\\\x22.*?\\\\x22contextualInfo\\\\x22:\\\\x7b\\\\x22runs\\\\x22:\\\\x5b\\\\x7b\\\\x22text\\\\x22:\\\\x22([^\\\\]+)"
     );
     private static final Pattern CAPTION_TRACKS_PATTERN = Pattern.compile(
         "\"captionTracks\"\\s*:\\s*(\\[.*?\\])"
@@ -193,17 +214,30 @@ public class YoutubeIngestionService {
                 .map(YoutubeIngestionService::unescapeHtml)
                 .orElse(channelTitle);
             avatarUrl = extractRegexGroup(META_IMAGE_PATTERN, pageHtml).orElse(null);
-            subscriberText = extractRegexGroup(SUBSCRIBER_TEXT_PATTERN, pageHtml)
-                .map(YoutubeIngestionService::unescapeHtml)
-                .orElse(null);
+            subscriberText = extractSubscriberText(pageHtml);
             channelDescription = extractRegexGroup(META_DESCRIPTION_PATTERN, pageHtml)
                 .map(YoutubeIngestionService::unescapeHtml)
                 .orElse(null);
         }
 
+        long channelLifetimeViews = 0L;
+        String aboutUrl = canonicalChannelUrl.endsWith("/")
+            ? canonicalChannelUrl + "about"
+            : canonicalChannelUrl + "/about";
+        String aboutHtml = fetchHtml(aboutUrl);
+        if (aboutHtml != null) {
+            if (subscriberText == null || subscriberText.isBlank()) {
+                subscriberText = extractSubscriberText(aboutHtml);
+            }
+            channelLifetimeViews = extractRegexGroup(CHANNEL_ABOUT_VIEWS_PATTERN, aboutHtml)
+                .map(YoutubeIngestionService::parseCompactNumber)
+                .orElse(0L);
+        }
+
         List<ChannelVideoDto> videos = channelId != null
             ? fetchChannelRssVideos(channelId, canonicalChannelUrl)
             : List.of();
+        videos = enrichPublicVideosWithComments(videos);
 
         return buildSnapshotStats(
             channelId,
@@ -212,7 +246,11 @@ public class YoutubeIngestionService {
             avatarUrl,
             subscriberText,
             channelDescription,
-            videos
+            videos,
+            false,
+            channelLifetimeViews,
+            0.0,
+            false
         );
     }
 
@@ -422,6 +460,25 @@ public class YoutubeIngestionService {
         List<ChannelVideoDto> videos,
         boolean oauthAnalyticsSynced
     ) {
+        return buildSnapshotStats(
+            channelId, channelTitle, channelUrl, avatarUrl, subscriberText, channelDescription,
+            videos, oauthAnalyticsSynced, 0L, 0.0, false
+        );
+    }
+
+    public ChannelSnapshotDto buildSnapshotStats(
+        String channelId,
+        String channelTitle,
+        String channelUrl,
+        String avatarUrl,
+        String subscriberText,
+        String channelDescription,
+        List<ChannelVideoDto> videos,
+        boolean oauthAnalyticsSynced,
+        long channelLifetimeViews,
+        double estimatedRevenueUsd,
+        boolean revenueSynced
+    ) {
         int count = videos.size();
         long totalViews = videos.stream().mapToLong(ChannelVideoDto::views).sum();
         double avgViews = count > 0 ? (double) totalViews / count : 0.0;
@@ -451,6 +508,9 @@ public class YoutubeIngestionService {
             .average()
             .orElse(0.0);
         long totalSubsGained = videos.stream().mapToLong(ChannelVideoDto::subscribersGained).sum();
+        long totalComments = videos.stream().mapToLong(ChannelVideoDto::commentsCount).sum();
+        long resolvedChannelTotalViews = Math.max(channelLifetimeViews, totalViews);
+        double roundedRevenue = Math.round(estimatedRevenueUsd * 100.0) / 100.0;
 
         return new ChannelSnapshotDto(
             channelId,
@@ -472,7 +532,11 @@ public class YoutubeIngestionService {
             oauthAnalyticsSynced,
             totalWatchHours,
             Math.round(avgViewDur * 10.0) / 10.0,
-            totalSubsGained
+            totalSubsGained,
+            resolvedChannelTotalViews,
+            totalComments,
+            roundedRevenue,
+            revenueSynced
         );
     }
 
@@ -807,6 +871,109 @@ public class YoutubeIngestionService {
         int minutes = m.group(2) != null ? Integer.parseInt(m.group(2)) : 0;
         int seconds = m.group(3) != null ? Integer.parseInt(m.group(3)) : 0;
         return hours * 3600 + minutes * 60 + seconds;
+    }
+
+    private String extractSubscriberText(String html) {
+        if (html == null || html.isBlank()) {
+            return null;
+        }
+        return extractRegexGroup(SUBSCRIBER_ABOUT_PATTERN, html)
+            .or(() -> extractRegexGroup(SUBSCRIBER_CONTENT_PATTERN, html))
+            .or(() -> extractRegexGroup(SUBSCRIBER_TEXT_PATTERN, html))
+            .map(YoutubeIngestionService::unescapeHtml)
+            .orElse(null);
+    }
+
+    private List<ChannelVideoDto> enrichPublicVideosWithComments(List<ChannelVideoDto> videos) {
+        if (videos == null || videos.isEmpty()) {
+            return List.of();
+        }
+        int limit = Math.min(videos.size(), 20);
+        try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+            List<CompletableFuture<ChannelVideoDto>> futures = new ArrayList<>();
+            for (int i = 0; i < videos.size(); i++) {
+                ChannelVideoDto video = videos.get(i);
+                if (i >= limit || video.videoId() == null || video.videoId().isBlank() || video.commentsCount() > 0) {
+                    futures.add(CompletableFuture.completedFuture(video));
+                    continue;
+                }
+                futures.add(CompletableFuture.supplyAsync(() -> {
+                    long parsedComments = fetchPublicVideoCommentCount(video.videoId());
+                    if (parsedComments <= 0) {
+                        return video;
+                    }
+                    return new ChannelVideoDto(
+                        video.videoId(),
+                        video.title(),
+                        video.url(),
+                        video.thumbnailUrl(),
+                        video.publishedAt(),
+                        video.views(),
+                        video.ratingAverage(),
+                        video.ratingCount(),
+                        video.descriptionSnippet(),
+                        video.shortVideo(),
+                        video.titleLength(),
+                        video.durationSeconds(),
+                        parsedComments,
+                        video.watchTimeMinutes(),
+                        video.avgViewDurationSeconds(),
+                        video.subscribersGained(),
+                        video.hasCaptions(),
+                        video.transcriptPreview()
+                    );
+                }, executor));
+            }
+            return futures.stream().map(CompletableFuture::join).toList();
+        } catch (Exception ex) {
+            log.debug("Public video comment enrichment skipped: {}", ex.getMessage());
+            return videos;
+        }
+    }
+
+    private long fetchPublicVideoCommentCount(String videoId) {
+        String watchHtml = fetchHtml("https://www.youtube.com/watch?v=" + videoId);
+        return extractCommentCountFromWatchHtml(watchHtml);
+    }
+
+    static long extractCommentCountFromWatchHtml(String watchHtml) {
+        if (watchHtml == null || watchHtml.isBlank()) {
+            return 0L;
+        }
+        return extractRegexGroup(WATCH_COMMENT_COUNT_PATTERN, watchHtml)
+            .or(() -> extractRegexGroup(WATCH_SIMPLE_COMMENT_PATTERN, watchHtml))
+            .or(() -> extractRegexGroup(HEX_ESCAPED_COMMENTS_PATTERN, watchHtml))
+            .map(YoutubeIngestionService::parseCompactNumber)
+            .orElse(0L);
+    }
+
+    static long parseCompactNumber(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return 0L;
+        }
+        String cleaned = raw.trim().toUpperCase(Locale.ROOT)
+            .replaceAll("\\s*(VIEWS?|SUBSCRIBERS?|COMMENTS?)\\s*$", "")
+            .replace(",", "")
+            .trim();
+        if (cleaned.isBlank()) {
+            return 0L;
+        }
+        double multiplier = 1.0;
+        if (cleaned.endsWith("K")) {
+            multiplier = 1_000.0;
+            cleaned = cleaned.substring(0, cleaned.length() - 1).trim();
+        } else if (cleaned.endsWith("M")) {
+            multiplier = 1_000_000.0;
+            cleaned = cleaned.substring(0, cleaned.length() - 1).trim();
+        } else if (cleaned.endsWith("B")) {
+            multiplier = 1_000_000_000.0;
+            cleaned = cleaned.substring(0, cleaned.length() - 1).trim();
+        }
+        try {
+            return Math.max(0L, Math.round(Double.parseDouble(cleaned) * multiplier));
+        } catch (NumberFormatException ex) {
+            return 0L;
+        }
     }
 
     private static Optional<String> extractRegexGroup(Pattern pattern, String input) {

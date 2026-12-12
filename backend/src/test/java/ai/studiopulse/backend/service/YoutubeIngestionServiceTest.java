@@ -87,6 +87,9 @@ class YoutubeIngestionServiceTest {
         assertThat(snapshot.shortsCount()).isEqualTo(1);
         assertThat(snapshot.longFormCount()).isEqualTo(3);
         assertThat(snapshot.averageDaysBetweenUploads()).isEqualTo(3.0);
+        assertThat(snapshot.channelTotalViews()).isEqualTo(5600L);
+        assertThat(snapshot.totalComments()).isEqualTo(0L);
+        assertThat(snapshot.revenueSynced()).isFalse();
 
         String auditPayload = service.formatChannelAuditPayload(snapshot, null);
         assertThat(auditPayload)
@@ -309,5 +312,71 @@ class YoutubeIngestionServiceTest {
         ChannelVideoDto videoFallback = httpService.fetchVideoDetails("LvK_GMColPE", "https://www.youtube.com/@bkshaw1994");
         assertThat(videoFallback.title()).isEqualTo("YouTube Video (LvK_GMColPE)");
         assertThat(videoFallback.hasCaptions()).isFalse();
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void parsesModernAboutSubscribersLifetimeViewsAndPublicComments() throws Exception {
+        HttpClient mockHttp = Mockito.mock(HttpClient.class);
+        YoutubeIngestionService httpService = new YoutubeIngestionService(new ObjectMapper(), mockHttp);
+
+        String modernChannelHtml = """
+            <html>
+              <meta property="og:title" content="BK Gaming">
+              <script>{"externalId":"UC_MODERN_CHANNEL_123456","text":{"content":"42 subscribers"}}</script>
+            </html>
+            """;
+        String aboutHtml = """
+            <html>
+              <script>{"subscriberCountText":"42 subscribers","viewCountText":"1,741 views"}</script>
+            </html>
+            """;
+        String rssXml = """
+            <feed xmlns:yt="http://www.youtube.com/xml/schemas/2015" xmlns:media="http://search.yahoo.com/mrss/">
+              <entry>
+                <yt:videoId>VID_A</yt:videoId>
+                <title>Guide Part 1</title>
+                <link rel="alternate" href="https://www.youtube.com/watch?v=VID_A"/>
+                <published>2026-12-09T10:00:00Z</published>
+                <media:group><media:community><media:statistics views="300"/></media:community></media:group>
+              </entry>
+            </feed>
+            """;
+        String watchWithComments = """
+            <html>
+              <script>{"title":{"runs":[{"text":"Comments"}]},"contextualInfo":{"runs":[{"text":"1.2K"}]}}</script>
+            </html>
+            """;
+
+        when(mockHttp.send(any(HttpRequest.class), any(HttpResponse.BodyHandler.class))).thenAnswer(inv -> {
+            HttpRequest req = inv.getArgument(0);
+            String uri = req.uri().toString();
+            HttpResponse<String> res = Mockito.mock(HttpResponse.class);
+            when(res.statusCode()).thenReturn(200);
+            if (uri.endsWith("/about")) {
+                when(res.body()).thenReturn(aboutHtml);
+            } else if (uri.endsWith("/@modern")) {
+                when(res.body()).thenReturn(modernChannelHtml);
+            } else if (uri.contains("channel_id=UC_MODERN_CHANNEL_123456")) {
+                when(res.body()).thenReturn(rssXml);
+            } else if (uri.contains("watch?v=VID_A")) {
+                when(res.body()).thenReturn(watchWithComments);
+            } else {
+                when(res.statusCode()).thenReturn(404);
+                when(res.body()).thenReturn("");
+            }
+            return res;
+        });
+
+        ChannelSnapshotDto snapshot = httpService.fetchChannelSnapshot("https://www.youtube.com/@modern");
+        assertThat(snapshot.subscriberText()).isEqualTo("42 subscribers");
+        assertThat(snapshot.channelTotalViews()).isEqualTo(1741L);
+        assertThat(snapshot.totalComments()).isEqualTo(1200L);
+        assertThat(snapshot.revenueSynced()).isFalse();
+        assertThat(YoutubeIngestionService.parseCompactNumber("3.4M views")).isEqualTo(3_400_000L);
+        assertThat(YoutubeIngestionService.parseCompactNumber("bad")).isZero();
+        assertThat(YoutubeIngestionService.extractCommentCountFromWatchHtml(
+            "\\x22text\\x22:\\x22Comments\\x22,\\x22contextualInfo\\x22:\\x7b\\x22runs\\x22:\\x5b\\x7b\\x22text\\x22:\\x227\\x22"
+        )).isEqualTo(7L);
     }
 }

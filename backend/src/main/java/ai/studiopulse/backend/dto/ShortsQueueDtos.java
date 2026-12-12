@@ -1,0 +1,82 @@
+package ai.studiopulse.backend.dto;
+
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Size;
+
+import java.time.Instant;
+import java.util.List;
+import java.util.UUID;
+
+public final class ShortsQueueDtos {
+
+    private ShortsQueueDtos() {}
+
+    public record CreateQueuedShortRequest(
+        @NotBlank @Size(max = 32) String sourceVideoId,
+        @Size(max = 240) String sourceVideoTitle,
+        @Size(max = 500) String sourceThumbnailUrl,
+        Integer sourceDurationSeconds,
+        @Size(max = 120) String tone,
+        String scheduledForIso,
+        Boolean autoCreated,
+        Boolean regenerate
+    ) {}
+
+    public record LongVideoSeed(
+        @NotBlank @Size(max = 32) String videoId,
+        @Size(max = 240) String title,
+        @Size(max = 500) String thumbnailUrl,
+        Integer durationSeconds
+    ) {}
+
+    public record SyncNewLongUploadsRequest(
+        List<LongVideoSeed> videos,
+        @Size(max = 120) String tone,
+        String scheduledForIso
+    ) {}
+
+    public record UpdateQueuedShortRequest(
+        @Size(max = 120) String shortTitle,
+        @Size(max = 240) String hookLine,
+        @Size(max = 48) String clipTimeRange,
+        @Size(max = 160) String onScreenText,
+        @Size(max = 260) String verticalCropNotes,
+        @Size(max = 2000) String shortsCaption,
+        @Size(max = 400) String hashtagsCsv,
+        @Size(max = 24) String status,
+        String scheduledForIso
+    ) {}
+
+    public record QueuedShortResponse(
+        UUID id,
+        UUID projectId,
+        String sourceVideoId,
+        String sourceVideoTitle,
+        String sourceVideoUrl,
+        String sourceThumbnailUrl,
+        int sourceDurationSeconds,
+        String clipTimeRange,
+        int clipDurationSeconds,
+        String shortTitle,
+        String hookLine,
+        String onScreenText,
+        String verticalCropNotes,
+        String shortsCaption,
+        List<String> hashtags,
+        int crispScore,
+        String scriptBeats,
+        String status,
+        Instant scheduledFor,
+        boolean autoCreated,
+        String publishedYoutubeVideoId,
+        String publishedYoutubeUrl,
+        Instant createdAt,
+        Instant updatedAt
+    ) {}
+
+    public record SyncNewLongUploadsResponse(
+        int createdCount,
+        int skippedExistingCount,
+        List<QueuedShortResponse> createdShorts
+    ) {}
+}

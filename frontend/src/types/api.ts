@@ -177,6 +177,10 @@ export interface ChannelSnapshotDto {
   totalWatchTimeHours?: number;
   avgViewDurationSeconds?: number;
   totalSubscribersGained?: number;
+  channelTotalViews?: number;
+  totalComments?: number;
+  estimatedRevenueUsd?: number;
+  revenueSynced?: boolean;
 }
 
 export interface ChannelAuditDto {
@@ -356,4 +360,39 @@ export interface GeneratedThumbnailImageResponse {
   generatorEngine: string;
   modelUsed: string;
   note: string;
+}
+
+export type QueuedShortStatus = "READY" | "SCHEDULED" | "POSTED";
+
+export interface QueuedShortResponse {
+  id: string;
+  projectId: string;
+  sourceVideoId: string;
+  sourceVideoTitle: string;
+  sourceVideoUrl: string;
+  sourceThumbnailUrl: string | null;
+  sourceDurationSeconds: number;
+  clipTimeRange: string;
+  clipDurationSeconds: number;
+  shortTitle: string;
+  hookLine: string;
+  onScreenText: string;
+  verticalCropNotes: string;
+  shortsCaption: string;
+  hashtags: string[];
+  crispScore: number;
+  scriptBeats: string | null;
+  status: QueuedShortStatus;
+  scheduledFor: string | null;
+  autoCreated: boolean;
+  publishedYoutubeVideoId: string | null;
+  publishedYoutubeUrl: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SyncNewLongUploadsResponse {
+  createdCount: number;
+  skippedExistingCount: number;
+  createdShorts: QueuedShortResponse[];
 }

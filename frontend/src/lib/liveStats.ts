@@ -1,0 +1,101 @@
+import type { ChannelSnapshotDto } from "../types/api";
+
+export interface LiveStatsSummary {
+  subscribersDisplay: string;
+  viewsCount: number | null;
+  viewsDisplay: string;
+  moneyEarnedUsd: number | null;
+  moneyEarnedDisplay: string;
+  moneySynced: boolean;
+  commentsCount: number | null;
+  commentsDisplay: string;
+}
+
+/** Formats a numeric subscriber string ("1500 subscribers") or public label ("1.25K subscribers"), or returns "—" when unavailable. */
+export function formatSubscriberDisplay(subscriberText?: string | null): string {
+  if (!subscriberText) return "—";
+  const cleaned = subscriberText.trim().replace(/\s*subscribers?$/i, "").trim();
+  if (!cleaned) return "—";
+  if (/^\d+$/.test(cleaned)) {
+    return Number(cleaned).toLocaleString("en-US");
+  }
+  return cleaned;
+}
+
+/** Formats an integer metric with comma grouping, or returns "—" when unavailable. */
+export function formatLiveCount(value: number | null | undefined): string {
+  if (value == null || !Number.isFinite(value) || value < 0) return "—";
+  return Math.round(value).toLocaleString("en-US");
+}
+
+/** Formats an actual USD amount cleanly, or returns "—" when revenue is not synced. */
+export function formatLiveCurrencyUsd(amount: number | null | undefined): string {
+  if (amount == null || !Number.isFinite(amount) || amount < 0) return "—";
+  return amount.toLocaleString("en-US", {
+    style: "currency",
+    currency: "USD",
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
+}
+
+/** Computes the four actual live metric blocks from a channel snapshot without dummy estimates. */
+export function computeLiveStatsSummary(snapshot: ChannelSnapshotDto | null): LiveStatsSummary {
+  if (!snapshot) {
+    return {
+      subscribersDisplay: "—",
+      viewsCount: null,
+      viewsDisplay: "—",
+      moneyEarnedUsd: null,
+      moneyEarnedDisplay: "—",
+      moneySynced: false,
+      commentsCount: null,
+      commentsDisplay: "—",
+    };
+  }
+
+  const videoViewsSum = (snapshot.videos ?? []).reduce(
+    (sum, video) => sum + (Number.isFinite(video.views) ? video.views : 0),
+    0
+  );
+  const viewsCandidate = Math.max(
+    snapshot.channelTotalViews ?? 0,
+    snapshot.totalViews ?? 0,
+    videoViewsSum
+  );
+  const hasViewsData =
+    (snapshot.channelTotalViews != null && snapshot.channelTotalViews >= 0) ||
+    (snapshot.videos ?? []).length > 0 ||
+    viewsCandidate > 0;
+  const viewsCount = hasViewsData ? viewsCandidate : null;
+
+  const videoCommentsSum = (snapshot.videos ?? []).reduce(
+    (sum, video) => sum + (video.commentsCount ?? 0),
+    0
+  );
+  const hasCommentsData =
+    snapshot.totalComments != null ||
+    Boolean(snapshot.oauthAnalyticsSynced) ||
+    videoCommentsSum > 0 ||
+    (snapshot.videos ?? []).length > 0;
+  const commentsCount = hasCommentsData
+    ? Math.max(snapshot.totalComments ?? 0, videoCommentsSum)
+    : null;
+
+  const moneySynced = Boolean(snapshot.revenueSynced);
+  const moneyEarnedUsd =
+    moneySynced && snapshot.estimatedRevenueUsd != null && Number.isFinite(snapshot.estimatedRevenueUsd)
+      ? Math.max(0, snapshot.estimatedRevenueUsd)
+      : null;
+
+  return {
+    subscribersDisplay: formatSubscriberDisplay(snapshot.subscriberText),
+    viewsCount,
+    viewsDisplay: formatLiveCount(viewsCount),
+    moneyEarnedUsd,
+    moneyEarnedDisplay: moneySynced ? formatLiveCurrencyUsd(moneyEarnedUsd) : "—",
+    moneySynced,
+    commentsCount,
+    commentsDisplay: formatLiveCount(commentsCount),
+  };
+}

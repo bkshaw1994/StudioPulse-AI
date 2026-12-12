@@ -31,8 +31,8 @@ spring:
         enabled: false
   servlet:
     multipart:
-      max-file-size: 25MB
-      max-request-size: 30MB
+      max-file-size: 100MB
+      max-request-size: 110MB
   jackson:
     serialization:
       write-dates-as-timestamps: false
