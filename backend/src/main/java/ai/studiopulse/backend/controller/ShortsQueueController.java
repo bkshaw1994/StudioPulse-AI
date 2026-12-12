@@ -11,6 +11,7 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import org.springframework.core.io.Resource;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -76,25 +77,62 @@ public class ShortsQueueController {
         return ResponseEntity.ok(shortsQueueService.updateQueuedShort(shortId, request, principal.getId()));
     }
 
+    @PostMapping("/{shortId}/cut")
+    @Operation(summary = "Automatically cut the real 9:16 MP4 Short clip from the source YouTube video")
+    public ResponseEntity<QueuedShortResponse> cutQueuedShortClip(
+        @PathVariable UUID shortId,
+        @AuthenticationPrincipal CustomUserDetails principal
+    ) {
+        return ResponseEntity.ok(shortsQueueService.cutClipNow(shortId, null, principal.getId()));
+    }
+
+    @PostMapping(value = "/{shortId}/cut", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    @Operation(summary = "Trim an uploaded long video file into a crisp 9:16 MP4 Short clip")
+    public ResponseEntity<QueuedShortResponse> cutQueuedShortClipFromUpload(
+        @PathVariable UUID shortId,
+        @RequestPart(value = "videoFile", required = false) MultipartFile videoFile,
+        @AuthenticationPrincipal CustomUserDetails principal
+    ) {
+        return ResponseEntity.ok(shortsQueueService.cutClipNow(shortId, videoFile, principal.getId()));
+    }
+
+    @GetMapping(value = "/{shortId}/clip.mp4", produces = "video/mp4")
+    @Operation(summary = "Stream or download the automatically cut 9:16 MP4 Short clip")
+    public ResponseEntity<Resource> downloadCutClip(
+        @PathVariable UUID shortId,
+        @AuthenticationPrincipal CustomUserDetails principal
+    ) {
+        Resource clip = shortsQueueService.loadCutClipResource(shortId, principal.getId());
+        return ResponseEntity.ok()
+            .contentType(MediaType.valueOf("video/mp4"))
+            .body(clip);
+    }
+
     @PostMapping(value = "/{shortId}/post-now", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
-    @Operation(summary = "Post a queued Short immediately (optionally uploading an MP4/MOV clip directly to YouTube)")
+    @Operation(summary = "Post a queued Short immediately (using auto-cut 9:16 MP4 or attached clip)")
     public ResponseEntity<QueuedShortResponse> postQueuedShortNow(
         @PathVariable UUID shortId,
         @RequestPart(value = "videoFile", required = false) MultipartFile videoFile,
+        @RequestParam(value = "useAutoCut", required = false, defaultValue = "false") boolean useAutoCut,
         @RequestParam(value = "privacyStatus", required = false, defaultValue = "public") String privacyStatus,
         @AuthenticationPrincipal CustomUserDetails principal
     ) {
-        return ResponseEntity.ok(shortsQueueService.postImmediately(shortId, videoFile, privacyStatus, principal.getId()));
+        return ResponseEntity.ok(
+            shortsQueueService.postImmediately(shortId, videoFile, useAutoCut, privacyStatus, principal.getId())
+        );
     }
 
     @PostMapping("/{shortId}/post-now")
     @Operation(summary = "Mark and post a queued Short immediately")
     public ResponseEntity<QueuedShortResponse> postQueuedShortNowImmediate(
         @PathVariable UUID shortId,
+        @RequestParam(value = "useAutoCut", required = false, defaultValue = "false") boolean useAutoCut,
         @RequestParam(value = "privacyStatus", required = false, defaultValue = "public") String privacyStatus,
         @AuthenticationPrincipal CustomUserDetails principal
     ) {
-        return ResponseEntity.ok(shortsQueueService.postImmediately(shortId, null, privacyStatus, principal.getId()));
+        return ResponseEntity.ok(
+            shortsQueueService.postImmediately(shortId, null, useAutoCut, privacyStatus, principal.getId())
+        );
     }
 
     @DeleteMapping("/{shortId}")

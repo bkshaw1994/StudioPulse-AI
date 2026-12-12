@@ -387,6 +387,10 @@ export interface QueuedShortResponse {
   autoCreated: boolean;
   publishedYoutubeVideoId: string | null;
   publishedYoutubeUrl: string | null;
+  cutClipStatus: "PENDING" | "CUTTING" | "READY" | "FAILED";
+  cutClipReady: boolean;
+  cutClipUrl: string | null;
+  cutClipError: string | null;
   createdAt: string;
   updatedAt: string;
 }

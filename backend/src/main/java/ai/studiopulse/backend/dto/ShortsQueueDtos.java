@@ -70,6 +70,10 @@ public final class ShortsQueueDtos {
         boolean autoCreated,
         String publishedYoutubeVideoId,
         String publishedYoutubeUrl,
+        String cutClipStatus,
+        boolean cutClipReady,
+        String cutClipUrl,
+        String cutClipError,
         Instant createdAt,
         Instant updatedAt
     ) {}

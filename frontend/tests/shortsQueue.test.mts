@@ -51,6 +51,10 @@ function makeQueued(id: string, sourceVideoId: string, scheduledFor: string | nu
     autoCreated: true,
     publishedYoutubeVideoId: null,
     publishedYoutubeUrl: null,
+    cutClipStatus: "READY",
+    cutClipReady: true,
+    cutClipUrl: `/api/shorts-queue/${id}/clip.mp4`,
+    cutClipError: null,
     createdAt: "2026-12-10T10:00:00Z",
     updatedAt: "2026-12-10T10:00:00Z",
   };

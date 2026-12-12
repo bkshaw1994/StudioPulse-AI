@@ -1,0 +1,168 @@
+package ai.studiopulse.backend.service;
+
+import ai.studiopulse.backend.exception.BadRequestException;
+import ai.studiopulse.backend.service.VideoCutService.CommandResult;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.UUID;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+class VideoCutServiceTest {
+
+    @TempDir
+    Path tempDir;
+
+    @Test
+    void parsesTimeWindowsAndCutsYoutubeSectionToVerticalShort() throws Exception {
+        var win = VideoCutService.parseTimeWindow("02:10 - 02:42");
+        assertThat(win.startSeconds()).isEqualTo(130);
+        assertThat(win.endSeconds()).isEqualTo(162);
+        assertThat(win.durationSeconds()).isEqualTo(32);
+
+        var clamped = VideoCutService.parseTimeWindow("01:00 - 03:30");
+        assertThat(clamped.durationSeconds()).isEqualTo(58);
+
+        var invalid = VideoCutService.parseTimeWindow("bad");
+        assertThat(invalid.startSeconds()).isZero();
+        assertThat(invalid.endSeconds()).isEqualTo(30);
+
+        UUID shortId = UUID.randomUUID();
+        VideoCutService service = new VideoCutService(
+            tempDir,
+            (cmd, timeout) -> {
+                String joined = String.join(" ", cmd);
+                if (joined.contains("yt-dlp")) {
+                    Files.write(tempDir.resolve(shortId + "_src.mp4"), new byte[] {1, 2, 3});
+                    return new CommandResult(0, "downloaded");
+                }
+                Files.write(tempDir.resolve(shortId + ".mp4"), new byte[] {9, 8, 7, 6});
+                return new CommandResult(0, "encoded");
+            },
+            "/usr/bin/ffmpeg",
+            "/usr/bin/yt-dlp"
+        );
+
+        Path output = service.cutYoutubeClipToShort(shortId, "CoHMn6F2cQk", "02:10 - 02:42", "CLUTCH PARRY!");
+        assertThat(Files.exists(output)).isTrue();
+        assertThat(Files.exists(tempDir.resolve(shortId + "_src.mp4"))).isFalse();
+
+        service.deleteClipIfExists(output.toString());
+        assertThat(Files.exists(output)).isFalse();
+    }
+
+    @Test
+    void trimsUploadedSourceVideoAndHandlesValidationErrors() throws Exception {
+        UUID shortId = UUID.randomUUID();
+        VideoCutService service = new VideoCutService(
+            tempDir,
+            (cmd, timeout) -> {
+                if (String.join(" ", cmd).contains("drawtext")) {
+                    return new CommandResult(1, "font fail");
+                }
+                Files.write(tempDir.resolve(shortId + ".mp4"), new byte[] {4, 5, 6});
+                return new CommandResult(0, "ok");
+            },
+            "/usr/bin/ffmpeg",
+            "/usr/bin/yt-dlp"
+        );
+
+        Path output = service.cutUploadedSourceToShort(shortId, new byte[] {1, 2, 3, 4}, "00:15 - 00:45", "TEST");
+        assertThat(Files.exists(output)).isTrue();
+
+        assertThatThrownBy(() -> service.cutYoutubeClipToShort(shortId, "bad!", "00:00 - 00:30", "X"))
+            .isInstanceOf(BadRequestException.class);
+        assertThatThrownBy(() -> service.cutUploadedSourceToShort(shortId, new byte[0], "00:00 - 00:30", "X"))
+            .isInstanceOf(BadRequestException.class);
+    }
+
+    @Test
+    void exercisesBinaryDiscoveryErrorPathsAndProcessExecution() {
+        VideoCutService discovery = new VideoCutService();
+        assertThat(discovery.resolveFfmpegExecutable()).isPresent();
+        assertThat(discovery.resolveYtDlpExecutable()).isPresent();
+
+        UUID shortId = UUID.randomUUID();
+        VideoCutService failingDl = new VideoCutService(
+            tempDir,
+            (cmd, timeout) -> new CommandResult(1, "network blocked"),
+            "/usr/bin/ffmpeg",
+            "/usr/bin/yt-dlp"
+        );
+        assertThatThrownBy(() -> failingDl.cutYoutubeClipToShort(shortId, "CoHMn6F2cQk", "00:10 - 00:30", "A:B'C%"))
+            .isInstanceOf(IllegalStateException.class)
+            .hasMessageContaining("yt-dlp");
+
+        VideoCutService failingEncode = new VideoCutService(
+            tempDir,
+            (cmd, timeout) -> new CommandResult(1, "ffmpeg error"),
+            "/usr/bin/ffmpeg",
+            "/usr/bin/yt-dlp"
+        );
+        assertThatThrownBy(() -> failingEncode.cutUploadedSourceToShort(shortId, new byte[] {1, 2, 3}, "00:10 - 00:30", "HOOK"))
+            .isInstanceOf(IllegalStateException.class);
+    }
+
+    @Test
+    void runsRealProcessRunnerWithDrawtextFallbackAndDefaultResolvers(@TempDir Path tempDir) throws Exception {
+        VideoCutService defaultSvc = new VideoCutService();
+        assertThat(defaultSvc.resolveFfmpegExecutable()).isPresent();
+        assertThat(defaultSvc.resolveYtDlpExecutable()).isPresent();
+
+        Path fakeYtDlp = tempDir.resolve("fake-ytdlp.sh");
+        Files.writeString(
+            fakeYtDlp,
+            "#!/bin/sh\n"
+                + "OUT=\"\"\n"
+                + "while [ $# -gt 0 ]; do\n"
+                + "  if [ \"$1\" = \"-o\" ]; then OUT=\"$2\"; shift 2; continue; fi\n"
+                + "  shift\n"
+                + "done\n"
+                + "OUT=$(printf '%s' \"$OUT\" | sed 's/%(ext)s/mp4/')\n"
+                + "printf 'src' > \"$OUT\"\n"
+                + "exit 0\n"
+        );
+        fakeYtDlp.toFile().setExecutable(true);
+
+        Path fakeFfmpeg = tempDir.resolve("fake-ffmpeg.sh");
+        Files.writeString(
+            fakeFfmpeg,
+            "#!/bin/sh\n"
+                + "ARGS=\"$*\"\n"
+                + "OUT=\"\"\n"
+                + "for a in \"$@\"; do OUT=\"$a\"; done\n"
+                + "case \"$ARGS\" in\n"
+                + "  *drawtext*) echo 'font failed'; exit 1 ;;\n"
+                + "  *) printf 'mp4bytes' > \"$OUT\"; exit 0 ;;\n"
+                + "esac\n"
+        );
+        fakeFfmpeg.toFile().setExecutable(true);
+
+        VideoCutService procSvc = new VideoCutService(
+            tempDir,
+            VideoCutService::executeProcess,
+            fakeFfmpeg.toString(),
+            fakeYtDlp.toString()
+        );
+        UUID shortId = UUID.randomUUID();
+        Path clipped = procSvc.cutYoutubeClipToShort(shortId, "vid12345678", "00:12 - 00:32", "LOOK: 100% WIN\\NOW");
+        assertThat(Files.exists(clipped)).isTrue();
+        assertThat(Files.readString(clipped)).isEqualTo("mp4bytes");
+
+        // Local upload should also cleanly fall back when drawtext pass fails
+        UUID uploadId = UUID.randomUUID();
+        Path uploadedClip = procSvc.cutUploadedSourceToShort(uploadId, new byte[] {9, 8, 7}, "00:05 - 00:20", "BOSS TIP");
+        assertThat(Files.exists(uploadedClip)).isTrue();
+
+        // Empty bytes and invalid path cleanup
+        assertThatThrownBy(() -> procSvc.cutUploadedSourceToShort(uploadId, new byte[0], "00:05 - 00:20", "HOOK"))
+            .isInstanceOf(BadRequestException.class);
+        procSvc.deleteClipIfExists(null);
+        procSvc.deleteClipIfExists(clipped.toString());
+        assertThat(Files.exists(clipped)).isFalse();
+    }
+}

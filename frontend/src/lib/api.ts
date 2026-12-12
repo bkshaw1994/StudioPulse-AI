@@ -689,10 +689,15 @@ export const api = {
 
   postQueuedShortNow: async (
     shortId: string,
-    options: { videoFile?: File | null; privacyStatus?: "public" | "unlisted" | "private" } = {}
+    options: {
+      videoFile?: File | null;
+      useAutoCut?: boolean;
+      privacyStatus?: "public" | "unlisted" | "private";
+    } = {}
   ): Promise<QueuedShortResponse> => {
     const form = new FormData();
     form.append("privacyStatus", options.privacyStatus ?? "public");
+    form.append("useAutoCut", options.useAutoCut ? "true" : "false");
     if (options.videoFile) {
       form.append("videoFile", options.videoFile);
     }
@@ -705,5 +710,39 @@ export const api = {
       throw await parseErrorResponse(response);
     }
     return (await response.json()) as QueuedShortResponse;
+  },
+
+  cutQueuedShortNow: async (
+    shortId: string,
+    sourceFile?: File | null
+  ): Promise<QueuedShortResponse> => {
+    if (sourceFile) {
+      const form = new FormData();
+      form.append("videoFile", sourceFile);
+      const response = await fetchWithAuth(
+        `${API_BASE_URL}/api/shorts-queue/${encodeURIComponent(shortId)}/cut`,
+        { method: "POST", body: form },
+        true
+      );
+      if (!response.ok) {
+        throw await parseErrorResponse(response);
+      }
+      return (await response.json()) as QueuedShortResponse;
+    }
+    return request<QueuedShortResponse>(`/api/shorts-queue/${encodeURIComponent(shortId)}/cut`, {
+      method: "POST",
+    });
+  },
+
+  fetchCutShortClipBlob: async (shortId: string): Promise<Blob> => {
+    const response = await fetchWithAuth(
+      `${API_BASE_URL}/api/shorts-queue/${encodeURIComponent(shortId)}/clip.mp4`,
+      { method: "GET" },
+      true
+    );
+    if (!response.ok) {
+      throw await parseErrorResponse(response);
+    }
+    return response.blob();
   },
 };

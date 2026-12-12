@@ -23,9 +23,12 @@ import ai.studiopulse.backend.service.SettingsService.ResolvedApiKey;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.mockito.Mockito;
 
 import java.math.BigDecimal;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
@@ -77,6 +80,7 @@ class ShortsQueueServiceTest {
         });
         when(repository.findAllByUserIdOrderByCreatedAtDesc(userId))
             .thenAnswer(inv -> db.values().stream().toList());
+        when(repository.findById(any(UUID.class))).thenAnswer(inv -> Optional.ofNullable(db.get(inv.getArgument(0))));
         when(repository.findByIdAndUserId(any(UUID.class), any(UUID.class))).thenAnswer(inv -> {
             QueuedShort qs = db.get(inv.getArgument(0));
             return (qs != null && inv.getArgument(1).equals(qs.getUserId())) ? Optional.of(qs) : Optional.empty();
@@ -375,17 +379,134 @@ class ShortsQueueServiceTest {
         );
 
         // 1. Immediate post without binary clip marks status POSTED immediately
-        QueuedShortResponse postedManual = controller.postQueuedShortNowImmediate(queued.id(), "public", principal).getBody();
+        QueuedShortResponse postedManual = controller.postQueuedShortNowImmediate(queued.id(), false, "public", principal).getBody();
         assertThat(postedManual).isNotNull();
         assertThat(postedManual.status()).isEqualTo("POSTED");
         assertThat(postedManual.publishedYoutubeVideoId()).isNull();
 
         // 2. Direct MP4 upload marks POSTED and saves live YouTube Shorts URL
         MockMultipartFile mp4 = new MockMultipartFile("videoFile", "short.mp4", "video/mp4", new byte[] {1, 2, 3, 4});
-        QueuedShortResponse postedDirect = controller.postQueuedShortNow(queued.id(), mp4, "unlisted", principal).getBody();
+        QueuedShortResponse postedDirect = controller.postQueuedShortNow(queued.id(), mp4, false, "unlisted", principal).getBody();
         assertThat(postedDirect).isNotNull();
         assertThat(postedDirect.status()).isEqualTo("POSTED");
         assertThat(postedDirect.publishedYoutubeVideoId()).isEqualTo("NEW_SHORT_99");
         assertThat(postedDirect.publishedYoutubeUrl()).isEqualTo("https://www.youtube.com/shorts/NEW_SHORT_99");
+    }
+
+    @Test
+    void automaticallyCuts9x16ClipServesResourceAndPublishesAutoCutShort(@TempDir Path tempDir) throws Exception {
+        YoutubePublishService publishService = Mockito.mock(YoutubePublishService.class);
+        when(settingsService.resolveKeyForExecution(userId, false))
+            .thenThrow(new BadRequestException("No Gemini key"));
+        when(youtubeIngestionService.fetchVideoDetails(any(String.class), any()))
+            .thenThrow(new RuntimeException("Offline HTML"));
+        when(publishService.uploadShortVideo(
+            any(UUID.class), any(String.class), any(String.class), any(), any(String.class), any(byte[].class), any()
+        )).thenReturn(new UploadedYoutubeVideoResult(
+            "AUTOCUT_SHORT_1",
+            "https://www.youtube.com/shorts/AUTOCUT_SHORT_1",
+            "https://studio.youtube.com/video/AUTOCUT_SHORT_1/edit"
+        ));
+
+        VideoCutService cutService = new VideoCutService(
+            tempDir,
+            (cmd, timeout) -> {
+                String joined = String.join(" ", cmd);
+                UUID foundId = db.keySet().iterator().next();
+                if (joined.contains("yt-dlp")) {
+                    Files.write(tempDir.resolve(foundId + "_src.mp4"), new byte[] {1, 2, 3});
+                    return new VideoCutService.CommandResult(0, "ok");
+                }
+                Files.write(tempDir.resolve(foundId + ".mp4"), new byte[] {7, 8, 9, 10});
+                return new VideoCutService.CommandResult(0, "encoded");
+            },
+            "/usr/bin/ffmpeg",
+            "/usr/bin/yt-dlp"
+        );
+
+        ShortsQueueService service = new ShortsQueueService(
+            repository, projectService, settingsService, youtubeIngestionService, publishService, cutService, appProperties, objectMapper, null
+        );
+        ShortsQueueController controller = new ShortsQueueController(service);
+        CustomUserDetails principal = new CustomUserDetails(
+            User.builder().id(userId).email("u@studiopulse.ai").passwordHash("x").fullName("U").build()
+        );
+
+        QueuedShortResponse created = service.createFromLongVideo(
+            new CreateQueuedShortRequest("LongVid99887", "Boss Guide", null, 360, null, null, false, false),
+            userId
+        );
+        QueuedShortResponse cut = controller.cutQueuedShortClip(created.id(), principal).getBody();
+        assertThat(cut).isNotNull();
+        assertThat(cut.cutClipReady()).isTrue();
+        assertThat(cut.cutClipStatus()).isEqualTo("READY");
+        assertThat(cut.cutClipUrl()).contains("/clip.mp4");
+
+        var downloaded = controller.downloadCutClip(created.id(), principal);
+        assertThat(downloaded.getBody()).isNotNull();
+        assertThat(downloaded.getBody().contentLength()).isEqualTo(4L);
+
+        QueuedShortResponse published = controller.postQueuedShortNowImmediate(created.id(), true, "public", principal).getBody();
+        assertThat(published).isNotNull();
+        assertThat(published.publishedYoutubeVideoId()).isEqualTo("AUTOCUT_SHORT_1");
+        assertThat(published.status()).isEqualTo("POSTED");
+
+        // Also test local file trim cut endpoint
+        MockMultipartFile longFile = new MockMultipartFile("videoFile", "long.mp4", "video/mp4", new byte[] {5, 4, 3, 2});
+        QueuedShortResponse localTrim = controller.cutQueuedShortClipFromUpload(created.id(), longFile, principal).getBody();
+        assertThat(localTrim).isNotNull();
+        assertThat(localTrim.cutClipReady()).isTrue();
+
+        // Missing file / failed cut error handling
+        Files.deleteIfExists(tempDir.resolve(created.id() + ".mp4"));
+        assertThatThrownBy(() -> service.loadCutClipResource(created.id(), userId))
+            .isInstanceOf(ResourceNotFoundException.class);
+        assertThatThrownBy(() -> service.postImmediately(created.id(), null, true, "public", userId))
+            .isInstanceOf(BadRequestException.class);
+
+        VideoCutService brokenCut = new VideoCutService(
+            tempDir,
+            (cmd, timeout) -> new VideoCutService.CommandResult(1, "failed"),
+            "/usr/bin/ffmpeg",
+            "/usr/bin/yt-dlp"
+        );
+        ShortsQueueService failingCutSvc = new ShortsQueueService(
+            repository, projectService, settingsService, youtubeIngestionService, publishService, brokenCut, appProperties, objectMapper, null
+        );
+        assertThatThrownBy(() -> failingCutSvc.cutClipNow(created.id(), null, userId))
+            .isInstanceOf(IllegalStateException.class);
+
+        // Async auto-cut afterCommit path (both success and failure)
+        db.clear();
+        QueuedShortResponse asyncRes;
+        org.springframework.transaction.support.TransactionSynchronizationManager.initSynchronization();
+        try {
+            asyncRes = service.createFromLongVideo(
+                new CreateQueuedShortRequest("LongVidAsync1", "Async Guide", null, 360, null, null, false, true),
+                userId
+            );
+            for (var sync : org.springframework.transaction.support.TransactionSynchronizationManager.getSynchronizations()) {
+                sync.afterCommit();
+            }
+        } finally {
+            org.springframework.transaction.support.TransactionSynchronizationManager.clearSynchronization();
+        }
+        for (int i = 0; i < 40 && !"READY".equals(db.get(asyncRes.id()).getCutClipStatus()); i++) {
+            Thread.sleep(50);
+        }
+        assertThat(db.get(asyncRes.id()).getCutClipStatus()).isEqualTo("READY");
+
+        db.clear();
+        QueuedShortResponse failRes = failingCutSvc.createFromLongVideo(
+            new CreateQueuedShortRequest("LongVidFail1", "Fail Guide", null, 360, null, null, false, true),
+            userId
+        );
+        for (int i = 0; i < 40 && !"FAILED".equals(db.get(failRes.id()).getCutClipStatus()); i++) {
+            Thread.sleep(50);
+        }
+        assertThat(db.get(failRes.id()).getCutClipStatus()).isEqualTo("FAILED");
+        assertThat(db.get(failRes.id()).getCutClipError()).isNotBlank();
+
+        service.shutdownClients();
     }
 }

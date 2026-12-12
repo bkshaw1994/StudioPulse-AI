@@ -28,11 +28,17 @@ import com.google.genai.types.Type;
 import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.core.io.FileSystemResource;
+import org.springframework.core.io.Resource;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
@@ -44,7 +50,10 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -63,10 +72,12 @@ public class ShortsQueueService {
     private final SettingsService settingsService;
     private final YoutubeIngestionService youtubeIngestionService;
     private final YoutubePublishService youtubePublishService;
+    private final VideoCutService videoCutService;
     private final AppProperties appProperties;
     private final ObjectMapper objectMapper;
     private final ShortDraftCaller shortDraftCaller;
     private final Map<String, Client> clientCache = new ConcurrentHashMap<>();
+    private final ExecutorService cutExecutor = Executors.newVirtualThreadPerTaskExecutor();
 
     public interface ShortDraftCaller {
         String generateShortDraftJson(String apiKey, String model, String prompt, GenerateContentConfig config);
@@ -92,10 +103,11 @@ public class ShortsQueueService {
         SettingsService settingsService,
         YoutubeIngestionService youtubeIngestionService,
         YoutubePublishService youtubePublishService,
+        VideoCutService videoCutService,
         AppProperties appProperties,
         ObjectMapper objectMapper
     ) {
-        this(queuedShortRepository, projectService, settingsService, youtubeIngestionService, youtubePublishService, appProperties, objectMapper, null);
+        this(queuedShortRepository, projectService, settingsService, youtubeIngestionService, youtubePublishService, videoCutService, appProperties, objectMapper, null);
     }
 
     ShortsQueueService(
@@ -107,7 +119,7 @@ public class ShortsQueueService {
         ObjectMapper objectMapper,
         ShortDraftCaller customCaller
     ) {
-        this(queuedShortRepository, projectService, settingsService, youtubeIngestionService, null, appProperties, objectMapper, customCaller);
+        this(queuedShortRepository, projectService, settingsService, youtubeIngestionService, null, null, appProperties, objectMapper, customCaller);
     }
 
     ShortsQueueService(
@@ -120,11 +132,26 @@ public class ShortsQueueService {
         ObjectMapper objectMapper,
         ShortDraftCaller customCaller
     ) {
+        this(queuedShortRepository, projectService, settingsService, youtubeIngestionService, youtubePublishService, null, appProperties, objectMapper, customCaller);
+    }
+
+    ShortsQueueService(
+        QueuedShortRepository queuedShortRepository,
+        ProjectService projectService,
+        SettingsService settingsService,
+        YoutubeIngestionService youtubeIngestionService,
+        YoutubePublishService youtubePublishService,
+        VideoCutService videoCutService,
+        AppProperties appProperties,
+        ObjectMapper objectMapper,
+        ShortDraftCaller customCaller
+    ) {
         this.queuedShortRepository = queuedShortRepository;
         this.projectService = projectService;
         this.settingsService = settingsService;
         this.youtubeIngestionService = youtubeIngestionService;
         this.youtubePublishService = youtubePublishService;
+        this.videoCutService = videoCutService;
         this.appProperties = appProperties;
         this.objectMapper = objectMapper;
         this.shortDraftCaller = customCaller != null ? customCaller : this::callGeminiShortDraft;
@@ -132,6 +159,7 @@ public class ShortsQueueService {
 
     @PreDestroy
     public void shutdownClients() {
+        cutExecutor.shutdownNow();
         clientCache.values().forEach(client -> {
             try {
                 client.close();
@@ -200,8 +228,16 @@ public class ShortsQueueService {
         entity.setStatus("SCHEDULED");
         entity.setScheduledFor(scheduledFor);
         entity.setAutoCreated(Boolean.TRUE.equals(request.autoCreated()));
+        if (videoCutService != null) {
+            entity.setCutClipStatus("CUTTING");
+            entity.setCutClipError(null);
+        } else {
+            entity.setCutClipStatus("PENDING");
+        }
 
-        return toResponse(queuedShortRepository.save(entity));
+        QueuedShort saved = queuedShortRepository.save(entity);
+        scheduleAsyncVideoCut(saved);
+        return toResponse(saved);
     }
 
     @Transactional
@@ -306,28 +342,113 @@ public class ShortsQueueService {
     public void deleteQueuedShort(UUID shortId, UUID userId) {
         QueuedShort entity = queuedShortRepository.findByIdAndUserId(shortId, userId)
             .orElseThrow(() -> new ResourceNotFoundException("Queued Short not found"));
+        if (videoCutService != null) {
+            videoCutService.deleteClipIfExists(entity.getCutClipPath());
+        }
         queuedShortRepository.delete(entity);
     }
 
     @Transactional
+    public QueuedShortResponse cutClipNow(UUID shortId, MultipartFile sourceFile, UUID userId) {
+        if (videoCutService == null) {
+            throw new BadRequestException("Automatic video cutting service is unavailable");
+        }
+        QueuedShort entity = queuedShortRepository.findByIdAndUserId(shortId, userId)
+            .orElseThrow(() -> new ResourceNotFoundException("Queued Short not found"));
+
+        entity.setCutClipStatus("CUTTING");
+        entity.setCutClipError(null);
+        queuedShortRepository.save(entity);
+
+        try {
+            Path cutPath;
+            if (sourceFile != null && !sourceFile.isEmpty()) {
+                cutPath = videoCutService.cutUploadedSourceToShort(
+                    entity.getId(),
+                    sourceFile.getBytes(),
+                    entity.getClipTimeRange(),
+                    entity.getOnScreenText()
+                );
+            } else {
+                cutPath = videoCutService.cutYoutubeClipToShort(
+                    entity.getId(),
+                    entity.getSourceVideoId(),
+                    entity.getClipTimeRange(),
+                    entity.getOnScreenText()
+                );
+            }
+            entity.setCutClipStatus("READY");
+            entity.setCutClipPath(cutPath.toString());
+            entity.setCutClipError(null);
+            return toResponse(queuedShortRepository.save(entity));
+        } catch (Exception ex) {
+            entity.setCutClipStatus("FAILED");
+            entity.setCutClipError(truncate(ex.getMessage(), 480));
+            queuedShortRepository.save(entity);
+            throw ex instanceof RuntimeException re ? re : new BadRequestException("Video cut failed: " + ex.getMessage());
+        }
+    }
+
+    @Transactional(readOnly = true)
+    public Resource loadCutClipResource(UUID shortId, UUID userId) {
+        QueuedShort entity = queuedShortRepository.findByIdAndUserId(shortId, userId)
+            .orElseThrow(() -> new ResourceNotFoundException("Queued Short not found"));
+        if (!hasText(entity.getCutClipPath())) {
+            throw new ResourceNotFoundException("Cut video clip is not ready yet");
+        }
+        Path p = Path.of(entity.getCutClipPath());
+        if (!Files.isRegularFile(p)) {
+            throw new ResourceNotFoundException("Cut video clip file was not found on disk");
+        }
+        return new FileSystemResource(p);
+    }
+
     public QueuedShortResponse postImmediately(
         UUID shortId,
         MultipartFile videoFile,
         String privacyStatus,
         UUID userId
     ) {
+        return postImmediately(shortId, videoFile, false, privacyStatus, userId);
+    }
+
+    @Transactional
+    public QueuedShortResponse postImmediately(
+        UUID shortId,
+        MultipartFile videoFile,
+        boolean useAutoCut,
+        String privacyStatus,
+        UUID userId
+    ) {
         QueuedShort entity = queuedShortRepository.findByIdAndUserId(shortId, userId)
             .orElseThrow(() -> new ResourceNotFoundException("Queued Short not found"));
 
+        byte[] clipBytes = null;
+        String clipMime = "video/mp4";
+
         if (videoFile != null && !videoFile.isEmpty()) {
-            if (youtubePublishService == null) {
-                throw new BadRequestException("YouTube publish service is unavailable");
-            }
-            byte[] bytes;
             try {
-                bytes = videoFile.getBytes();
+                clipBytes = videoFile.getBytes();
+                if (hasText(videoFile.getContentType())) {
+                    clipMime = videoFile.getContentType();
+                }
             } catch (IOException ex) {
                 throw new BadRequestException("Unable to read uploaded video clip: " + ex.getMessage());
+            }
+        } else if (useAutoCut) {
+            if (!hasText(entity.getCutClipPath()) || !Files.isRegularFile(Path.of(entity.getCutClipPath()))) {
+                throw new BadRequestException("Auto-cut 9:16 video clip is not ready yet. Click Cut Video Now first.");
+            }
+            try {
+                clipBytes = Files.readAllBytes(Path.of(entity.getCutClipPath()));
+            } catch (IOException ex) {
+                throw new BadRequestException("Unable to read cut video clip: " + ex.getMessage());
+            }
+        }
+
+        if (clipBytes != null && clipBytes.length > 0) {
+            if (youtubePublishService == null) {
+                throw new BadRequestException("YouTube publish service is unavailable");
             }
             List<String> hashtags = hasText(entity.getHashtagsCsv())
                 ? Arrays.stream(entity.getHashtagsCsv().split(",")).map(String::trim).filter(s -> !s.isBlank()).toList()
@@ -339,8 +460,8 @@ public class ShortsQueueService {
                 entity.getShortsCaption(),
                 hashtags,
                 privacyStatus,
-                bytes,
-                videoFile.getContentType()
+                clipBytes,
+                clipMime
             );
             entity.setPublishedYoutubeVideoId(uploaded.videoId());
             entity.setPublishedYoutubeUrl(uploaded.shortsUrl());
@@ -349,6 +470,46 @@ public class ShortsQueueService {
         entity.setStatus("POSTED");
         entity.setScheduledFor(Instant.now());
         return toResponse(queuedShortRepository.save(entity));
+    }
+
+    private void scheduleAsyncVideoCut(QueuedShort saved) {
+        if (videoCutService == null || saved.getId() == null) {
+            return;
+        }
+        UUID id = saved.getId();
+        String sourceVideoId = saved.getSourceVideoId();
+        String clipRange = saved.getClipTimeRange();
+        String overlayText = saved.getOnScreenText();
+
+        Runnable task = () -> CompletableFuture.runAsync(() -> {
+            try {
+                Path cutPath = videoCutService.cutYoutubeClipToShort(id, sourceVideoId, clipRange, overlayText);
+                queuedShortRepository.findById(id).ifPresent(row -> {
+                    row.setCutClipStatus("READY");
+                    row.setCutClipPath(cutPath.toString());
+                    row.setCutClipError(null);
+                    queuedShortRepository.save(row);
+                });
+            } catch (Exception ex) {
+                log.warn("Background Short video cut failed for {}: {}", id, ex.getMessage());
+                queuedShortRepository.findById(id).ifPresent(row -> {
+                    row.setCutClipStatus("FAILED");
+                    row.setCutClipError(truncate(ex.getMessage(), 480));
+                    queuedShortRepository.save(row);
+                });
+            }
+        }, cutExecutor);
+
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    task.run();
+                }
+            });
+        } else {
+            task.run();
+        }
     }
 
     private ShortDraftPayload generateCrispShortDraft(UUID userId, ChannelVideoDto video, String tone) {
@@ -532,6 +693,10 @@ public class ShortsQueueService {
                 .toList()
             : List.of("shorts");
 
+        boolean clipReady = "READY".equals(entity.getCutClipStatus())
+            && hasText(entity.getCutClipPath())
+            && Files.isRegularFile(Path.of(entity.getCutClipPath()));
+
         return new QueuedShortResponse(
             entity.getId(),
             entity.getProjectId(),
@@ -555,6 +720,10 @@ public class ShortsQueueService {
             Boolean.TRUE.equals(entity.getAutoCreated()),
             entity.getPublishedYoutubeVideoId(),
             entity.getPublishedYoutubeUrl(),
+            hasText(entity.getCutClipStatus()) ? entity.getCutClipStatus() : "PENDING",
+            clipReady,
+            clipReady ? "/api/shorts-queue/" + entity.getId() + "/clip.mp4" : null,
+            entity.getCutClipError(),
             entity.getCreatedAt(),
             entity.getUpdatedAt()
         );

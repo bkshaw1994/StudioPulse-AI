@@ -6,6 +6,7 @@ import {
   Calendar,
   CheckCircle2,
   Clock,
+  Download,
   ExternalLink,
   Eye,
   Film,
@@ -67,11 +68,14 @@ export default function ShortsQueuePage() {
   const [postPrivacy, setPostPrivacy] = useState<"public" | "unlisted" | "private">("public");
   const [postFile, setPostFile] = useState<File | null>(null);
   const [postingId, setPostingId] = useState<string | null>(null);
+  const [cuttingId, setCuttingId] = useState<string | null>(null);
   const [previewShort, setPreviewShort] = useState<QueuedShortResponse | null>(null);
   const [previewReplayKey, setPreviewReplayKey] = useState(0);
   const [showSafeZone, setShowSafeZone] = useState(true);
   const [showOverlayText, setShowOverlayText] = useState(true);
   const [localVideoUrl, setLocalVideoUrl] = useState<string | null>(null);
+  const [autoCutBlobUrl, setAutoCutBlobUrl] = useState<string | null>(null);
+  const [loadingClipBlob, setLoadingClipBlob] = useState(false);
   const [statusFilter, setStatusFilter] = useState<"ALL" | QueuedShortStatus>("ALL");
   const [longSearch, setLongSearch] = useState("");
   const [longPage, setLongPage] = useState(1);
@@ -91,6 +95,56 @@ export default function ShortsQueuePage() {
     setLocalVideoUrl(url);
     return () => URL.revokeObjectURL(url);
   }, [postFile]);
+
+  // Poll automatically while any Short clip is being cut into 9:16 MP4 on the server
+  const hasCuttingClips = useMemo(
+    () => queuedShorts.some((item) => item.cutClipStatus === "CUTTING"),
+    [queuedShorts]
+  );
+
+  useEffect(() => {
+    if (!hasCuttingClips) return;
+    const timer = window.setInterval(() => {
+      void api
+        .listQueuedShorts()
+        .then((items) => {
+          setQueuedShorts(items);
+          setPreviewShort((cur) => (cur ? items.find((i) => i.id === cur.id) ?? cur : null));
+        })
+        .catch(() => {
+          // keep current list on transient poll error
+        });
+    }, 4000);
+    return () => window.clearInterval(timer);
+  }, [hasCuttingClips]);
+
+  // Load authenticated 9:16 MP4 blob when previewing a Short with a ready cut clip
+  useEffect(() => {
+    if (!previewShort?.cutClipReady || localVideoUrl) {
+      setAutoCutBlobUrl(null);
+      return;
+    }
+    let active = true;
+    let objectUrl: string | null = null;
+    setLoadingClipBlob(true);
+    void api
+      .fetchCutShortClipBlob(previewShort.id)
+      .then((blob) => {
+        if (!active) return;
+        objectUrl = URL.createObjectURL(blob);
+        setAutoCutBlobUrl(objectUrl);
+      })
+      .catch(() => {
+        if (active) setAutoCutBlobUrl(null);
+      })
+      .finally(() => {
+        if (active) setLoadingClipBlob(false);
+      });
+    return () => {
+      active = false;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [previewShort?.id, previewShort?.cutClipReady, localVideoUrl]);
 
   useEffect(() => {
     try {
@@ -286,19 +340,56 @@ export default function ShortsQueuePage() {
     }
   };
 
-  const handlePostNow = async (item: QueuedShortResponse, withFile: boolean) => {
+  const handleCutClipNow = async (item: QueuedShortResponse, sourceFile?: File | null) => {
+    setLocalError(null);
+    setNotice(null);
+    setCuttingId(item.id);
+    try {
+      const updated = await api.cutQueuedShortNow(item.id, sourceFile);
+      setQueuedShorts((prev) => prev.map((s) => (s.id === item.id ? updated : s)));
+      if (previewShort?.id === item.id) {
+        setPreviewShort(updated);
+      }
+      setNotice(`Cut 9:16 vertical MP4 Short ready for "${updated.shortTitle}" (${updated.clipTimeRange}).`);
+    } catch (err) {
+      setLocalError(err instanceof Error ? err.message : "Failed to cut 9:16 MP4 Short");
+    } finally {
+      setCuttingId(null);
+    }
+  };
+
+  const handleDownloadCutClip = async (item: QueuedShortResponse) => {
+    setLocalError(null);
+    try {
+      const blob = await api.fetchCutShortClipBlob(item.id);
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `${item.sourceVideoId}-short.mp4`;
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      setLocalError(err instanceof Error ? err.message : "Failed to download cut MP4");
+    }
+  };
+
+  const handlePostNow = async (
+    item: QueuedShortResponse,
+    mode: "mark" | "file" | "autocut"
+  ) => {
     setLocalError(null);
     setNotice(null);
     setPostingId(item.id);
     try {
       const updated = await api.postQueuedShortNow(item.id, {
-        videoFile: withFile ? postFile : null,
+        videoFile: mode === "file" ? postFile : null,
+        useAutoCut: mode === "autocut",
         privacyStatus: postPrivacy,
       });
       setQueuedShorts((prev) => prev.map((s) => (s.id === item.id ? updated : s)));
       setPostDrawerId(null);
       setPostFile(null);
-      if (!withFile) {
+      if (mode === "mark") {
         try {
           await navigator.clipboard.writeText(formatQueuedShortCopyBundle(updated));
         } catch {
@@ -308,7 +399,7 @@ export default function ShortsQueuePage() {
       setNotice(
         updated.publishedYoutubeUrl
           ? `Published Short live to YouTube: ${updated.publishedYoutubeUrl}`
-          : `Short "${updated.shortTitle}" marked POSTED & kit copied to clipboard — upload your trimmed clip on YouTube Studio.`
+          : `Short "${updated.shortTitle}" marked POSTED & kit copied to clipboard — upload your cut clip on YouTube Studio.`
       );
     } catch (err) {
       setLocalError(err instanceof Error ? err.message : "Failed to post Short immediately");
@@ -545,6 +636,23 @@ export default function ShortsQueuePage() {
                                     Auto-Created
                                   </span>
                                 )}
+                                {item.cutClipReady ? (
+                                  <span className="rounded-full border border-studio-emerald/40 bg-studio-emerald/15 px-2 py-0.5 text-[10px] font-bold text-studio-emerald">
+                                    9:16 MP4 Cut Ready
+                                  </span>
+                                ) : item.cutClipStatus === "CUTTING" || cuttingId === item.id ? (
+                                  <span className="inline-flex items-center gap-1 rounded-full border border-studio-pulse/40 bg-studio-pulse/15 px-2 py-0.5 text-[10px] font-semibold text-studio-pulse">
+                                    <Loader2 className="h-2.5 w-2.5 animate-spin" />
+                                    Cutting 9:16 MP4...
+                                  </span>
+                                ) : item.cutClipStatus === "FAILED" ? (
+                                  <span
+                                    title={item.cutClipError || "Cut failed"}
+                                    className="rounded-full border border-studio-rose/40 bg-studio-rose/10 px-2 py-0.5 text-[10px] font-semibold text-studio-rose"
+                                  >
+                                    Cut Failed
+                                  </span>
+                                ) : null}
                                 <span className="font-mono text-[10px] text-studio-muted">
                                   {item.shortTitle.length}/50ch
                                 </span>
@@ -631,6 +739,29 @@ export default function ShortsQueuePage() {
                                 <Eye className="h-3 w-3" />
                                 Preview Short
                               </button>
+                              <button
+                                type="button"
+                                disabled={busy || cuttingId === item.id || postingId === item.id}
+                                onClick={() => void handleCutClipNow(item)}
+                                className="inline-flex items-center gap-1 rounded-lg border border-studio-border bg-studio-surface px-2.5 py-1 text-[11px] font-medium text-studio-ink hover:border-studio-accent disabled:opacity-50"
+                              >
+                                {cuttingId === item.id || item.cutClipStatus === "CUTTING" ? (
+                                  <Loader2 className="h-3 w-3 animate-spin" />
+                                ) : (
+                                  <Scissors className="h-3 w-3" />
+                                )}
+                                {item.cutClipReady ? "Re-Cut MP4" : "Cut Video Now"}
+                              </button>
+                              {item.cutClipReady && (
+                                <button
+                                  type="button"
+                                  onClick={() => void handleDownloadCutClip(item)}
+                                  className="inline-flex items-center gap-1 rounded-lg border border-studio-border bg-studio-surface px-2.5 py-1 text-[11px] font-medium text-studio-ink hover:border-studio-emerald"
+                                >
+                                  <Download className="h-3 w-3 text-studio-emerald" />
+                                  Download MP4
+                                </button>
+                              )}
                               {item.publishedYoutubeUrl && (
                                 <a
                                   href={item.publishedYoutubeUrl}
@@ -711,10 +842,21 @@ export default function ShortsQueuePage() {
                                   <Eye className="h-3 w-3" />
                                   Preview Short First
                                 </button>
+                                {item.cutClipReady && (
+                                  <button
+                                    type="button"
+                                    disabled={postingId === item.id}
+                                    onClick={() => void handlePostNow(item, "autocut")}
+                                    className="inline-flex items-center gap-1.5 rounded-lg bg-studio-emerald px-3 py-1.5 text-[11px] font-semibold text-studio-accent-ink hover:opacity-90 disabled:opacity-50"
+                                  >
+                                    <Upload className="h-3 w-3" />
+                                    Publish Auto-Cut 9:16 MP4 to YouTube
+                                  </button>
+                                )}
                                 <button
                                   type="button"
                                   disabled={postingId === item.id}
-                                  onClick={() => void handlePostNow(item, false)}
+                                  onClick={() => void handlePostNow(item, "mark")}
                                   className="inline-flex items-center gap-1.5 rounded-lg bg-studio-accent px-3 py-1.5 text-[11px] font-semibold text-studio-accent-ink hover:opacity-90 disabled:opacity-50"
                                 >
                                   <Send className="h-3 w-3" />
@@ -724,7 +866,7 @@ export default function ShortsQueuePage() {
 
                               <div className="border-t border-studio-border pt-2 space-y-2">
                                 <p className="text-[11px] text-studio-muted">
-                                  Or attach your trimmed vertical clip (MP4/MOV) to upload directly to YouTube (requires YouTube OAuth):
+                                  Or attach your own clip (MP4/MOV) to upload directly to YouTube (requires YouTube OAuth):
                                 </p>
                                 <div className="flex flex-wrap items-center gap-2">
                                   <input
@@ -748,7 +890,7 @@ export default function ShortsQueuePage() {
                                   <button
                                     type="button"
                                     disabled={!postFile || postingId === item.id}
-                                    onClick={() => void handlePostNow(item, true)}
+                                    onClick={() => void handlePostNow(item, "file")}
                                     className="inline-flex items-center gap-1.5 rounded-lg bg-studio-emerald px-3 py-1.5 text-[11px] font-semibold text-studio-accent-ink hover:opacity-90 disabled:opacity-50"
                                   >
                                     {postingId === item.id ? (
@@ -942,15 +1084,21 @@ export default function ShortsQueuePage() {
                 {/* 9:16 Vertical Phone Player Mockup */}
                 <div className="mx-auto w-[270px] sm:w-[290px] space-y-2.5">
                   <div className="relative aspect-[9/16] w-full overflow-hidden rounded-[24px] border-2 border-studio-border bg-black shadow-xl">
-                    {localVideoUrl ? (
+                    {localVideoUrl || autoCutBlobUrl ? (
                       <video
-                        src={localVideoUrl}
+                        key={localVideoUrl || autoCutBlobUrl}
+                        src={localVideoUrl || autoCutBlobUrl || undefined}
                         controls
                         autoPlay
                         loop
                         playsInline
                         className="h-full w-full object-cover"
                       />
+                    ) : loadingClipBlob ? (
+                      <div className="flex h-full w-full flex-col items-center justify-center gap-2 text-white">
+                        <Loader2 className="h-6 w-6 animate-spin" />
+                        <span className="text-xs">Loading cut 9:16 MP4...</span>
+                      </div>
                     ) : (
                       <iframe
                         key={`${previewShort.id}-${previewReplayKey}`}
@@ -962,8 +1110,8 @@ export default function ShortsQueuePage() {
                       />
                     )}
 
-                    {/* Top On-Screen Text Overlay Preview */}
-                    {showOverlayText && (
+                    {/* Top On-Screen Text Overlay Preview (hidden if already burned into auto-cut MP4) */}
+                    {showOverlayText && !autoCutBlobUrl && (
                       <div className="pointer-events-none absolute inset-x-4 top-8 text-center">
                         <span className="inline-block rounded-lg bg-white/95 px-2.5 py-1 text-xs font-extrabold uppercase tracking-wide text-black shadow">
                           {previewShort.onScreenText}
@@ -1084,13 +1232,51 @@ export default function ShortsQueuePage() {
 
                     <div className="flex flex-wrap items-center gap-2 pt-1">
                       <CopyButton text={formatQueuedShortCopyBundle(previewShort)} label="Copy Short Kit" />
+                      {previewShort.cutClipReady ? (
+                        <button
+                          type="button"
+                          onClick={() => void handleDownloadCutClip(previewShort)}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-studio-border bg-studio-surface px-3 py-1.5 text-xs font-medium text-studio-ink hover:border-studio-emerald"
+                        >
+                          <Download className="h-3.5 w-3.5 text-studio-emerald" />
+                          Download Cut MP4
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={cuttingId === previewShort.id}
+                          onClick={() => void handleCutClipNow(previewShort, postFile)}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-studio-border bg-studio-surface px-3 py-1.5 text-xs font-medium text-studio-ink hover:border-studio-accent disabled:opacity-50"
+                        >
+                          {cuttingId === previewShort.id ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          ) : (
+                            <Scissors className="h-3.5 w-3.5" />
+                          )}
+                          Cut 9:16 Video Now
+                        </button>
+                      )}
                       {previewShort.status !== "POSTED" && (
                         <>
+                          {previewShort.cutClipReady && (
+                            <button
+                              type="button"
+                              disabled={postingId === previewShort.id}
+                              onClick={async () => {
+                                await handlePostNow(previewShort, "autocut");
+                                setPreviewShort(null);
+                              }}
+                              className="inline-flex items-center gap-1.5 rounded-lg bg-studio-emerald px-3 py-1.5 text-xs font-semibold text-studio-accent-ink hover:opacity-90 disabled:opacity-50"
+                            >
+                              <Upload className="h-3.5 w-3.5" />
+                              Publish Auto-Cut Short
+                            </button>
+                          )}
                           <button
                             type="button"
                             disabled={postingId === previewShort.id}
                             onClick={async () => {
-                              await handlePostNow(previewShort, false);
+                              await handlePostNow(previewShort, "mark");
                               setPreviewShort(null);
                             }}
                             className="inline-flex items-center gap-1.5 rounded-lg bg-studio-accent px-3 py-1.5 text-xs font-semibold text-studio-accent-ink hover:opacity-90 disabled:opacity-50"
@@ -1098,18 +1284,20 @@ export default function ShortsQueuePage() {
                             <Send className="h-3.5 w-3.5" />
                             Post Immediately
                           </button>
-                          <button
-                            type="button"
-                            disabled={!postFile || postingId === previewShort.id}
-                            onClick={async () => {
-                              await handlePostNow(previewShort, true);
-                              setPreviewShort(null);
-                            }}
-                            className="inline-flex items-center gap-1.5 rounded-lg bg-studio-emerald px-3 py-1.5 text-xs font-semibold text-studio-accent-ink hover:opacity-90 disabled:opacity-50"
-                          >
-                            <Upload className="h-3.5 w-3.5" />
-                            Upload &amp; Publish Now
-                          </button>
+                          {postFile && (
+                            <button
+                              type="button"
+                              disabled={postingId === previewShort.id}
+                              onClick={async () => {
+                                await handlePostNow(previewShort, "file");
+                                setPreviewShort(null);
+                              }}
+                              className="inline-flex items-center gap-1.5 rounded-lg bg-studio-emerald px-3 py-1.5 text-xs font-semibold text-studio-accent-ink hover:opacity-90 disabled:opacity-50"
+                            >
+                              <Upload className="h-3.5 w-3.5" />
+                              Upload Selected File
+                            </button>
+                          )}
                         </>
                       )}
                     </div>

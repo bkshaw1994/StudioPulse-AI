@@ -1,0 +1,434 @@
+package ai.studiopulse.backend.service;
+
+import ai.studiopulse.backend.exception.BadRequestException;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.stereotype.Service;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import java.util.Optional;
+import java.util.UUID;
+import java.util.concurrent.TimeUnit;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import java.util.stream.Stream;
+
+@Slf4j
+@Service
+public class VideoCutService {
+
+    private static final Pattern RANGE_PATTERN = Pattern.compile(
+        "(\\d{1,2}):(\\d{2})\\s*[-–—to]+\\s*(\\d{1,2}):(\\d{2})"
+    );
+    private static final int MAX_CUT_DURATION_SECONDS = 58;
+
+    public interface CommandRunner {
+        CommandResult run(List<String> command, Duration timeout) throws IOException, InterruptedException;
+    }
+
+    public record CommandResult(int exitCode, String output) {}
+
+    public record CutTimeWindow(int startSeconds, int endSeconds, String startMmSs, String endMmSs) {
+        public int durationSeconds() {
+            return Math.max(5, endSeconds - startSeconds);
+        }
+    }
+
+    private final Path clipsDirectory;
+    private final CommandRunner commandRunner;
+    private final String customFfmpegPath;
+    private final String customYtDlpPath;
+
+    @Autowired
+    public VideoCutService() {
+        this(Path.of("data", "shorts-clips").toAbsolutePath(), VideoCutService::executeProcess, null, null);
+    }
+
+    VideoCutService(
+        Path clipsDirectory,
+        CommandRunner commandRunner,
+        String customFfmpegPath,
+        String customYtDlpPath
+    ) {
+        this.clipsDirectory = clipsDirectory;
+        this.commandRunner = commandRunner;
+        this.customFfmpegPath = customFfmpegPath;
+        this.customYtDlpPath = customYtDlpPath;
+    }
+
+    public Path cutYoutubeClipToShort(
+        UUID shortId,
+        String sourceVideoId,
+        String clipTimeRange,
+        String onScreenText
+    ) {
+        if (sourceVideoId == null || !sourceVideoId.matches("^[A-Za-z0-9_-]{6,15}$")) {
+            throw new BadRequestException("Invalid source YouTube video ID");
+        }
+        String ffmpeg = resolveFfmpegExecutable()
+            .orElseThrow(() -> new BadRequestException("FFmpeg binary not found on server for automatic video cutting"));
+        String ytDlp = resolveYtDlpExecutable()
+            .orElseThrow(() -> new BadRequestException("yt-dlp binary not found on server for automatic video download"));
+
+        CutTimeWindow window = parseTimeWindow(clipTimeRange);
+        ensureDirectory();
+
+        Path tempSource = clipsDirectory.resolve(shortId + "_src.mp4");
+        Path outputClip = clipsDirectory.resolve(shortId + ".mp4");
+        try {
+            Files.deleteIfExists(tempSource);
+            Files.deleteIfExists(outputClip);
+
+            List<String> dlCmd = new ArrayList<>();
+            dlCmd.add(ytDlp);
+            dlCmd.add("--ffmpeg-location");
+            dlCmd.add(ffmpeg);
+            resolveNodeExecutable().ifPresent(nodeBin -> {
+                dlCmd.add("--js-runtimes");
+                dlCmd.add("node:" + nodeBin);
+            });
+            dlCmd.add("--download-sections");
+            dlCmd.add("*" + window.startMmSs() + "-" + window.endMmSs());
+            dlCmd.add("--force-keyframes-at-cuts");
+            dlCmd.add("-f");
+            dlCmd.add("bv*[height<=1080][ext=mp4]+ba[ext=m4a]/b[height<=1080][ext=mp4]/b");
+            dlCmd.add("--merge-output-format");
+            dlCmd.add("mp4");
+            dlCmd.add("--no-playlist");
+            dlCmd.add("--no-warnings");
+            dlCmd.add("-o");
+            dlCmd.add(clipsDirectory.resolve(shortId + "_src.%(ext)s").toString());
+            dlCmd.add("https://www.youtube.com/watch?v=" + sourceVideoId);
+
+            CommandResult dlRes = commandRunner.run(dlCmd, Duration.ofSeconds(120));
+            if (dlRes.exitCode() != 0 || !Files.exists(tempSource)) {
+                throw new IllegalStateException(
+                    "Unable to fetch video segment via yt-dlp: " + tailOutput(dlRes.output())
+                );
+            }
+
+            encodeVerticalShort(ffmpeg, tempSource, outputClip, window.durationSeconds(), onScreenText, false);
+            return outputClip;
+        } catch (BadRequestException bre) {
+            throw bre;
+        } catch (Exception ex) {
+            deleteQuietly(outputClip);
+            throw new IllegalStateException("Automatic Short video cut failed: " + ex.getMessage(), ex);
+        } finally {
+            deleteQuietly(tempSource);
+        }
+    }
+
+    public Path cutUploadedSourceToShort(
+        UUID shortId,
+        byte[] sourceVideoBytes,
+        String clipTimeRange,
+        String onScreenText
+    ) {
+        if (sourceVideoBytes == null || sourceVideoBytes.length == 0) {
+            throw new BadRequestException("Uploaded long video clip is empty");
+        }
+        String ffmpeg = resolveFfmpegExecutable()
+            .orElseThrow(() -> new BadRequestException("FFmpeg binary not found on server for automatic video cutting"));
+
+        CutTimeWindow window = parseTimeWindow(clipTimeRange);
+        ensureDirectory();
+
+        Path tempSource = clipsDirectory.resolve(shortId + "_upload.mp4");
+        Path outputClip = clipsDirectory.resolve(shortId + ".mp4");
+        try {
+            Files.write(tempSource, sourceVideoBytes);
+            Files.deleteIfExists(outputClip);
+
+            List<String> cmd = buildFfmpegTrimAndCropCommand(
+                ffmpeg,
+                tempSource,
+                outputClip,
+                window.startSeconds(),
+                window.durationSeconds(),
+                onScreenText,
+                true
+            );
+            CommandResult res = commandRunner.run(cmd, Duration.ofSeconds(120));
+            if (res.exitCode() != 0 || !Files.exists(outputClip)) {
+                List<String> fallbackCmd = buildFfmpegTrimAndCropCommand(
+                    ffmpeg,
+                    tempSource,
+                    outputClip,
+                    window.startSeconds(),
+                    window.durationSeconds(),
+                    onScreenText,
+                    false
+                );
+                CommandResult fallbackRes = commandRunner.run(fallbackCmd, Duration.ofSeconds(120));
+                if (fallbackRes.exitCode() != 0 || !Files.exists(outputClip)) {
+                    throw new IllegalStateException("FFmpeg cut failed: " + tailOutput(fallbackRes.output()));
+                }
+            }
+            return outputClip;
+        } catch (BadRequestException bre) {
+            throw bre;
+        } catch (Exception ex) {
+            deleteQuietly(outputClip);
+            throw new IllegalStateException("Local video trim failed: " + ex.getMessage(), ex);
+        } finally {
+            deleteQuietly(tempSource);
+        }
+    }
+
+    public void deleteClipIfExists(String pathText) {
+        if (pathText == null || pathText.isBlank()) return;
+        try {
+            Files.deleteIfExists(Path.of(pathText));
+        } catch (Exception ignored) {
+            // Best-effort cleanup
+        }
+    }
+
+    private void encodeVerticalShort(
+        String ffmpeg,
+        Path input,
+        Path output,
+        int maxDurationSec,
+        String onScreenText,
+        boolean seekFromStart
+    ) throws IOException, InterruptedException {
+        List<String> withTextCmd = buildFfmpegTrimAndCropCommand(
+            ffmpeg, input, output, seekFromStart ? 0 : -1, maxDurationSec, onScreenText, true
+        );
+        CommandResult res = commandRunner.run(withTextCmd, Duration.ofSeconds(120));
+        if (res.exitCode() == 0 && Files.exists(output)) {
+            return;
+        }
+        // Fallback cleanly without drawtext if font rendering is unavailable on host
+        List<String> cleanCmd = buildFfmpegTrimAndCropCommand(
+            ffmpeg, input, output, seekFromStart ? 0 : -1, maxDurationSec, onScreenText, false
+        );
+        CommandResult fallbackRes = commandRunner.run(cleanCmd, Duration.ofSeconds(120));
+        if (fallbackRes.exitCode() != 0 || !Files.exists(output)) {
+            throw new IllegalStateException("FFmpeg vertical encode failed: " + tailOutput(fallbackRes.output()));
+        }
+    }
+
+    private List<String> buildFfmpegTrimAndCropCommand(
+        String ffmpeg,
+        Path input,
+        Path output,
+        int startSeconds,
+        int durationSeconds,
+        String onScreenText,
+        boolean includeOverlayText
+    ) {
+        StringBuilder filter = new StringBuilder(
+            "crop=ih*9/16:ih:(iw-ih*9/16)/2:0,scale=1080:1920:flags=lanczos"
+        );
+        Optional<Path> fontPath = includeOverlayText ? resolveOverlayFont() : Optional.empty();
+        if (fontPath.isPresent() && onScreenText != null && !onScreenText.isBlank()) {
+            String escapedText = escapeDrawtext(onScreenText.trim().toUpperCase(Locale.ROOT));
+            filter.append(",drawbox=x=70:y=165:w=940:h=105:color=black@0.65:t=fill");
+            filter.append(",drawtext=fontfile='")
+                .append(escapeFilterPath(fontPath.get().toString()))
+                .append("':text='")
+                .append(escapedText)
+                .append("':fontcolor=white:fontsize=48:x=(w-text_w)/2:y=192");
+        }
+
+        List<String> cmd = new ArrayList<>();
+        cmd.add(ffmpeg);
+        cmd.add("-y");
+        if (startSeconds >= 0) {
+            cmd.add("-ss");
+            cmd.add(String.valueOf(startSeconds));
+        }
+        cmd.add("-i");
+        cmd.add(input.toString());
+        cmd.add("-t");
+        cmd.add(String.valueOf(durationSeconds));
+        cmd.add("-vf");
+        cmd.add(filter.toString());
+        cmd.add("-pix_fmt");
+        cmd.add("yuv420p");
+        cmd.add("-c:v");
+        cmd.add("libx264");
+        cmd.add("-preset");
+        cmd.add("veryfast");
+        cmd.add("-crf");
+        cmd.add("22");
+        cmd.add("-c:a");
+        cmd.add("aac");
+        cmd.add("-b:a");
+        cmd.add("128k");
+        cmd.add("-movflags");
+        cmd.add("+faststart");
+        cmd.add(output.toString());
+        return cmd;
+    }
+
+    public static CutTimeWindow parseTimeWindow(String clipTimeRange) {
+        int start = 0;
+        int end = 30;
+        if (clipTimeRange != null && !clipTimeRange.isBlank()) {
+            Matcher m = RANGE_PATTERN.matcher(clipTimeRange.trim());
+            if (m.find()) {
+                start = Integer.parseInt(m.group(1)) * 60 + Integer.parseInt(m.group(2));
+                end = Integer.parseInt(m.group(3)) * 60 + Integer.parseInt(m.group(4));
+            }
+        }
+        if (end <= start) {
+            end = start + 30;
+        }
+        if (end - start > MAX_CUT_DURATION_SECONDS) {
+            end = start + MAX_CUT_DURATION_SECONDS;
+        }
+        return new CutTimeWindow(start, end, formatMmSs(start), formatMmSs(end));
+    }
+
+    private static String formatMmSs(int totalSeconds) {
+        int safe = Math.max(0, totalSeconds);
+        return String.format(Locale.ROOT, "%02d:%02d", safe / 60, safe % 60);
+    }
+
+    Optional<String> resolveFfmpegExecutable() {
+        if (customFfmpegPath != null && !customFfmpegPath.isBlank()) {
+            return Optional.of(customFfmpegPath);
+        }
+        List<Path> candidates = List.of(
+            Path.of("../.tools/venv/lib"),
+            Path.of(".tools/venv/lib")
+        );
+        for (Path base : candidates) {
+            if (Files.isDirectory(base)) {
+                try (Stream<Path> walk = Files.walk(base, 5)) {
+                    Optional<Path> found = walk
+                        .filter(Files::isRegularFile)
+                        .filter(Files::isExecutable)
+                        .filter(p -> p.getFileName().toString().startsWith("ffmpeg"))
+                        .findFirst();
+                    if (found.isPresent()) {
+                        return Optional.of(found.get().toAbsolutePath().toString());
+                    }
+                } catch (IOException ignored) {
+                    // Continue scanning fallback locations
+                }
+            }
+        }
+        for (String fixed : List.of("/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg", "/usr/bin/ffmpeg")) {
+            if (Files.isExecutable(Path.of(fixed))) {
+                return Optional.of(fixed);
+            }
+        }
+        return Optional.empty();
+    }
+
+    Optional<String> resolveYtDlpExecutable() {
+        if (customYtDlpPath != null && !customYtDlpPath.isBlank()) {
+            return Optional.of(customYtDlpPath);
+        }
+        for (String candidate : List.of(
+            "../.tools/venv/bin/yt-dlp",
+            ".tools/venv/bin/yt-dlp",
+            "/opt/homebrew/bin/yt-dlp",
+            "/usr/local/bin/yt-dlp",
+            "/usr/bin/yt-dlp"
+        )) {
+            Path p = Path.of(candidate).toAbsolutePath();
+            if (Files.isExecutable(p)) {
+                return Optional.of(p.toString());
+            }
+        }
+        return Optional.empty();
+    }
+
+    private Optional<String> resolveNodeExecutable() {
+        String home = System.getProperty("user.home", "");
+        Path nvmVersions = Path.of(home, ".nvm", "versions", "node");
+        if (Files.isDirectory(nvmVersions)) {
+            try (Stream<Path> dirs = Files.list(nvmVersions)) {
+                Optional<Path> found = dirs
+                    .map(dir -> dir.resolve("bin/node"))
+                    .filter(Files::isExecutable)
+                    .findFirst();
+                if (found.isPresent()) {
+                    return Optional.of(found.get().toString());
+                }
+            } catch (IOException ignored) {
+                // Ignore scan error
+            }
+        }
+        for (String fixed : List.of("/opt/homebrew/bin/node", "/usr/local/bin/node", "/usr/bin/node")) {
+            if (Files.isExecutable(Path.of(fixed))) {
+                return Optional.of(fixed);
+            }
+        }
+        return Optional.empty();
+    }
+
+    private Optional<Path> resolveOverlayFont() {
+        for (String font : List.of(
+            "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
+            "/System/Library/Fonts/Helvetica.ttc",
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
+        )) {
+            Path p = Path.of(font);
+            if (Files.isRegularFile(p)) {
+                return Optional.of(p);
+            }
+        }
+        return Optional.empty();
+    }
+
+    private void ensureDirectory() {
+        try {
+            Files.createDirectories(clipsDirectory);
+        } catch (IOException ex) {
+            throw new IllegalStateException("Cannot create shorts clips directory: " + ex.getMessage(), ex);
+        }
+    }
+
+    static CommandResult executeProcess(List<String> command, Duration timeout)
+        throws IOException, InterruptedException {
+        ProcessBuilder pb = new ProcessBuilder(command);
+        pb.redirectErrorStream(true);
+        Process process = pb.start();
+        byte[] outputBytes = process.getInputStream().readAllBytes();
+        boolean finished = process.waitFor(timeout.toSeconds(), TimeUnit.SECONDS);
+        if (!finished) {
+            process.destroyForcibly();
+            return new CommandResult(-1, "Command timed out after " + timeout.toSeconds() + "s");
+        }
+        return new CommandResult(process.exitValue(), new String(outputBytes, StandardCharsets.UTF_8));
+    }
+
+    private static String escapeDrawtext(String text) {
+        return text
+            .replace("\\", "\\\\")
+            .replace(":", "\\:")
+            .replace("'", "")
+            .replace("%", "\\%");
+    }
+
+    private static String escapeFilterPath(String path) {
+        return path.replace("\\", "\\\\").replace(":", "\\:");
+    }
+
+    private static String tailOutput(String output) {
+        if (output == null || output.isBlank()) return "No process output";
+        String trimmed = output.trim();
+        return trimmed.length() > 350 ? trimmed.substring(trimmed.length() - 350) : trimmed;
+    }
+
+    private static void deleteQuietly(Path p) {
+        try {
+            Files.deleteIfExists(p);
+        } catch (IOException ignored) {
+            // Ignore cleanup failure
+        }
+    }
+}

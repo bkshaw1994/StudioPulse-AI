@@ -108,6 +108,16 @@ public class QueuedShort {
     @Column(name = "published_youtube_url", length = 500)
     private String publishedYoutubeUrl;
 
+    @Column(name = "cut_clip_status", nullable = false, length = 24)
+    @Builder.Default
+    private String cutClipStatus = "PENDING";
+
+    @Column(name = "cut_clip_path", length = 500)
+    private String cutClipPath;
+
+    @Column(name = "cut_clip_error", length = 500)
+    private String cutClipError;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
 
