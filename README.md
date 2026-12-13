@@ -28,6 +28,16 @@ Production-ready multimodal Creator Packaging & SEO Workspace built in a monorep
 
 ## Startup Instructions
 
+### One-command startup (macOS/Linux)
+
+Install Java 21, Node.js 20 or newer, and Docker Desktop (or have local PostgreSQL 16 and Redis 7 running). From the repository root, run:
+
+```bash
+./run.sh
+```
+
+The script starts PostgreSQL and Redis with Docker Compose when Docker is available, then launches the backend and frontend. It uses local PostgreSQL/Redis if Docker is unavailable. Press `Ctrl+C` to stop the application servers; the database services remain running.
+
 ### 1. Infrastructure (PostgreSQL 16 + Redis 7)
 Using Docker Compose:
 ```bash

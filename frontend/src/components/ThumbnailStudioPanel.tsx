@@ -58,6 +58,8 @@ export function ThumbnailStudioPanel({
 
   const [error, setError] = useState<string | null>(null);
   const autoLoadedVideoRef = useRef<string | null>(null);
+  const appliedInitialVideoIdRef = useRef<string | null>(null);
+  const recommendationRequestIdRef = useRef(0);
 
   const activeVideoId = useMemo(() => extractVideoId(videoInput), [videoInput]);
   const selectedVideoMeta = useMemo(
@@ -68,9 +70,29 @@ export function ThumbnailStudioPanel({
     [initialVideo, availableVideos, activeVideoId]
   );
 
+  const resetVideoResults = useCallback(() => {
+    recommendationRequestIdRef.current += 1;
+    setAnalyzing(false);
+    setRecommendation(null);
+    setGeneratedImages([]);
+    setThumbPushSuccess(null);
+    setError(null);
+  }, []);
+
+  const handleVideoChange = useCallback(
+    (nextVideoInput: string) => {
+      if (extractVideoId(nextVideoInput) !== activeVideoId) {
+        resetVideoResults();
+      }
+      setVideoInput(nextVideoInput);
+    },
+    [activeVideoId, resetVideoResults]
+  );
+
   const runRecommendation = useCallback(
     async (vidId: string, focusText = "") => {
       if (!vidId) return;
+      const requestId = ++recommendationRequestIdRef.current;
       setError(null);
       setAnalyzing(true);
       try {
@@ -81,6 +103,7 @@ export function ThumbnailStudioPanel({
           tone,
           model: selectedModel || undefined,
         });
+        if (recommendationRequestIdRef.current !== requestId) return;
         setRecommendation(res);
         if (res.concepts && res.concepts.length > 0) {
           const first = res.concepts[0];
@@ -90,19 +113,28 @@ export function ThumbnailStudioPanel({
           setAccentColorHex(first.accentColorHex || "#F59E0B");
         }
       } catch (err) {
-        setError(err instanceof Error ? err.message : "Failed to analyze thumbnail recommendations");
+        if (recommendationRequestIdRef.current === requestId) {
+          setError(err instanceof Error ? err.message : "Failed to analyze thumbnail recommendations");
+        }
       } finally {
-        setAnalyzing(false);
+        if (recommendationRequestIdRef.current === requestId) {
+          setAnalyzing(false);
+        }
       }
     },
     [projectId, tone, selectedModel]
   );
 
   useEffect(() => {
-    if (initialVideo?.videoId && initialVideo.videoId !== videoInput) {
-      setVideoInput(initialVideo.videoId);
+    const incomingVideoId = initialVideo?.videoId ?? null;
+    if (incomingVideoId && incomingVideoId !== appliedInitialVideoIdRef.current) {
+      appliedInitialVideoIdRef.current = incomingVideoId;
+      if (incomingVideoId !== activeVideoId) {
+        resetVideoResults();
+        setVideoInput(incomingVideoId);
+      }
     }
-  }, [initialVideo, videoInput]);
+  }, [initialVideo?.videoId, activeVideoId, resetVideoResults]);
 
   useEffect(() => {
     if (activeVideoId && autoLoadedVideoRef.current !== activeVideoId) {
@@ -240,46 +272,44 @@ export function ThumbnailStudioPanel({
           )}
         </div>
 
-        {/* Video Picker if opened from standalone /thumbnail-studio tab */}
-        {!initialVideo && (
-          <div className="grid gap-3 sm:grid-cols-2">
-            {availableVideos.length > 0 && (
-              <div>
-                <label className="block text-[11px] font-medium uppercase tracking-wider text-studio-muted mb-1">
-                  Pick Video from Your Channel
-                </label>
-                <select
-                  value={activeVideoId}
-                  onChange={(e) => {
-                    setVideoInput(e.target.value);
-                    setGeneratedImages([]);
-                  }}
-                  className="w-full rounded-xl border border-studio-border bg-studio-bg px-3 py-2 text-xs text-studio-ink focus:border-studio-accent focus:outline-none"
-                >
-                  <option value="">-- Choose a video --</option>
-                  {availableVideos.map((v) => (
-                    <option key={v.videoId} value={v.videoId}>
-                      {v.title} ({v.views.toLocaleString()} views)
-                    </option>
-                  ))}
-                </select>
-              </div>
-            )}
-
+        <div className="grid gap-3 sm:grid-cols-2">
+          {availableVideos.length > 0 && (
             <div>
-              <label className="block text-[11px] font-medium uppercase tracking-wider text-studio-muted mb-1">
-                Or Paste Video URL / ID
+              <label htmlFor="thumbnail-video-picker" className="block text-[11px] font-medium uppercase tracking-wider text-studio-muted mb-1">
+                Choose or Change Video
               </label>
-              <input
-                type="text"
-                value={videoInput}
-                onChange={(e) => setVideoInput(e.target.value)}
-                placeholder="LvK_GMColPE or https://youtube.com/watch?v=..."
-                className="w-full rounded-xl border border-studio-border bg-studio-bg px-3 py-2 text-xs font-mono text-studio-ink focus:border-studio-accent focus:outline-none"
-              />
+              <select
+                id="thumbnail-video-picker"
+                value={activeVideoId}
+                disabled={generatingIndex !== null}
+                onChange={(e) => handleVideoChange(e.target.value)}
+                className="w-full rounded-xl border border-studio-border bg-studio-bg px-3 py-2 text-xs text-studio-ink focus:border-studio-accent focus:outline-none disabled:opacity-60"
+              >
+                <option value="">-- Choose a video --</option>
+                {availableVideos.map((v) => (
+                  <option key={v.videoId} value={v.videoId}>
+                    {v.title} ({v.views.toLocaleString()} views)
+                  </option>
+                ))}
+              </select>
             </div>
+          )}
+
+          <div>
+            <label htmlFor="thumbnail-video-input" className="block text-[11px] font-medium uppercase tracking-wider text-studio-muted mb-1">
+              Or Paste Video URL / ID
+            </label>
+            <input
+              id="thumbnail-video-input"
+              type="text"
+              value={videoInput}
+              disabled={generatingIndex !== null}
+              onChange={(e) => handleVideoChange(e.target.value)}
+              placeholder="LvK_GMColPE or https://youtube.com/watch?v=..."
+              className="w-full rounded-xl border border-studio-border bg-studio-bg px-3 py-2 text-xs font-mono text-studio-ink focus:border-studio-accent focus:outline-none disabled:opacity-60"
+            />
           </div>
-        )}
+        </div>
 
         <div className="flex flex-col sm:flex-row gap-2.5">
           <input

@@ -150,7 +150,7 @@ const NAV_GROUPS: NavGroup[] = [
     heading: "System",
     items: [
       {
-        label: "Profile & Ranks",
+        label: "Profile & Milestones",
         href: "/profile",
         icon: <Award className="h-4 w-4 shrink-0 text-studio-amber" />,
         isActive: (p) => p === "/profile",
