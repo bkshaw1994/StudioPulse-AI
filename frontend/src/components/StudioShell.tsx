@@ -12,10 +12,12 @@ import {
   Cpu,
   Film,
   GitCompare,
+  History as HistoryIcon,
   Image as ImageIcon,
   LayoutDashboard,
   LogOut,
   Menu,
+  MessageCircle,
   Moon,
   PanelLeftClose,
   PanelLeftOpen,
@@ -144,6 +146,12 @@ const NAV_GROUPS: NavGroup[] = [
         badge: "BETA",
         isActive: (p) => p === "/youtube-publish",
       },
+      {
+        label: "Comment Auto-Reply",
+        href: "/comment-auto-reply",
+        icon: <MessageCircle className="h-4 w-4 shrink-0 text-studio-emerald" />,
+        isActive: (p) => p === "/comment-auto-reply",
+      },
     ],
   },
   {
@@ -154,6 +162,12 @@ const NAV_GROUPS: NavGroup[] = [
         href: "/profile",
         icon: <Award className="h-4 w-4 shrink-0 text-studio-amber" />,
         isActive: (p) => p === "/profile",
+      },
+      {
+        label: "History",
+        href: "/history",
+        icon: <HistoryIcon className="h-4 w-4 shrink-0 text-studio-pulse" />,
+        isActive: (p) => p === "/history",
       },
       {
         label: "BYOK & Quota",

@@ -2,6 +2,7 @@ package ai.studiopulse.backend.service;
 
 import ai.studiopulse.backend.config.AppProperties;
 import ai.studiopulse.backend.dto.GenerationDtos.ChannelSnapshotDto;
+import ai.studiopulse.backend.dto.GenerationDtos.ChannelVideoDto;
 import ai.studiopulse.backend.dto.YoutubePublishDtos.LiveYoutubeVideoResponse;
 import ai.studiopulse.backend.dto.YoutubePublishDtos.OauthUrlResponse;
 import ai.studiopulse.backend.dto.YoutubePublishDtos.SaveYoutubeOauthCredentialsRequest;
@@ -29,6 +30,8 @@ import org.mockito.Mockito;
 
 import java.net.URI;
 import java.net.URLDecoder;
+import java.net.http.HttpRequest;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.Base64;
@@ -37,7 +40,9 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Flow;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -98,6 +103,35 @@ class YoutubePublishServiceTest {
     }
 
     @Test
+    void uploadBodyPublisherReportsProgressButCapsBeforeYoutubeConfirmsSuccess() {
+        List<Integer> percentages = new java.util.ArrayList<>();
+        HttpRequest.BodyPublisher publisher =
+            YoutubePublishService.progressTrackingPublisher(new byte[1024], percentages::add);
+
+        publisher.subscribe(new Flow.Subscriber<>() {
+            @Override
+            public void onSubscribe(Flow.Subscription subscription) {
+                subscription.request(Long.MAX_VALUE);
+            }
+
+            @Override
+            public void onNext(ByteBuffer buffer) {}
+
+            @Override
+            public void onError(Throwable error) {
+                throw new AssertionError(error);
+            }
+
+            @Override
+            public void onComplete() {}
+        });
+
+        assertThat(publisher.contentLength()).isEqualTo(1024);
+        assertThat(percentages).isNotEmpty();
+        assertThat(percentages.getLast()).isEqualTo(99);
+    }
+
+    @Test
     void handlesOauthUpdateThumbnailUploadRollbackAndAnalyticsEnrichment() {
         AppProperties props = new AppProperties();
         props.getEncryption().setMasterKey("test-master-encryption-key-32bytes!");
@@ -105,6 +139,10 @@ class YoutubePublishServiceTest {
         props.getYoutubeOauth().setRedirectUri("http://localhost:8080/api/youtube/oauth/callback");
 
         AtomicInteger videoGetCalls = new AtomicInteger(0);
+        AtomicReference<String> requestedPrivacyCheck = new AtomicReference<>();
+        AtomicReference<String> requestedVideoBatch = new AtomicReference<>();
+        AtomicReference<String> requestedAnalytics = new AtomicReference<>();
+        AtomicReference<HttpRequest> postedCommentReply = new AtomicReference<>();
 
         HttpTransport fakeTransport = request -> {
             String url = request.uri().toString();
@@ -119,33 +157,53 @@ class YoutubePublishServiceTest {
                     {"items":[{"id":"UC_TEST_123","snippet":{"title":"BK Gaming","description":"Gaming Channel","thumbnails":{"high":{"url":"https://img/a.jpg"}}},"statistics":{"subscriberCount":"1500","viewCount":"12500"},"contentDetails":{"relatedPlaylists":{"uploads":"UU_TEST_123"}}}]}
                     """);
             }
-            if (url.contains("youtube/v3/playlistItems")) {
-                if (url.contains("UUSH_TEST_123")) {
-                    return new TransportResponse(200, """
-                        {"items":[{"contentDetails":{"videoId":"SHORT_12345"}},{"contentDetails":{"videoId":"SHORT_84SEC"}}]}
-                        """);
-                }
-                return new TransportResponse(200, """
-                    {"items":[{"contentDetails":{"videoId":"LvK_GMColPE"}},{"contentDetails":{"videoId":"SHORT_12345"}},{"contentDetails":{"videoId":"SHORT_84SEC"}}]}
-                    """);
-            }
             if (url.contains("youtubeanalytics.googleapis.com/v2/reports")) {
                 if (url.contains("metrics=estimatedRevenue")) {
                     return new TransportResponse(200, """
                         {"columnHeaders":[{"name":"estimatedRevenue"}],"rows":[[142.85]]}
                         """);
                 }
+                requestedAnalytics.set(url);
                 return new TransportResponse(200, """
-                    {"rows":[["LvK_GMColPE",2500,320.5,185.0,42],["SHORT_12345",1900,45.0,32.0,15],["SHORT_84SEC",900,25.0,20.0,8]]}
+                    {"rows":[["LvK_GMColPE",2500,320.5,185.0,42],["SHORT_12345",1900,45.0,32.0,15],["SHORT_84SEC",900,25.0,20.0,8],["PRIVATE_VID01",9000,900.0,500.0,999]]}
                     """);
             }
+            if (url.contains("/youtube/v3/commentThreads")) {
+                return new TransportResponse(200, """
+                    {"items":[
+                      {"snippet":{"videoId":"LvK_GMColPE","canReply":true,"topLevelComment":{"id":"COMMENT_PUBLIC_01","snippet":{"publishedAt":"2026-12-12T10:00:00Z","authorChannelId":{"value":"UC_VIEWER"},"textOriginal":"Loved this video!"}}}},
+                      {"snippet":{"videoId":"PRIVATE_VID01","canReply":true,"topLevelComment":{"id":"COMMENT_PRIVATE_01","snippet":{"publishedAt":"2026-12-12T09:00:00Z","authorChannelId":{"value":"UC_VIEWER"},"textOriginal":"Private video comment"}}}},
+                      {"snippet":{"videoId":"LvK_GMColPE","canReply":true,"topLevelComment":{"id":"COMMENT_SELF_01","snippet":{"publishedAt":"2026-12-12T08:00:00Z","authorChannelId":{"value":"UC_TEST_123"},"textOriginal":"Creator's own comment"}}}},
+                      {"snippet":{"videoId":"LvK_GMColPE","canReply":true,"topLevelComment":{"id":"COMMENT_OLD_01","snippet":{"publishedAt":"2026-12-10T08:00:00Z","authorChannelId":{"value":"UC_VIEWER"},"textOriginal":"Old comment"}}}}
+                    ]}
+                    """);
+            }
+            if (url.contains("/youtube/v3/comments") && "POST".equals(method)) {
+                postedCommentReply.set(request);
+                return new TransportResponse(200, "{\"id\":\"REPLY_ID_01\"}");
+            }
             if (url.contains("youtube/v3/videos") && "GET".equals(method)) {
-                if (url.contains("SHORT_12345")) {
+                if (url.contains("part=status&id=")) {
+                    requestedPrivacyCheck.set(url);
+                    return new TransportResponse(200, """
+                        {"items":[
+                          {"id":"LvK_GMColPE","status":{"privacyStatus":"public"}},
+                          {"id":"SHORT_12345","status":{"privacyStatus":"public"}},
+                          {"id":"SHORT_84SEC","status":{"privacyStatus":"public"}},
+                          {"id":"STALE_PRIV001","status":{"privacyStatus":"private"}},
+                          {"id":"STALE_UNLST01","status":{"privacyStatus":"unlisted"}},
+                          {"id":"PRIVATE_VID01","status":{"privacyStatus":"private"}}
+                        ]}
+                        """);
+                }
+                if (url.contains("contentDetails")) {
+                    requestedVideoBatch.set(url);
                     return new TransportResponse(200, """
                         {"items":[
                           {"id":"LvK_GMColPE","snippet":{"title":"Boss Walkthrough","description":"Full guide","categoryId":"20","publishedAt":"2026-12-01T10:00:00Z"},"statistics":{"viewCount":"2500","likeCount":"120","commentCount":"18"},"contentDetails":{"duration":"PT12M30S","caption":"true"}},
                           {"id":"SHORT_12345","snippet":{"title":"Quick Clutch","description":"Short clip","categoryId":"20","publishedAt":"2026-12-02T10:00:00Z"},"statistics":{"viewCount":"1900","likeCount":"95","commentCount":"9"},"contentDetails":{"duration":"PT42S","caption":"false"}},
-                          {"id":"SHORT_84SEC","snippet":{"title":"Rockbreaker Takedown","description":"PS5 clip","categoryId":"20","publishedAt":"2026-12-03T10:00:00Z"},"statistics":{"viewCount":"900","likeCount":"45","commentCount":"4"},"contentDetails":{"duration":"PT1M24S","caption":"false"}}
+                          {"id":"SHORT_84SEC","snippet":{"title":"Rockbreaker Takedown","description":"PS5 clip","categoryId":"20","publishedAt":"2026-12-03T10:00:00Z"},"statistics":{"viewCount":"900","likeCount":"45","commentCount":"4"},"contentDetails":{"duration":"PT1M24S","caption":"false"}},
+                          {"id":"PRIVATE_VID01","snippet":{"title":"Private Video Must Not Appear"},"statistics":{"viewCount":"9000"},"contentDetails":{"duration":"PT2M"}}
                         ]}
                         """);
                 }
@@ -197,6 +255,21 @@ class YoutubePublishServiceTest {
         String state = extractQueryParam(authUrlRes.authorizeUrl(), "state");
         service.handleOauthCallback("sample-auth-code", state, null);
 
+        List<YoutubePublishService.YoutubeComment> comments = service.fetchNewPublicComments(
+            user.getId(),
+            Instant.parse("2026-12-11T00:00:00Z")
+        );
+        assertThat(comments).extracting(YoutubePublishService.YoutubeComment::id)
+            .containsExactly("COMMENT_PUBLIC_01");
+        assertThat(comments).extracting(YoutubePublishService.YoutubeComment::text)
+            .containsExactly("Loved this video!");
+        service.postYoutubeCommentReply(user.getId(), comments.getFirst().id(), "Thanks for watching!");
+        assertThat(postedCommentReply.get()).isNotNull();
+        assertThat(postedCommentReply.get().method()).isEqualTo("POST");
+        assertThat(postedCommentReply.get().uri().toString()).contains("/youtube/v3/comments?part=snippet");
+        assertThat(postedCommentReply.get().headers().firstValue("Authorization"))
+            .contains("Bearer ya29.test-access");
+
         // 1. Metadata update creates revision
         UpdateYoutubeVideoResponse updateRes = service.updateYoutubeVideo(
             "LvK_GMColPE",
@@ -232,10 +305,16 @@ class YoutubePublishServiceTest {
         );
         assertThat(rollbackRes.revisionId()).isNotNull();
 
-        // 5. OAuth Analytics API & 50-video playlist enrichment
+        // 5. OAuth Analytics API enrichment for publicly discoverable videos
         ChannelSnapshotDto base = new ChannelSnapshotDto(
             "UC_TEST_123", "BK Gaming", "https://youtube.com/@bkshaw1994",
-            null, null, null, 0, 0, 0, 0, 0, "", 0, 0, 0, List.of()
+            null, null, null, 0, 0, 0, 0, 0, "", 0, 0, 0, List.of(
+                new ChannelVideoDto("LvK_GMColPE", "Boss Walkthrough", "https://youtube.com/watch?v=LvK_GMColPE", "", "2026-12-01T10:00:00Z", 0, 0.0, 0, "", false, 16),
+                new ChannelVideoDto("SHORT_12345", "Quick Clutch", "https://youtube.com/shorts/SHORT_12345", "", "2026-12-02T10:00:00Z", 0, 0.0, 0, "", true, 12),
+                new ChannelVideoDto("SHORT_84SEC", "Rockbreaker Takedown", "https://youtube.com/shorts/SHORT_84SEC", "", "2026-12-03T10:00:00Z", 0, 0.0, 0, "", true, 20),
+                new ChannelVideoDto("STALE_PRIV001", "Previously Public", "https://youtube.com/watch?v=STALE_PRIV001", "", "2026-12-04T10:00:00Z", 0, 0.0, 0, "", false, 15),
+                new ChannelVideoDto("STALE_UNLST01", "Previously Public", "https://youtube.com/watch?v=STALE_UNLST01", "", "2026-12-05T10:00:00Z", 0, 0.0, 0, "", false, 15)
+            )
         );
         ChannelSnapshotDto enriched = service.enrichSnapshotWithOauthData(user.getId(), base);
         assertThat(enriched.oauthAnalyticsSynced()).isTrue();
@@ -247,6 +326,28 @@ class YoutubePublishServiceTest {
         assertThat(enriched.totalComments()).isEqualTo(31L);
         assertThat(enriched.estimatedRevenueUsd()).isEqualTo(142.85);
         assertThat(enriched.revenueSynced()).isTrue();
+        assertThat(enriched.videos()).extracting(ChannelVideoDto::videoId)
+            .containsExactlyInAnyOrder("LvK_GMColPE", "SHORT_12345", "SHORT_84SEC");
+        assertThat(URLDecoder.decode(requestedPrivacyCheck.get(), StandardCharsets.UTF_8))
+            .contains("id=LvK_GMColPE,SHORT_12345,SHORT_84SEC,STALE_PRIV001,STALE_UNLST01")
+            .doesNotContain("PRIVATE_VID01");
+        assertThat(URLDecoder.decode(requestedVideoBatch.get(), StandardCharsets.UTF_8))
+            .contains("id=LvK_GMColPE,SHORT_12345,SHORT_84SEC")
+            .doesNotContain("STALE_PRIV001", "STALE_UNLST01", "PRIVATE_VID01");
+        assertThat(URLDecoder.decode(requestedAnalytics.get(), StandardCharsets.UTF_8))
+            .contains("filters=video==LvK_GMColPE,SHORT_12345,SHORT_84SEC")
+            .doesNotContain("STALE_PRIV001", "STALE_UNLST01", "PRIVATE_VID01");
+
+        ChannelSnapshotDto privateOnlySnapshot = new ChannelSnapshotDto(
+            "UC_TEST_123", "BK Gaming", "https://youtube.com/@bkshaw1994",
+            null, null, null, 0, 0, 0, 0, 0, "", 0, 0, 0, List.of(
+                new ChannelVideoDto("STALE_PRIV001", "Previously Public", "https://youtube.com/watch?v=STALE_PRIV001", "", "2026-12-04T10:00:00Z", 50, 0.0, 0, "", false, 15),
+                new ChannelVideoDto("STALE_UNLST01", "Previously Public", "https://youtube.com/watch?v=STALE_UNLST01", "", "2026-12-05T10:00:00Z", 75, 0.0, 0, "", false, 15)
+            )
+        );
+        ChannelSnapshotDto filteredPrivateSnapshot = service.enrichSnapshotWithOauthData(user.getId(), privateOnlySnapshot);
+        assertThat(filteredPrivateSnapshot.videos()).isEmpty();
+        assertThat(filteredPrivateSnapshot.videoCount()).isZero();
 
         LiveYoutubeVideoResponse live = service.fetchLiveVideoSnippet("LvK_GMColPE", user.getId());
         assertThat(live.videoId()).isEqualTo("LvK_GMColPE");

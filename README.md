@@ -17,6 +17,15 @@ Production-ready multimodal Creator Packaging & SEO Workspace built in a monorep
 - **Surgical Section Regeneration & Version Diff**:
   - Regenerate individual sections (`TITLES | DESCRIPTION | SHORTS | HOOKS`) with modifiers (`PUNCHIER | SHORTER | MORE_TECHNICAL`) stored as child `GenerationRun` records (`parent_run_id`).
   - Side-by-side **Version Diff Drawer** to compare any two run snapshots and restore or cherry-pick sections.
+- **Application History**:
+  - A user-scoped History timeline records completed AI generations, project/channel changes, Shorts queue and publishing actions, thumbnail work, YouTube video edits, and settings changes.
+  - The authenticated `GET /api/history` endpoint returns the latest 200 action types and timestamps only; it stores no titles, content, identifiers, or credentials.
+- **Private Workspace Isolation**:
+  - All workspace APIs require authentication and user-owned resources are checked against the signed-in user. AI cache entries and browser-side Shorts tracking are scoped per user; account changes clear in-memory workspace data.
+  - Channel analytics only enriches publicly discoverable videos and confirms YouTube `privacyStatus` is `public`; private and unlisted videos are excluded.
+- **YouTube Comment Auto-Reply**:
+  - Opt-in background monitoring creates concise AI replies to new top-level comments on public videos. Replies are posted automatically when enabled; comment text and generated replies are not stored by StudioPulse.
+  - Private/unlisted videos, channel-owner comments, and comments marked unsafe or spam are skipped. The channel's reply instructions are configurable, and monitoring can be disabled at any time.
 - **Security, BYOK Encryption, Caching & Rate Limiting**:
   - Stateless JWT authentication (`/api/auth/register`, `/api/auth/login`, `/api/auth/me`) + strict user ownership checks.
   - **BYOK AES-256-GCM Encryption**: `PUT/GET/DELETE /api/settings/api-key` encrypts user Gemini keys with a random 12-byte IV per record; falls back to server `GEMINI_API_KEY` up to a daily free-tier quota (`DAILY_FREE_QUOTA`).

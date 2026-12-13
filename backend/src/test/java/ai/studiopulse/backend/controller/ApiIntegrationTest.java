@@ -88,6 +88,30 @@ class ApiIntegrationTest {
     }
 
     @Test
+    void youtubeAutoReplySettingsAreAuthenticatedAndDisabledByDefault() throws Exception {
+        String token = registerAndGetToken("Auto Reply Creator", "auto-reply@studiopulse.ai", "password123");
+
+        mockMvc.perform(get("/api/youtube/auto-reply")
+                .header("Authorization", "Bearer " + token))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.enabled").value(false))
+            .andExpect(jsonPath("$.instructions").value(
+                "Friendly, concise, and professional. Match the channel's voice."
+            ));
+
+        mockMvc.perform(get("/api/youtube/auto-reply"))
+            .andExpect(status().isUnauthorized());
+
+        mockMvc.perform(put("/api/youtube/auto-reply")
+                .header("Authorization", "Bearer " + token)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                    {"enabled":true,"instructions":"Friendly and brief."}
+                    """))
+            .andExpect(status().isBadRequest());
+    }
+
+    @Test
     void fullV2AuthByokProjectsAndPipelineWorkflow() throws Exception {
         String tokenA = registerAndGetToken("Alice Creator", "alice.v2@studiopulse.ai", "password123");
         String tokenB = registerAndGetToken("Bob Creator", "bob.v2@studiopulse.ai", "password123");
@@ -248,7 +272,7 @@ class ApiIntegrationTest {
         emitter.send(SseEmitter.event().name("stage").data("{\"stage\":\"STAGE:SCORING\"}"));
         emitter.send(SseEmitter.event().name("done").data("{\"signal\":\"DONE:" + runId + "\"}"));
         emitter.complete();
-        when(orchestratorService.streamPublishingKit(any(), any())).thenReturn(emitter);
+        when(orchestratorService.streamPublishingKit(any(), any(), any())).thenReturn(emitter);
 
         MvcResult sseInit = mockMvc.perform(post("/api/ai/generate/stream")
                 .header("Authorization", "Bearer " + tokenA)
@@ -276,6 +300,38 @@ class ApiIntegrationTest {
                     .header("Authorization", "Bearer " + tokenB))
                 .andExpect(status().isOk());
         }
+
+    }
+
+    @Test
+    void historyListsRecentChangesOnlyForTheSignedInUser() throws Exception {
+        String tokenA = registerAndGetToken("History Owner", "history.owner@studiopulse.ai", "password123");
+        String tokenB = registerAndGetToken("Other User", "history.other@studiopulse.ai", "password123");
+
+        mockMvc.perform(get("/api/history"))
+            .andExpect(status().isUnauthorized());
+
+        mockMvc.perform(post("/api/projects")
+                .header("Authorization", "Bearer " + tokenA)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                    {"title":"History Test Project","sourceType":"TEXT"}
+                    """))
+            .andExpect(status().isCreated());
+
+        mockMvc.perform(get("/api/history")
+                .header("Authorization", "Bearer " + tokenA))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$[0].category").value("PROJECT"))
+            .andExpect(jsonPath("$[0].action").value("CREATED"))
+            .andExpect(jsonPath("$[0].summary").doesNotExist())
+            .andExpect(jsonPath("$[0].referenceId").doesNotExist())
+            .andExpect(jsonPath("$[0].createdAt").isNotEmpty());
+
+        mockMvc.perform(get("/api/history")
+                .header("Authorization", "Bearer " + tokenB))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$").isEmpty());
     }
 
     @Test

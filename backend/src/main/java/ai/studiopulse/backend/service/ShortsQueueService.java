@@ -6,6 +6,7 @@ import ai.studiopulse.backend.dto.ProjectDtos.ProjectResponse;
 import ai.studiopulse.backend.dto.ShortsQueueDtos.CreateQueuedShortRequest;
 import ai.studiopulse.backend.dto.ShortsQueueDtos.LongVideoSeed;
 import ai.studiopulse.backend.dto.ShortsQueueDtos.QueuedShortResponse;
+import ai.studiopulse.backend.dto.ShortsQueueDtos.PostProgressResponse;
 import ai.studiopulse.backend.dto.ShortsQueueDtos.SyncNewLongUploadsRequest;
 import ai.studiopulse.backend.dto.ShortsQueueDtos.SyncNewLongUploadsResponse;
 import ai.studiopulse.backend.dto.ShortsQueueDtos.UpdateQueuedShortRequest;
@@ -68,6 +69,7 @@ public class ShortsQueueService {
     );
     private static final int MAX_SYNC_BATCH = 5;
     private static final int MAX_MIX_SEGMENTS = 4;
+    private static final long POST_PROGRESS_TTL_HOURS = 1;
 
     private final QueuedShortRepository queuedShortRepository;
     private final ProjectService projectService;
@@ -79,7 +81,10 @@ public class ShortsQueueService {
     private final ObjectMapper objectMapper;
     private final ShortDraftCaller shortDraftCaller;
     private final Map<String, Client> clientCache = new ConcurrentHashMap<>();
+    private final Map<UUID, UploadProgress> postProgressByShortId = new ConcurrentHashMap<>();
     private final ExecutorService cutExecutor = Executors.newVirtualThreadPerTaskExecutor();
+
+    private record UploadProgress(String status, int percent, Instant updatedAt) {}
 
     public interface ShortDraftCaller {
         String generateShortDraftJson(String apiKey, String model, String prompt, GenerateContentConfig config);
@@ -176,6 +181,17 @@ public class ShortsQueueService {
         return queuedShortRepository.findAllByUserIdOrderByCreatedAtDesc(userId).stream()
             .map(this::toResponse)
             .toList();
+    }
+
+    public PostProgressResponse getPostProgress(UUID shortId, UUID userId) {
+        queuedShortRepository.findByIdAndUserId(shortId, userId)
+            .orElseThrow(() -> new ResourceNotFoundException("Queued Short not found"));
+
+        UploadProgress progress = postProgressByShortId.get(shortId);
+        if (progress == null || progress.updatedAt().isBefore(Instant.now().minus(POST_PROGRESS_TTL_HOURS, ChronoUnit.HOURS))) {
+            return new PostProgressResponse("IDLE", 0);
+        }
+        return new PostProgressResponse(progress.status(), progress.percent());
     }
 
     @Transactional
@@ -439,6 +455,7 @@ public class ShortsQueueService {
     ) {
         QueuedShort entity = queuedShortRepository.findByIdAndUserId(shortId, userId)
             .orElseThrow(() -> new ResourceNotFoundException("Queued Short not found"));
+        postProgressByShortId.remove(shortId);
 
         byte[] clipBytes = null;
         String clipMime = "video/mp4";
@@ -471,15 +488,25 @@ public class ShortsQueueService {
                 ? Arrays.stream(entity.getHashtagsCsv().split(",")).map(String::trim).filter(s -> !s.isBlank()).toList()
                 : List.of("shorts");
 
-            UploadedYoutubeVideoResult uploaded = youtubePublishService.uploadShortVideo(
-                userId,
-                entity.getShortTitle(),
-                entity.getShortsCaption(),
-                hashtags,
-                privacyStatus,
-                clipBytes,
-                clipMime
-            );
+            updatePostProgress(shortId, "UPLOADING", 0);
+            UploadedYoutubeVideoResult uploaded;
+            try {
+                uploaded = youtubePublishService.uploadShortVideo(
+                    userId,
+                    entity.getShortTitle(),
+                    entity.getShortsCaption(),
+                    hashtags,
+                    privacyStatus,
+                    clipBytes,
+                    clipMime,
+                    percent -> updatePostProgress(shortId, "UPLOADING", percent)
+                );
+            } catch (RuntimeException ex) {
+                UploadProgress current = postProgressByShortId.get(shortId);
+                updatePostProgress(shortId, "FAILED", current != null ? current.percent() : 0);
+                throw ex;
+            }
+            updatePostProgress(shortId, "COMPLETE", 100);
             entity.setPublishedYoutubeVideoId(uploaded.videoId());
             entity.setPublishedYoutubeUrl(uploaded.shortsUrl());
         }
@@ -487,6 +514,14 @@ public class ShortsQueueService {
         entity.setStatus("POSTED");
         entity.setScheduledFor(Instant.now());
         return toResponse(queuedShortRepository.save(entity));
+    }
+
+    private void updatePostProgress(UUID shortId, String status, int percent) {
+        Instant now = Instant.now();
+        postProgressByShortId.entrySet().removeIf(entry ->
+            entry.getValue().updatedAt().isBefore(now.minus(POST_PROGRESS_TTL_HOURS, ChronoUnit.HOURS))
+        );
+        postProgressByShortId.put(shortId, new UploadProgress(status, Math.max(0, Math.min(100, percent)), now));
     }
 
     private void scheduleAsyncVideoCut(QueuedShort saved) {
@@ -508,7 +543,7 @@ public class ShortsQueueService {
                     queuedShortRepository.save(row);
                 });
             } catch (Exception ex) {
-                log.warn("Background Short video cut failed for {}: {}", id, ex.getMessage());
+                log.warn("Background Short video cut failed: {}", ex.getClass().getSimpleName());
                 queuedShortRepository.findById(id).ifPresent(row -> {
                     row.setCutClipStatus("FAILED");
                     row.setCutClipError(truncate(ex.getMessage(), 480));
@@ -601,7 +636,7 @@ public class ShortsQueueService {
                 return objectMapper.readValue(json, ShortDraftPayload.class);
             }
         } catch (Exception ex) {
-            log.debug("Using smart fallback Short draft for video {}: {}", video.videoId(), ex.getMessage());
+            log.debug("Using smart fallback Short draft: {}", ex.getClass().getSimpleName());
         }
         return buildFallbackShortDraft(video, cutMode);
     }

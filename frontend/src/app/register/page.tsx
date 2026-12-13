@@ -5,9 +5,12 @@ import { useRouter } from "next/navigation";
 import { FormEvent, useState } from "react";
 import { ArrowRight, Loader2, Sparkles } from "lucide-react";
 import { api, ApiError, storeAuthSession } from "@/lib/api";
+import { useAppDispatch } from "@/store/hooks";
+import { clearWorkspaceState } from "@/store/workspaceSlice";
 
 export default function RegisterPage() {
   const router = useRouter();
+  const dispatch = useAppDispatch();
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -20,6 +23,7 @@ export default function RegisterPage() {
     setSubmitting(true);
     try {
       const auth = await api.register({ fullName, email, password });
+      dispatch(clearWorkspaceState());
       storeAuthSession(auth);
       router.push("/dashboard");
     } catch (err) {

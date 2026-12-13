@@ -7,6 +7,7 @@ import ai.studiopulse.backend.dto.ProjectDtos.DashboardStatsResponse;
 import ai.studiopulse.backend.dto.ProjectDtos.ProjectResponse;
 import ai.studiopulse.backend.dto.ProjectDtos.UpdateProjectRequest;
 import ai.studiopulse.backend.security.CustomUserDetails;
+import ai.studiopulse.backend.service.HistoryService;
 import ai.studiopulse.backend.service.ProjectService;
 import ai.studiopulse.backend.service.YoutubeIngestionService;
 import ai.studiopulse.backend.service.YoutubePublishService;
@@ -39,6 +40,7 @@ public class ProjectController {
     private final ProjectService projectService;
     private final YoutubeIngestionService youtubeIngestionService;
     private final YoutubePublishService youtubePublishService;
+    private final HistoryService historyService;
 
     @GetMapping
     @Operation(summary = "List all workspace projects for the signed-in user")
@@ -63,6 +65,7 @@ public class ProjectController {
         @AuthenticationPrincipal CustomUserDetails principal
     ) {
         ProjectResponse created = projectService.createProject(request, principal.getId());
+        historyService.record(principal.getId(), "PROJECT", "CREATED");
         return ResponseEntity.status(HttpStatus.CREATED).body(created);
     }
 
@@ -82,7 +85,9 @@ public class ProjectController {
         @Valid @RequestBody UpdateProjectRequest request,
         @AuthenticationPrincipal CustomUserDetails principal
     ) {
-        return ResponseEntity.ok(projectService.updateProject(projectId, request, principal.getId()));
+        ProjectResponse updated = projectService.updateProject(projectId, request, principal.getId());
+        historyService.record(principal.getId(), "PROJECT", "UPDATED");
+        return ResponseEntity.ok(updated);
     }
 
     @DeleteMapping("/{projectId}")
@@ -91,7 +96,9 @@ public class ProjectController {
         @PathVariable UUID projectId,
         @AuthenticationPrincipal CustomUserDetails principal
     ) {
+        ProjectResponse project = projectService.getProject(projectId, principal.getId());
         projectService.deleteProject(projectId, principal.getId());
+        historyService.record(principal.getId(), "PROJECT", "DELETED");
         return ResponseEntity.noContent().build();
     }
 

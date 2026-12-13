@@ -39,6 +39,7 @@ import {
   findUnqueuedLongVideos,
   formatQueuedShortCopyBundle,
   getLongFormVideos,
+  isShortPublishedToYoutube,
   parseClipSegments,
   toDatetimeLocalValue,
 } from "@/lib/shortsQueue";
@@ -47,6 +48,12 @@ import { ChannelVideoDto, QueuedShortResponse, QueuedShortStatus, ShortCutMode, 
 
 const AUTO_QUEUE_KEY = "studiopulse_auto_queue_shorts";
 const SEEN_LONG_IDS_KEY = "studiopulse_seen_long_video_ids";
+
+interface PostProgressState {
+  mode: "file" | "autocut";
+  phase: "uploading" | "youtube_upload" | "publishing";
+  percent: number | null;
+}
 
 export default function ShortsQueuePage() {
   const {
@@ -71,6 +78,7 @@ export default function ShortsQueuePage() {
   const [postPrivacy, setPostPrivacy] = useState<"public" | "unlisted" | "private">("public");
   const [postFile, setPostFile] = useState<File | null>(null);
   const [postingId, setPostingId] = useState<string | null>(null);
+  const [postProgress, setPostProgress] = useState<PostProgressState | null>(null);
   const [cuttingId, setCuttingId] = useState<string | null>(null);
   const [previewShort, setPreviewShort] = useState<QueuedShortResponse | null>(null);
   const [previewReplayKey, setPreviewReplayKey] = useState(0);
@@ -153,13 +161,14 @@ export default function ShortsQueuePage() {
   }, [previewShort?.id, previewShort?.cutClipReady, localVideoUrl]);
 
   useEffect(() => {
+    if (!user) return;
     try {
-      const saved = window.localStorage.getItem(AUTO_QUEUE_KEY);
-      if (saved === "0") setAutoQueueEnabled(false);
+      const saved = window.localStorage.getItem(`${AUTO_QUEUE_KEY}:${user.id}`);
+      setAutoQueueEnabled(saved !== "0");
     } catch {
       // ignore storage failure
     }
-  }, []);
+  }, [user]);
 
   const loadQueue = useCallback(async () => {
     setLoadingQueue(true);
@@ -209,14 +218,14 @@ export default function ShortsQueuePage() {
 
   // Auto-create a crisp future Short when a brand-new long video upload appears
   useEffect(() => {
-    if (!autoQueueEnabled || loadingQueue || !channel || longVideos.length === 0 || autoSyncedRef.current) {
+    if (!user || !autoQueueEnabled || loadingQueue || !channel || longVideos.length === 0 || autoSyncedRef.current) {
       return;
     }
     autoSyncedRef.current = true;
 
     let knownIds: string[] = [];
     try {
-      const raw = window.localStorage.getItem(SEEN_LONG_IDS_KEY);
+      const raw = window.localStorage.getItem(`${SEEN_LONG_IDS_KEY}:${user.id}`);
       if (raw) knownIds = JSON.parse(raw) as string[];
     } catch {
       knownIds = [];
@@ -231,7 +240,7 @@ export default function ShortsQueuePage() {
 
     try {
       window.localStorage.setItem(
-        SEEN_LONG_IDS_KEY,
+        `${SEEN_LONG_IDS_KEY}:${user.id}`,
         JSON.stringify(longVideos.map((v) => v.videoId))
       );
     } catch {
@@ -263,13 +272,14 @@ export default function ShortsQueuePage() {
       .catch(() => {
         // Non-blocking background sync
       });
-  }, [autoQueueEnabled, loadingQueue, channel, longVideos, queuedShorts, unqueuedLongVideos]);
+  }, [user, autoQueueEnabled, loadingQueue, channel, longVideos, queuedShorts, unqueuedLongVideos]);
 
   const toggleAutoQueue = () => {
+    if (!user) return;
     const next = !autoQueueEnabled;
     setAutoQueueEnabled(next);
     try {
-      window.localStorage.setItem(AUTO_QUEUE_KEY, next ? "1" : "0");
+      window.localStorage.setItem(`${AUTO_QUEUE_KEY}:${user.id}`, next ? "1" : "0");
     } catch {
       // ignore
     }
@@ -398,11 +408,63 @@ export default function ShortsQueuePage() {
     setLocalError(null);
     setNotice(null);
     setPostingId(item.id);
+    setPostProgress(
+      mode === "file"
+        ? { mode, phase: "uploading", percent: 0 }
+        : mode === "autocut"
+        ? { mode, phase: "publishing", percent: null }
+        : null
+    );
+    let pollActive = mode !== "mark";
+    let pollTimer: number | null = null;
+    const uploadMode = mode === "autocut" ? "autocut" : "file";
+    const pollYouTubeProgress = async () => {
+      if (!pollActive) return;
+      try {
+        const progress = await api.getQueuedShortPostProgress(item.id);
+        if (!pollActive) return;
+        if (progress.status === "UPLOADING" || progress.status === "COMPLETE") {
+          setPostProgress({
+            mode: uploadMode,
+            phase: "youtube_upload",
+            percent: progress.percent,
+          });
+        } else if (progress.status === "FAILED") {
+          pollActive = false;
+          return;
+        }
+      } catch (err) {
+        if (pollActive) {
+          setLocalError(
+            err instanceof Error ? err.message : "Could not retrieve YouTube upload progress"
+          );
+        }
+        pollActive = false;
+        return;
+      }
+      if (pollActive) {
+        pollTimer = window.setTimeout(() => void pollYouTubeProgress(), 750);
+      }
+    };
+    if (pollActive) {
+      pollTimer = window.setTimeout(() => void pollYouTubeProgress(), 250);
+    }
     try {
       const updated = await api.postQueuedShortNow(item.id, {
         videoFile: mode === "file" ? postFile : null,
         useAutoCut: mode === "autocut",
         privacyStatus: postPrivacy,
+        onUploadProgress:
+          mode === "file"
+            ? (loaded, total) => {
+                const percent = total > 0 ? Math.min(100, Math.round((loaded / total) * 100)) : 0;
+                setPostProgress(
+                  percent >= 100
+                    ? { mode: "file", phase: "publishing", percent: null }
+                    : { mode: "file", phase: "uploading", percent }
+                );
+              }
+            : undefined,
       });
       setQueuedShorts((prev) => prev.map((s) => (s.id === item.id ? updated : s)));
       setPostDrawerId(null);
@@ -417,12 +479,17 @@ export default function ShortsQueuePage() {
       setNotice(
         updated.publishedYoutubeUrl
           ? `Published Short live to YouTube: ${updated.publishedYoutubeUrl}`
-          : `Short "${updated.shortTitle}" marked POSTED & kit copied to clipboard — upload your cut clip on YouTube Studio.`
+          : mode === "mark"
+          ? `Short "${updated.shortTitle}" marked POSTED in StudioPulse only. It was not uploaded to YouTube.`
+          : `Short "${updated.shortTitle}" was marked POSTED, but YouTube did not return a published video link.`
       );
     } catch (err) {
       setLocalError(err instanceof Error ? err.message : "Failed to post Short immediately");
     } finally {
+      pollActive = false;
+      if (pollTimer != null) window.clearTimeout(pollTimer);
       setPostingId(null);
+      setPostProgress(null);
     }
   };
 
@@ -586,6 +653,44 @@ export default function ShortsQueuePage() {
           </div>
         )}
 
+        {postProgress && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="rounded-xl border border-studio-emerald/35 bg-studio-emerald/5 px-4 py-3 space-y-2"
+          >
+            <div className="flex items-center justify-between gap-3 text-xs">
+              <span className="font-medium text-studio-ink">
+                {postProgress.phase === "uploading"
+                  ? "Uploading clip to StudioPulse"
+                  : postProgress.phase === "youtube_upload"
+                  ? "Uploading video to YouTube"
+                  : postProgress.mode === "autocut"
+                  ? "Preparing auto-cut clip for YouTube..."
+                  : "Clip sent. Publishing to YouTube..."}
+              </span>
+              {postProgress.percent != null && (
+                <span className="font-mono font-semibold tabular-nums text-studio-emerald">
+                  {postProgress.percent}%
+                </span>
+              )}
+            </div>
+            <progress
+              aria-label="Short upload progress"
+              max={100}
+              value={postProgress.percent ?? undefined}
+              className="h-2 w-full accent-emerald-500"
+            />
+            <p className="text-[11px] text-studio-muted">
+              {postProgress.phase === "uploading"
+                ? "Percentage shows the clip transfer from your browser to StudioPulse."
+                : postProgress.phase === "youtube_upload"
+                ? "Percentage shows video bytes sent to YouTube; completion is confirmed when YouTube responds."
+                : "Waiting for the YouTube upload to start or finish processing."}
+            </p>
+          </div>
+        )}
+
         {!channel ? (
           <div className="rounded-2xl border border-dashed border-studio-border bg-studio-surface p-10 text-center space-y-3">
             <Tv className="h-8 w-8 text-studio-accent mx-auto" />
@@ -708,14 +813,20 @@ export default function ShortsQueuePage() {
                               <div className="flex flex-wrap items-center gap-1.5">
                                 <span
                                   className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${
-                                    item.status === "POSTED"
+                                    isShortPublishedToYoutube(item)
                                       ? "bg-studio-emerald/15 text-studio-emerald"
+                                      : item.status === "POSTED"
+                                      ? "bg-studio-amber/15 text-studio-amber"
                                       : item.status === "SCHEDULED"
                                       ? "bg-studio-pulse/15 text-studio-pulse"
                                       : "bg-studio-amber/15 text-studio-amber"
                                   }`}
                                 >
-                                  {item.status}
+                                  {isShortPublishedToYoutube(item)
+                                    ? "LIVE ON YOUTUBE"
+                                    : item.status === "POSTED"
+                                    ? "MARKED POSTED"
+                                    : item.status}
                                 </span>
                                 {item.cutMode === "MIX" ? (
                                   <span className="inline-flex items-center gap-1 rounded-full border border-studio-accent/45 bg-studio-accent/15 px-2 py-0.5 text-[10px] font-bold text-studio-accent">
@@ -895,7 +1006,7 @@ export default function ShortsQueuePage() {
                                   Live Short
                                 </a>
                               )}
-                              {item.status !== "POSTED" && (
+                              {!isShortPublishedToYoutube(item) && (
                                 <button
                                   type="button"
                                   disabled={busy || postingId === item.id}
@@ -910,7 +1021,7 @@ export default function ShortsQueuePage() {
                                   ) : (
                                     <Send className="h-3 w-3" />
                                   )}
-                                  Post Now
+                                  Post Options
                                 </button>
                               )}
                               {sourceVideo && (
@@ -940,7 +1051,7 @@ export default function ShortsQueuePage() {
                             <div className="rounded-xl border border-studio-emerald/35 bg-studio-surface p-3 space-y-2.5">
                               <div className="flex flex-wrap items-center justify-between gap-2">
                                 <span className="text-xs font-bold text-studio-ink">
-                                  Post This Short Immediately
+                                  Publish this Short or prepare it for manual upload
                                 </span>
                                 <div className="flex flex-wrap items-center gap-2">
                                   {youtubeStatus && !youtubeStatus.connected && (
@@ -990,7 +1101,7 @@ export default function ShortsQueuePage() {
                                 {item.cutClipReady && (
                                   <button
                                     type="button"
-                                    disabled={postingId === item.id}
+                                    disabled={postingId === item.id || !youtubeStatus?.connected}
                                     onClick={() => void handlePostNow(item, "autocut")}
                                     className="inline-flex items-center gap-1.5 rounded-lg bg-studio-emerald px-3 py-1.5 text-[11px] font-semibold text-studio-accent-ink hover:opacity-90 disabled:opacity-50"
                                   >
@@ -1005,7 +1116,7 @@ export default function ShortsQueuePage() {
                                   className="inline-flex items-center gap-1.5 rounded-lg bg-studio-accent px-3 py-1.5 text-[11px] font-semibold text-studio-accent-ink hover:opacity-90 disabled:opacity-50"
                                 >
                                   <Send className="h-3 w-3" />
-                                  Post Immediately (Copy Kit &amp; Mark Posted)
+                                  Copy Kit &amp; Mark as Posted (No YouTube Upload)
                                 </button>
                               </div>
 
@@ -1034,7 +1145,7 @@ export default function ShortsQueuePage() {
                                   </select>
                                   <button
                                     type="button"
-                                    disabled={!postFile || postingId === item.id}
+                                    disabled={!postFile || postingId === item.id || !youtubeStatus?.connected}
                                     onClick={() => void handlePostNow(item, "file")}
                                     className="inline-flex items-center gap-1.5 rounded-lg bg-studio-emerald px-3 py-1.5 text-[11px] font-semibold text-studio-accent-ink hover:opacity-90 disabled:opacity-50"
                                   >
@@ -1453,7 +1564,7 @@ export default function ShortsQueuePage() {
                       </div>
                     )}
                     <p className="text-[11px] text-studio-muted">
-                      Attach your trimmed vertical clip (.mp4/.mov) to preview the exact local file above and publish directly to YouTube, or mark it posted immediately with the copy kit.
+                      To upload to YouTube, connect OAuth and attach a video clip or use a ready auto-cut clip. Copying the kit and marking it posted only changes its status in StudioPulse.
                     </p>
                     {previewShort.cutClipStatus === "FAILED" && previewShort.cutClipError && (
                       <div className="rounded-lg border border-studio-rose/35 bg-studio-rose/10 px-3 py-2 text-[11px] text-studio-rose">
@@ -1498,12 +1609,12 @@ export default function ShortsQueuePage() {
                           Cut 9:16 Video Now
                         </button>
                       )}
-                      {previewShort.status !== "POSTED" && (
+                      {!isShortPublishedToYoutube(previewShort) && (
                         <>
                           {previewShort.cutClipReady && (
                             <button
                               type="button"
-                              disabled={postingId === previewShort.id}
+                              disabled={postingId === previewShort.id || !youtubeStatus?.connected}
                               onClick={async () => {
                                 await handlePostNow(previewShort, "autocut");
                                 setPreviewShort(null);
@@ -1524,12 +1635,12 @@ export default function ShortsQueuePage() {
                             className="inline-flex items-center gap-1.5 rounded-lg bg-studio-accent px-3 py-1.5 text-xs font-semibold text-studio-accent-ink hover:opacity-90 disabled:opacity-50"
                           >
                             <Send className="h-3.5 w-3.5" />
-                            Post Immediately
+                            Copy Kit &amp; Mark as Posted (No Upload)
                           </button>
                           {postFile && (
                             <button
                               type="button"
-                              disabled={postingId === previewShort.id}
+                              disabled={postingId === previewShort.id || !youtubeStatus?.connected}
                               onClick={async () => {
                                 await handlePostNow(previewShort, "file");
                                 setPreviewShort(null);

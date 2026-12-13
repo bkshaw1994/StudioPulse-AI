@@ -16,6 +16,11 @@ export function findUnqueuedLongVideos(
   return getLongFormVideos(videos).filter((v) => !queuedIds.has(v.videoId));
 }
 
+/** A queued item is actually published only when YouTube returned its video URL. */
+export function isShortPublishedToYoutube(item: QueuedShortResponse): boolean {
+  return Boolean(item.publishedYoutubeUrl?.trim());
+}
+
 /** Suggests the next future ISO upload slot for a Short based on existing queued items. */
 export function computeNextFutureShortSlotIso(
   queuedShorts: QueuedShortResponse[],

@@ -9,6 +9,7 @@ import ai.studiopulse.backend.dto.ShortsQueueDtos.QueuedShortResponse;
 import ai.studiopulse.backend.dto.ShortsQueueDtos.SyncNewLongUploadsRequest;
 import ai.studiopulse.backend.controller.ShortsQueueController;
 import ai.studiopulse.backend.security.CustomUserDetails;
+import ai.studiopulse.backend.service.HistoryService;
 import ai.studiopulse.backend.service.YoutubePublishService.UploadedYoutubeVideoResult;
 import ai.studiopulse.backend.entity.User;
 import ai.studiopulse.backend.dto.ShortsQueueDtos.SyncNewLongUploadsResponse;
@@ -35,6 +36,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.IntConsumer;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -326,7 +328,7 @@ class ShortsQueueServiceTest {
         )).isInstanceOf(BadRequestException.class);
 
         // Controller delegation coverage
-        ShortsQueueController controller = new ShortsQueueController(service);
+        ShortsQueueController controller = new ShortsQueueController(service, Mockito.mock(HistoryService.class));
         CustomUserDetails principal = new CustomUserDetails(
             User.builder().id(userId).email("u@studiopulse.ai").passwordHash("x").fullName("U").build()
         );
@@ -365,17 +367,22 @@ class ShortsQueueServiceTest {
         when(youtubeIngestionService.fetchVideoDetails(any(String.class), any()))
             .thenThrow(new RuntimeException("Offline HTML"));
         when(publishService.uploadShortVideo(
-            any(UUID.class), any(String.class), any(String.class), any(), any(String.class), any(byte[].class), any()
-        )).thenReturn(new UploadedYoutubeVideoResult(
-            "NEW_SHORT_99",
-            "https://www.youtube.com/shorts/NEW_SHORT_99",
-            "https://studio.youtube.com/video/NEW_SHORT_99/edit"
-        ));
+            any(UUID.class), any(String.class), any(String.class), any(), any(String.class), any(byte[].class),
+            any(String.class), any(IntConsumer.class)
+        )).thenAnswer(invocation -> {
+            IntConsumer progress = invocation.getArgument(7);
+            progress.accept(45);
+            return new UploadedYoutubeVideoResult(
+                "NEW_SHORT_99",
+                "https://www.youtube.com/shorts/NEW_SHORT_99",
+                "https://studio.youtube.com/video/NEW_SHORT_99/edit"
+            );
+        });
 
         ShortsQueueService service = new ShortsQueueService(
             repository, projectService, settingsService, youtubeIngestionService, publishService, appProperties, objectMapper, null
         );
-        ShortsQueueController controller = new ShortsQueueController(service);
+        ShortsQueueController controller = new ShortsQueueController(service, Mockito.mock(HistoryService.class));
         CustomUserDetails principal = new CustomUserDetails(
             User.builder().id(userId).email("u@studiopulse.ai").passwordHash("x").fullName("U").build()
         );
@@ -398,6 +405,8 @@ class ShortsQueueServiceTest {
         assertThat(postedDirect.status()).isEqualTo("POSTED");
         assertThat(postedDirect.publishedYoutubeVideoId()).isEqualTo("NEW_SHORT_99");
         assertThat(postedDirect.publishedYoutubeUrl()).isEqualTo("https://www.youtube.com/shorts/NEW_SHORT_99");
+        assertThat(service.getPostProgress(queued.id(), userId).status()).isEqualTo("COMPLETE");
+        assertThat(service.getPostProgress(queued.id(), userId).percent()).isEqualTo(100);
     }
 
     @Test
@@ -408,7 +417,8 @@ class ShortsQueueServiceTest {
         when(youtubeIngestionService.fetchVideoDetails(any(String.class), any()))
             .thenThrow(new RuntimeException("Offline HTML"));
         when(publishService.uploadShortVideo(
-            any(UUID.class), any(String.class), any(String.class), any(), any(String.class), any(byte[].class), any()
+            any(UUID.class), any(String.class), any(String.class), any(), any(String.class), any(byte[].class),
+            any(String.class), any(IntConsumer.class)
         )).thenReturn(new UploadedYoutubeVideoResult(
             "AUTOCUT_SHORT_1",
             "https://www.youtube.com/shorts/AUTOCUT_SHORT_1",
@@ -440,7 +450,7 @@ class ShortsQueueServiceTest {
         ShortsQueueService service = new ShortsQueueService(
             repository, projectService, settingsService, youtubeIngestionService, publishService, cutService, appProperties, objectMapper, null
         );
-        ShortsQueueController controller = new ShortsQueueController(service);
+        ShortsQueueController controller = new ShortsQueueController(service, Mockito.mock(HistoryService.class));
         CustomUserDetails principal = new CustomUserDetails(
             User.builder().id(userId).email("u@studiopulse.ai").passwordHash("x").fullName("U").build()
         );

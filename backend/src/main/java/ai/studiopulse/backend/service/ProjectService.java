@@ -229,7 +229,7 @@ public class ProjectService {
         try {
             return objectMapper.readValue(json, StoredRunPayload.class);
         } catch (JsonProcessingException ex) {
-            log.warn("Failed to deserialize output JSON for run {}: {}", runId, ex.getMessage());
+            log.warn("Failed to deserialize stored generation output");
             return null;
         }
     }

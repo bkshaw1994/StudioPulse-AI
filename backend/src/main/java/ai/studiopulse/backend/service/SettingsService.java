@@ -43,7 +43,7 @@ public class SettingsService {
         user.setKeyIv(encrypted.iv());
         user.setKeyLast4(encrypted.last4());
         User saved = userRepository.save(user);
-        log.info("Stored encrypted BYOK Gemini key ending in ...{} for user {}", encrypted.last4(), userId);
+        log.info("Stored encrypted BYOK Gemini key");
         return buildStatus(saved);
     }
 
@@ -54,7 +54,7 @@ public class SettingsService {
         user.setKeyIv(null);
         user.setKeyLast4(null);
         User saved = userRepository.save(user);
-        log.info("Removed BYOK Gemini key for user {}", userId);
+        log.info("Removed BYOK Gemini key");
         return buildStatus(saved);
     }
 

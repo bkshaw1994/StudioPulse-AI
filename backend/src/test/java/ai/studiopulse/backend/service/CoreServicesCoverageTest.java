@@ -71,10 +71,13 @@ class CoreServicesCoverageTest {
         when(redis.opsForValue()).thenReturn(ops);
 
         AiCacheService cache = new AiCacheService(redis, props);
-        String key1 = cache.computeHash("  Hello   World ", "text", "Gemini-4", "Hype");
-        String key2 = cache.computeHash("Hello World", "TEXT", "gemini-4", "hype");
+        UUID userId = UUID.randomUUID();
+        String key1 = cache.computeHash(userId, "  Hello   World ", "text", "Gemini-4", "Hype");
+        String key2 = cache.computeHash(userId, "Hello World", "TEXT", "gemini-4", "hype");
         assertThat(key1).isEqualTo(key2).hasSize(64);
-        assertThat(cache.computeHash(null, null, null, null)).hasSize(64);
+        assertThat(cache.computeHash(UUID.randomUUID(), "Hello World", "TEXT", "gemini-4", "hype"))
+            .isNotEqualTo(key1);
+        assertThat(cache.computeHash(userId, null, null, null, null)).hasSize(64);
 
         when(ops.get("studiopulse:ai:cache:" + key1)).thenReturn("{\"ok\":true}");
         assertThat(cache.getCachedResponse(key1)).contains("{\"ok\":true}");

@@ -2,10 +2,12 @@ package ai.studiopulse.backend.controller;
 
 import ai.studiopulse.backend.dto.ShortsQueueDtos.CreateQueuedShortRequest;
 import ai.studiopulse.backend.dto.ShortsQueueDtos.QueuedShortResponse;
+import ai.studiopulse.backend.dto.ShortsQueueDtos.PostProgressResponse;
 import ai.studiopulse.backend.dto.ShortsQueueDtos.SyncNewLongUploadsRequest;
 import ai.studiopulse.backend.dto.ShortsQueueDtos.SyncNewLongUploadsResponse;
 import ai.studiopulse.backend.dto.ShortsQueueDtos.UpdateQueuedShortRequest;
 import ai.studiopulse.backend.security.CustomUserDetails;
+import ai.studiopulse.backend.service.HistoryService;
 import ai.studiopulse.backend.service.ShortsQueueService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -44,6 +46,7 @@ import java.util.UUID;
 public class ShortsQueueController {
 
     private final ShortsQueueService shortsQueueService;
+    private final HistoryService historyService;
 
     @GetMapping
     @Operation(summary = "List queued ready-to-post Shorts created from the user's long videos")
@@ -53,13 +56,24 @@ public class ShortsQueueController {
         return ResponseEntity.ok(shortsQueueService.listShorts(principal.getId()));
     }
 
+    @GetMapping("/{shortId}/post-progress")
+    @Operation(summary = "Get the current YouTube upload progress for a queued Short")
+    public ResponseEntity<PostProgressResponse> getPostProgress(
+        @PathVariable UUID shortId,
+        @AuthenticationPrincipal CustomUserDetails principal
+    ) {
+        return ResponseEntity.ok(shortsQueueService.getPostProgress(shortId, principal.getId()));
+    }
+
     @PostMapping("/from-video")
     @Operation(summary = "Create or regenerate a crisp future YouTube Short from any long video")
     public ResponseEntity<QueuedShortResponse> createFromLongVideo(
         @Valid @RequestBody CreateQueuedShortRequest request,
         @AuthenticationPrincipal CustomUserDetails principal
     ) {
-        return ResponseEntity.ok(shortsQueueService.createFromLongVideo(request, principal.getId()));
+        QueuedShortResponse created = shortsQueueService.createFromLongVideo(request, principal.getId());
+        historyService.record(principal.getId(), "SHORTS", "CREATED");
+        return ResponseEntity.ok(created);
     }
 
     @PostMapping("/sync-uploads")
@@ -68,7 +82,11 @@ public class ShortsQueueController {
         @Valid @RequestBody SyncNewLongUploadsRequest request,
         @AuthenticationPrincipal CustomUserDetails principal
     ) {
-        return ResponseEntity.ok(shortsQueueService.syncNewLongUploads(request, principal.getId()));
+        SyncNewLongUploadsResponse result = shortsQueueService.syncNewLongUploads(request, principal.getId());
+        for (QueuedShortResponse created : result.createdShorts()) {
+            historyService.record(principal.getId(), "SHORTS", "AUTO_CREATED");
+        }
+        return ResponseEntity.ok(result);
     }
 
     @PatchMapping("/{shortId}")
@@ -78,7 +96,9 @@ public class ShortsQueueController {
         @Valid @RequestBody UpdateQueuedShortRequest request,
         @AuthenticationPrincipal CustomUserDetails principal
     ) {
-        return ResponseEntity.ok(shortsQueueService.updateQueuedShort(shortId, request, principal.getId()));
+        QueuedShortResponse updated = shortsQueueService.updateQueuedShort(shortId, request, principal.getId());
+        historyService.record(principal.getId(), "SHORTS", "UPDATED");
+        return ResponseEntity.ok(updated);
     }
 
     @PostMapping("/{shortId}/cut")
@@ -87,7 +107,9 @@ public class ShortsQueueController {
         @PathVariable UUID shortId,
         @AuthenticationPrincipal CustomUserDetails principal
     ) {
-        return ResponseEntity.ok(shortsQueueService.cutClipNow(shortId, null, principal.getId()));
+        QueuedShortResponse cut = shortsQueueService.cutClipNow(shortId, null, principal.getId());
+        historyService.record(principal.getId(), "SHORTS", "CLIP_CREATED");
+        return ResponseEntity.ok(cut);
     }
 
     @PostMapping(value = "/{shortId}/cut", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
@@ -97,7 +119,9 @@ public class ShortsQueueController {
         @RequestPart(value = "videoFile", required = false) MultipartFile videoFile,
         @AuthenticationPrincipal CustomUserDetails principal
     ) {
-        return ResponseEntity.ok(shortsQueueService.cutClipNow(shortId, videoFile, principal.getId()));
+        QueuedShortResponse cut = shortsQueueService.cutClipNow(shortId, videoFile, principal.getId());
+        historyService.record(principal.getId(), "SHORTS", "CLIP_CREATED");
+        return ResponseEntity.ok(cut);
     }
 
     @GetMapping(value = "/{shortId}/clip.mp4", produces = "video/mp4")
@@ -123,9 +147,10 @@ public class ShortsQueueController {
         @RequestParam(value = "privacyStatus", required = false, defaultValue = "public") String privacyStatus,
         @AuthenticationPrincipal CustomUserDetails principal
     ) {
-        return ResponseEntity.ok(
-            shortsQueueService.postImmediately(shortId, videoFile, useAutoCut, privacyStatus, principal.getId())
-        );
+        QueuedShortResponse result =
+            shortsQueueService.postImmediately(shortId, videoFile, useAutoCut, privacyStatus, principal.getId());
+        recordPostResult(principal.getId(), result);
+        return ResponseEntity.ok(result);
     }
 
     @PostMapping("/{shortId}/post-now")
@@ -136,9 +161,10 @@ public class ShortsQueueController {
         @RequestParam(value = "privacyStatus", required = false, defaultValue = "public") String privacyStatus,
         @AuthenticationPrincipal CustomUserDetails principal
     ) {
-        return ResponseEntity.ok(
-            shortsQueueService.postImmediately(shortId, null, useAutoCut, privacyStatus, principal.getId())
-        );
+        QueuedShortResponse result =
+            shortsQueueService.postImmediately(shortId, null, useAutoCut, privacyStatus, principal.getId());
+        recordPostResult(principal.getId(), result);
+        return ResponseEntity.ok(result);
     }
 
     @DeleteMapping("/{shortId}")
@@ -148,7 +174,13 @@ public class ShortsQueueController {
         @AuthenticationPrincipal CustomUserDetails principal
     ) {
         shortsQueueService.deleteQueuedShort(shortId, principal.getId());
+        historyService.record(principal.getId(), "SHORTS", "DELETED");
         return ResponseEntity.noContent().build();
+    }
+
+    private void recordPostResult(UUID userId, QueuedShortResponse result) {
+        boolean published = result.publishedYoutubeUrl() != null && !result.publishedYoutubeUrl().isBlank();
+        historyService.record(userId, "SHORTS", published ? "PUBLISHED" : "MARKED_POSTED");
     }
 
     @ExceptionHandler(IllegalStateException.class)

@@ -48,7 +48,7 @@ public class AiJobService {
                     JOB_TTL
                 );
             } catch (Exception ex) {
-                log.debug("Redis async job write skipped (using local store): {}", ex.getMessage());
+                log.debug("Redis async job write skipped: {}", ex.getClass().getSimpleName());
             }
         }
     }
@@ -69,9 +69,9 @@ public class AiJobService {
                     return objectMapper.readValue(json, AiJobStatusResponse.class);
                 }
             } catch (JsonProcessingException ex) {
-                log.debug("Failed to deserialize job {} from Redis: {}", jobId, ex.getMessage());
+                log.debug("Failed to deserialize async job: {}", ex.getClass().getSimpleName());
             } catch (Exception ex) {
-                log.debug("Redis job lookup skipped: {}", ex.getMessage());
+                log.debug("Redis job lookup skipped: {}", ex.getClass().getSimpleName());
             }
         }
         return localJobStore.get(jobId);
