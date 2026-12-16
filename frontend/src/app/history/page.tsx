@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { AlertCircle, History, Loader2, RefreshCw } from "lucide-react";
 import { StudioShell } from "@/components/StudioShell";
+import { DataLoadingSkeleton } from "@/components/StudioLoadingSkeleton";
 import { api } from "@/lib/api";
 import { useStudioWorkspace } from "@/store/useStudioWorkspace";
 import type { HistoryEventResponse } from "@/types/api";
@@ -112,10 +113,7 @@ export default function HistoryPage() {
         )}
 
         {loading && events.length === 0 ? (
-          <div className="flex items-center justify-center gap-2 rounded-2xl border border-studio-border bg-studio-surface p-12 text-sm text-studio-muted">
-            <Loader2 className="h-4 w-4 animate-spin" />
-            Loading history…
-          </div>
+          <DataLoadingSkeleton count={5} />
         ) : events.length === 0 ? (
           <div className="rounded-2xl border border-dashed border-studio-border bg-studio-surface/60 p-12 text-center">
             <History className="mx-auto h-8 w-8 text-studio-muted/70" />

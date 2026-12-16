@@ -123,7 +123,17 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
 
     @ExceptionHandler(Exception.class)
     public ProblemDetail handleUnexpected(Exception ex, HttpServletRequest request) {
-        log.error("Unhandled exception: {}", ex.getClass().getSimpleName());
+        Throwable rootCause = ex;
+        while (rootCause.getCause() != null && rootCause.getCause() != rootCause) {
+            rootCause = rootCause.getCause();
+        }
+        log.error(
+            "Unhandled exception for {} {} (exception {}, root cause {})",
+            request.getMethod(),
+            request.getRequestURI(),
+            ex.getClass().getSimpleName(),
+            rootCause.getClass().getSimpleName()
+        );
         ProblemDetail problem = ProblemDetail.forStatusAndDetail(
             HttpStatus.INTERNAL_SERVER_ERROR,
             "An unexpected internal error occurred"

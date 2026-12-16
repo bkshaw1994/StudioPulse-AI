@@ -242,6 +242,13 @@ public class VideoCutService {
         dlCmd.add("https://www.youtube.com/watch?v=" + sourceVideoId);
 
         CommandResult dlRes = commandRunner.run(dlCmd, Duration.ofSeconds(120));
+        if ((dlRes.exitCode() != 0 || !Files.exists(expectedMp4)) && isHttp403(dlRes.output())) {
+            log.warn("YouTube returned HTTP 403 for a segment download; retrying once with a fresh media URL");
+            List<String> retryCommand = new ArrayList<>(dlCmd);
+            retryCommand.add(retryCommand.size() - 1, "--force-overwrites");
+            retryCommand.add(retryCommand.size() - 1, "--no-continue");
+            dlRes = commandRunner.run(retryCommand, Duration.ofSeconds(120));
+        }
         if (dlRes.exitCode() != 0 || !Files.exists(expectedMp4)) {
             String rawOut = dlRes.output() != null ? dlRes.output() : "";
             String lowerOut = rawOut.toLowerCase(Locale.ROOT);
@@ -250,8 +257,13 @@ public class VideoCutService {
                     "YouTube requires viewer verification to download this video on the server. Upload your original local video file (.mp4/.mov) using 'Cut from Local Video' to generate the 9:16 clip directly, or preview the timestamped parts in the browser."
                 );
             }
+            if (isHttp403(rawOut)) {
+                throw new IllegalStateException(
+                    "YouTube denied the server-side segment request with HTTP 403 after one retry. Try again later, or use 'Cut from Local Video' with the original file."
+                );
+            }
             throw new IllegalStateException(
-                "Unable to fetch video segment via yt-dlp: " + tailOutput(dlRes.output())
+                "Unable to fetch video segment via yt-dlp: " + safeYtDlpOutput(rawOut)
             );
         }
     }
@@ -553,6 +565,22 @@ public class VideoCutService {
         if (output == null || output.isBlank()) return "No process output";
         String trimmed = output.trim();
         return trimmed.length() > 350 ? trimmed.substring(trimmed.length() - 350) : trimmed;
+    }
+
+    private static boolean isHttp403(String output) {
+        if (output == null) return false;
+        String normalized = output.toLowerCase(Locale.ROOT);
+        return normalized.contains("403 forbidden") || normalized.contains("http error 403");
+    }
+
+    private static String safeYtDlpOutput(String output) {
+        if (output == null || output.isBlank()) return "No process output";
+        String sanitized = output.replaceAll("https?://[^\\s\"'<>]+", "[URL redacted]");
+        sanitized = sanitized.replaceAll(
+            "(?i)((?:[?&]|\\b)(?:sig|lsig|signature|token|key|sparams|lsparams|pot)=)[^&\\s]+",
+            "$1[redacted]"
+        );
+        return tailOutput(sanitized);
     }
 
     private static void deleteQuietly(Path p) {

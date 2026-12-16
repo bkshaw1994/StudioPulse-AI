@@ -8,6 +8,7 @@ import org.junit.jupiter.api.io.TempDir;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -120,6 +121,71 @@ class VideoCutServiceTest {
         );
         assertThatThrownBy(() -> failingEncode.cutUploadedSourceToShort(shortId, new byte[] {1, 2, 3}, "00:10 - 00:30", "HOOK"))
             .isInstanceOf(IllegalStateException.class);
+    }
+
+    @Test
+    void retries403OnceAndDoesNotExposeSignedMediaUrls() throws Exception {
+        UUID retryId = UUID.randomUUID();
+        AtomicInteger retryAttempts = new AtomicInteger();
+        VideoCutService retryingService = new VideoCutService(
+            tempDir,
+            (cmd, timeout) -> {
+                if (cmd.getFirst().contains("yt-dlp")) {
+                    if (retryAttempts.incrementAndGet() == 1) {
+                        return new CommandResult(
+                            1,
+                            "Server returned 403 Forbidden https://cdn.example/video?sig=temporary-secret"
+                        );
+                    }
+                    assertThat(cmd).contains("--force-overwrites", "--no-continue");
+                    for (int i = 0; i < cmd.size() - 1; i++) {
+                        if ("-o".equals(cmd.get(i))) {
+                            Files.write(
+                                Path.of(cmd.get(i + 1).replace("%(ext)s", "mp4")),
+                                new byte[] {1, 2, 3}
+                            );
+                            break;
+                        }
+                    }
+                    return new CommandResult(0, "downloaded");
+                }
+                Files.write(Path.of(cmd.getLast()), new byte[] {4, 5, 6});
+                return new CommandResult(0, "encoded");
+            },
+            "/usr/bin/ffmpeg",
+            "/usr/bin/yt-dlp"
+        );
+
+        assertThat(retryingService.cutYoutubeClipToShort(retryId, "CoHMn6F2cQk", "00:10 - 00:30", "HOOK"))
+            .exists();
+        assertThat(retryAttempts).hasValue(2);
+
+        UUID deniedId = UUID.randomUUID();
+        AtomicInteger deniedAttempts = new AtomicInteger();
+        VideoCutService deniedService = new VideoCutService(
+            tempDir,
+            (cmd, timeout) -> {
+                deniedAttempts.incrementAndGet();
+                return new CommandResult(
+                    1,
+                    "Server returned 403 Forbidden https://cdn.example/video?sig=temporary-secret"
+                );
+            },
+            "/usr/bin/ffmpeg",
+            "/usr/bin/yt-dlp"
+        );
+
+        assertThatThrownBy(() -> deniedService.cutYoutubeClipToShort(
+            deniedId,
+            "CoHMn6F2cQk",
+            "00:10 - 00:30",
+            "HOOK"
+        ))
+            .isInstanceOfSatisfying(IllegalStateException.class, error -> {
+                assertThat(error).hasMessageContaining("HTTP 403 after one retry");
+                assertThat(error.getMessage()).doesNotContain("temporary-secret", "cdn.example");
+            });
+        assertThat(deniedAttempts).hasValue(2);
     }
 
     @Test

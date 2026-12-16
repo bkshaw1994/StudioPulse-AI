@@ -23,6 +23,7 @@ import {
 } from "lucide-react";
 import { PaginationBar } from "@/components/PaginationBar";
 import { StudioShell } from "@/components/StudioShell";
+import { StudioLoadingSkeleton } from "@/components/StudioLoadingSkeleton";
 import { paginateItems } from "@/lib/pagination";
 import {
   buildUploadGaps,
@@ -132,11 +133,7 @@ export default function UploadComparisonPage() {
   const lastTwoViewsMetric = lastTwoComparison?.metrics.find((m) => m.label === "Total Views") ?? null;
 
   if (loading) {
-    return (
-      <div className="min-h-screen bg-studio-bg flex items-center justify-center">
-        <Loader2 className="h-7 w-7 animate-spin text-studio-accent" />
-      </div>
-    );
+    return <StudioLoadingSkeleton />;
   }
 
   return (

@@ -1,8 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { Loader2 } from "lucide-react";
 import { StudioShell } from "@/components/StudioShell";
+import { StudioLoadingSkeleton } from "@/components/StudioLoadingSkeleton";
 import { YoutubePublishBetaPanel } from "@/components/YoutubePublishBetaPanel";
 import { useStudioWorkspace } from "@/store/useStudioWorkspace";
 import { PublishingKitDto } from "@/types/api";
@@ -49,11 +49,7 @@ export default function YoutubePublishBetaPage() {
     : availableVideos[0] ?? null;
 
   if (loading) {
-    return (
-      <div className="min-h-screen bg-studio-bg flex items-center justify-center">
-        <Loader2 className="h-7 w-7 animate-spin text-studio-accent" />
-      </div>
-    );
+    return <StudioLoadingSkeleton />;
   }
 
   return (

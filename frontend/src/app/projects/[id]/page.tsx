@@ -21,6 +21,10 @@ import {
 import { ChannelAnalyticsDashboard } from "@/components/ChannelAnalyticsDashboard";
 import { ChannelAuditCard } from "@/components/ChannelAuditCard";
 import { StudioShell } from "@/components/StudioShell";
+import {
+  DataLoadingSkeleton,
+  StudioLoadingSkeleton,
+} from "@/components/StudioLoadingSkeleton";
 import { StudioOutputCards } from "@/components/StudioOutputCards";
 import { VersionDiffDrawer } from "@/components/VersionDiffDrawer";
 import { api, getStoredToken } from "@/lib/api";
@@ -377,11 +381,7 @@ export default function ProjectStudioPage() {
   };
 
   if (loading) {
-    return (
-      <div className="min-h-screen bg-studio-bg flex items-center justify-center">
-        <Loader2 className="h-7 w-7 animate-spin text-studio-accent" />
-      </div>
-    );
+    return <StudioLoadingSkeleton />;
   }
 
   return (
@@ -850,12 +850,7 @@ export default function ProjectStudioPage() {
           )}
 
           {rightView === "analytics" && loadingSnapshot && !channelSnapshot && (
-            <div className="flex min-h-[320px] flex-col items-center justify-center rounded-2xl border border-studio-border bg-studio-surface p-8 text-center">
-              <Loader2 className="h-7 w-7 animate-spin text-studio-accent mb-3" />
-              <p className="text-sm text-studio-muted">
-                Fetching channel metadata, recent video list, and performance graphs...
-              </p>
-            </div>
+            <DataLoadingSkeleton variant="cards" count={3} />
           )}
 
           {rightView === "analytics" && channelSnapshot && (

@@ -5,13 +5,13 @@ import { useEffect, useMemo, useState } from "react";
 import {
   DollarSign,
   Eye,
-  Loader2,
   MessageSquare,
   RefreshCw,
   Tv,
   Users,
 } from "lucide-react";
 import { StudioShell } from "@/components/StudioShell";
+import { StudioLoadingSkeleton } from "@/components/StudioLoadingSkeleton";
 import { computeLiveStatsSummary } from "@/lib/liveStats";
 import { useStudioWorkspace } from "@/store/useStudioWorkspace";
 
@@ -56,11 +56,7 @@ export default function LiveStatsPage() {
   const summary = useMemo(() => computeLiveStatsSummary(snapshot), [snapshot]);
 
   if (loading) {
-    return (
-      <div className="min-h-screen bg-studio-bg flex items-center justify-center">
-        <Loader2 className="h-7 w-7 animate-spin text-studio-accent" />
-      </div>
-    );
+    return <StudioLoadingSkeleton />;
   }
 
   const blocks = [

@@ -11,6 +11,7 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import { StudioShell } from "@/components/StudioShell";
+import { DataLoadingSkeleton } from "@/components/StudioLoadingSkeleton";
 import { api } from "@/lib/api";
 import { useStudioWorkspace } from "@/store/useStudioWorkspace";
 import type { YoutubeAutoReplySettingsResponse } from "@/types/api";
@@ -30,8 +31,8 @@ export default function CommentAutoReplyPage() {
   const [settings, setSettings] = useState<YoutubeAutoReplySettingsResponse | null>(null);
   const [instructions, setInstructions] = useState("");
   const [enabled, setEnabled] = useState(false);
-  const [youtubeConnected, setYoutubeConnected] = useState(false);
-  const [hasAiKey, setHasAiKey] = useState(false);
+  const [youtubeConnected, setYoutubeConnected] = useState<boolean | null>(null);
+  const [hasAiKey, setHasAiKey] = useState<boolean | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -79,7 +80,7 @@ export default function CommentAutoReplyPage() {
     }
   };
 
-  const canEnable = youtubeConnected && hasAiKey;
+  const canEnable = youtubeConnected === true && hasAiKey === true;
 
   return (
     <StudioShell
@@ -117,7 +118,7 @@ export default function CommentAutoReplyPage() {
           </div>
         </section>
 
-        {!youtubeConnected && (
+        {youtubeConnected === false && (
           <div className="rounded-xl border border-studio-amber/40 bg-studio-amber/10 p-4 text-sm text-studio-amber">
             Connect your YouTube account in{" "}
             <Link href="/youtube-publish" className="font-semibold underline underline-offset-2">
@@ -126,7 +127,7 @@ export default function CommentAutoReplyPage() {
             before enabling automatic replies.
           </div>
         )}
-        {!hasAiKey && (
+        {hasAiKey === false && (
           <div className="rounded-xl border border-studio-amber/40 bg-studio-amber/10 p-4 text-sm text-studio-amber">
             Add a Gemini key or configure a server AI key in{" "}
             <Link href="/settings" className="font-semibold underline underline-offset-2">
@@ -137,9 +138,9 @@ export default function CommentAutoReplyPage() {
         )}
 
         {loading ? (
-          <div className="flex items-center justify-center gap-2 rounded-2xl border border-studio-border bg-studio-surface p-12 text-sm text-studio-muted">
-            <Loader2 className="h-4 w-4 animate-spin" />
-            Loading settings…
+          <div className="space-y-5">
+            <DataLoadingSkeleton variant="cards" count={3} />
+            <DataLoadingSkeleton count={2} />
           </div>
         ) : (
           <>
