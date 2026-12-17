@@ -4,6 +4,7 @@ import ai.studiopulse.backend.config.AppProperties;
 import ai.studiopulse.backend.entity.GenerationRun;
 import ai.studiopulse.backend.entity.GenerationRunType;
 import ai.studiopulse.backend.entity.HistoryEvent;
+import ai.studiopulse.backend.entity.LaunchSubscriber;
 import ai.studiopulse.backend.entity.QueuedShort;
 import ai.studiopulse.backend.entity.RefreshToken;
 import ai.studiopulse.backend.entity.SourceType;
@@ -14,6 +15,7 @@ import ai.studiopulse.backend.entity.YoutubeAutoReplyAttempt;
 import ai.studiopulse.backend.entity.YoutubeAutoReplySettings;
 import ai.studiopulse.backend.repository.GenerationRunRepository;
 import ai.studiopulse.backend.repository.HistoryEventRepository;
+import ai.studiopulse.backend.repository.LaunchSubscriberRepository;
 import ai.studiopulse.backend.repository.QueuedShortRepository;
 import ai.studiopulse.backend.repository.RefreshTokenRepository;
 import ai.studiopulse.backend.repository.UserRepository;
@@ -225,6 +227,15 @@ class SupabaseSyncServiceTest {
             .createdAt(Instant.now())
             .build();
 
+        LaunchSubscriber launchSubscriber = LaunchSubscriber.builder()
+            .id(UUID.randomUUID())
+            .email("waitlist@example.com")
+            .fullName("Early Creator")
+            .youtubeChannelUrl("https://www.youtube.com/@early")
+            .source("hero-waitlist")
+            .createdAt(Instant.now())
+            .build();
+
         sync.syncUser(user);
         sync.syncProject(project);
         sync.syncGenerationRun(run);
@@ -234,21 +245,22 @@ class SupabaseSyncServiceTest {
         sync.syncAutoReplySettings(settings);
         sync.syncAutoReplyAttempt(attempt);
         sync.syncRefreshToken(refreshToken);
+        sync.syncLaunchSubscriber(launchSubscriber);
         sync.deleteRecord("generation_runs", run.getId());
         sync.deleteUserCascade(userId);
 
         ArgumentCaptor<HttpRequest> captor = ArgumentCaptor.forClass(HttpRequest.class);
-        verify(httpClient, times(11)).send(captor.capture(), any(HttpResponse.BodyHandler.class));
+        verify(httpClient, times(12)).send(captor.capture(), any(HttpResponse.BodyHandler.class));
 
         List<HttpRequest> requests = captor.getAllValues();
         assertThat(requests.get(0).uri().toString()).isEqualTo("https://demo.supabase.co/rest/v1/users?on_conflict=id");
         assertThat(requests.get(0).method()).isEqualTo("POST");
         assertThat(requests.get(0).headers().firstValue("apikey")).contains("sb_secret_test_key");
         assertThat(requests.get(1).uri().toString()).isEqualTo("https://demo.supabase.co/rest/v1/workspace_projects?on_conflict=id");
-        assertThat(requests.get(9).method()).isEqualTo("DELETE");
-        assertThat(requests.get(9).uri().toString()).contains("/rest/v1/generation_runs?id=eq." + run.getId());
         assertThat(requests.get(10).method()).isEqualTo("DELETE");
-        assertThat(requests.get(10).uri().toString()).contains("/rest/v1/users?id=eq." + userId);
+        assertThat(requests.get(10).uri().toString()).contains("/rest/v1/generation_runs?id=eq." + run.getId());
+        assertThat(requests.get(11).method()).isEqualTo("DELETE");
+        assertThat(requests.get(11).uri().toString()).contains("/rest/v1/users?id=eq." + userId);
 
         // Null and inactive checks
         sync.syncUser(null);
@@ -260,6 +272,7 @@ class SupabaseSyncServiceTest {
         sync.syncAutoReplySettings(null);
         sync.syncAutoReplyAttempt(null);
         sync.syncRefreshToken(null);
+        sync.syncLaunchSubscriber(null);
         sync.deleteRecord("users", null);
         sync.deleteUserCascade(null);
 
@@ -273,6 +286,7 @@ class SupabaseSyncServiceTest {
         YoutubeAutoReplySettingsRepository settingsRepo = mock(YoutubeAutoReplySettingsRepository.class);
         YoutubeAutoReplyAttemptRepository attemptRepo = mock(YoutubeAutoReplyAttemptRepository.class);
         RefreshTokenRepository refreshRepo = mock(RefreshTokenRepository.class);
+        LaunchSubscriberRepository launchRepo = mock(LaunchSubscriberRepository.class);
 
         when(userRepo.findAll()).thenReturn(List.of(user));
         when(projectRepo.findAll()).thenReturn(List.of(project));
@@ -283,6 +297,7 @@ class SupabaseSyncServiceTest {
         when(settingsRepo.findAll()).thenReturn(List.of(settings));
         when(attemptRepo.findAll()).thenReturn(List.of(attempt));
         when(refreshRepo.findAll()).thenReturn(List.of(refreshToken));
+        when(launchRepo.findAll()).thenReturn(List.of(launchSubscriber));
 
         ReflectionTestUtils.setField(sync, "userRepository", userRepo);
         ReflectionTestUtils.setField(sync, "projectRepository", projectRepo);
@@ -293,9 +308,10 @@ class SupabaseSyncServiceTest {
         ReflectionTestUtils.setField(sync, "autoReplySettingsRepository", settingsRepo);
         ReflectionTestUtils.setField(sync, "autoReplyAttemptRepository", attemptRepo);
         ReflectionTestUtils.setField(sync, "refreshTokenRepository", refreshRepo);
+        ReflectionTestUtils.setField(sync, "launchSubscriberRepository", launchRepo);
 
         sync.backfillOnStartup();
-        verify(httpClient, times(20)).send(any(HttpRequest.class), any(HttpResponse.BodyHandler.class));
+        verify(httpClient, times(22)).send(any(HttpRequest.class), any(HttpResponse.BodyHandler.class));
 
         // Handles HTTP 500 and network exceptions gracefully without throwing
         HttpResponse<String> errResponse = mock(HttpResponse.class);

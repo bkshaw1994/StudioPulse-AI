@@ -187,6 +187,38 @@ class SecurityHardeningTest {
             .get("onboardingCompleted").asBoolean()).isTrue();
     }
 
+    @Test
+    void waitlistSubscribePersistsIsIdempotentAndRejectsInvalidEmail() throws Exception {
+        String email = "Waitlist-" + UUID.randomUUID() + "@example.com";
+        MvcResult first = mockMvc.perform(post("/api/public/waitlist")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                    {"email":"%s","fullName":"Early Creator","youtubeChannelUrl":"https://www.youtube.com/@early"}
+                    """.formatted(email)))
+            .andExpect(status().isCreated())
+            .andReturn();
+        var firstJson = objectMapper.readTree(first.getResponse().getContentAsString());
+        assertThat(firstJson.get("alreadySubscribed").asBoolean()).isFalse();
+        assertThat(firstJson.get("email").asText()).isEqualTo(email.toLowerCase());
+
+        MvcResult dup = mockMvc.perform(post("/api/public/waitlist")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                    {"email":"%s"}
+                    """.formatted(email.toLowerCase())))
+            .andExpect(status().isOk())
+            .andReturn();
+        assertThat(objectMapper.readTree(dup.getResponse().getContentAsString())
+            .get("alreadySubscribed").asBoolean()).isTrue();
+
+        mockMvc.perform(post("/api/public/waitlist")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                    {"email":"not-an-email"}
+                    """))
+            .andExpect(status().isBadRequest());
+    }
+
     private String registerAndGetToken(String email) throws Exception {
         MvcResult res = mockMvc.perform(post("/api/auth/register")
                 .contentType(MediaType.APPLICATION_JSON)

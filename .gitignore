@@ -5,6 +5,9 @@ backend/target/
 frontend/node_modules/
 frontend/.next/
 frontend/tsconfig.tsbuildinfo
+marketing/node_modules/
+marketing/.next/
+marketing/.env.local
 *.tsbuildinfo
 *.log
 .DS_Store

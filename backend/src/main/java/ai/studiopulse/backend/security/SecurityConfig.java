@@ -73,7 +73,8 @@ public class SecurityConfig {
                         "/api/auth/login",
                         "/api/auth/refresh",
                         "/api/auth/logout",
-                        "/api/health"
+                        "/api/health",
+                        "/api/public/waitlist"
                     ).permitAll()
                     .requestMatchers(HttpMethod.GET, "/api/youtube/oauth/callback").permitAll()
                     .requestMatchers("/actuator/health", "/actuator/info").permitAll()
