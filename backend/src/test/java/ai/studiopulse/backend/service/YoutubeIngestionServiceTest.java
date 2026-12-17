@@ -478,4 +478,135 @@ class YoutubeIngestionServiceTest {
         assertThat(YoutubeIngestionService.parseClockDurationSeconds("LIVE")).isZero();
         assertThat(YoutubeIngestionService.parseRelativePublishedIso("3 months ago")).isNotBlank();
     }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void mergesRssWithVideosShortsStreamsAndFollowsContinuations() throws Exception {
+        HttpClient mockHttp = Mockito.mock(HttpClient.class);
+        YoutubeIngestionService httpService = new YoutubeIngestionService(new ObjectMapper(), mockHttp);
+
+        String channelHtml = """
+            <html>
+              <meta property="og:title" content="Full Catalog Channel">
+              <script>{"externalId":"UC_FULL_CAT_123456789012","content":"1.2K subscribers"}</script>
+            </html>
+            """;
+
+        StringBuilder rssBuilder = new StringBuilder("<feed>");
+        for (int i = 1; i <= 3; i++) {
+            rssBuilder.append("""
+                <entry>
+                  <yt:videoId>VID_%02d</yt:videoId>
+                  <title>Video %02d</title>
+                  <published>2026-12-%02dT10:00:00Z</published>
+                  <link rel="alternate" href="https://www.youtube.com/watch?v=VID_%02d"/>
+                  <media:statistics views="%d"/>
+                  <media:description>RSS description %d</media:description>
+                </entry>
+                """.formatted(i, i, 20 - i, i, 100 * i, i));
+        }
+        rssBuilder.append("</feed>");
+
+        StringBuilder page1Items = new StringBuilder();
+        for (int i = 1; i <= 18; i++) {
+            if (i > 1) page1Items.append(",");
+            page1Items.append("""
+                {"richItemRenderer":{"content":{"videoRenderer":{
+                  "videoId":"VID_%02d",
+                  "title":{"runs":[{"text":"Video %02d"}]},
+                  "viewCountText":{"simpleText":"%d views"},
+                  "publishedTimeText":{"simpleText":"%d days ago"},
+                  "lengthText":{"simpleText":"8:%02d"}
+                }}}}
+                """.formatted(i, i, 100 * i + 5, i, i));
+        }
+        page1Items.append("""
+            ,{"continuationItemRenderer":{"continuationEndpoint":{"continuationCommand":{"token":"PAGE_2_TOKEN"}}}}
+            """);
+
+        String videosTabHtml = """
+            <html><script>var ytcfg = {"INNERTUBE_API_KEY":"AIzaTestKey123456789012345","INNERTUBE_CLIENT_VERSION":"2.20250101.00.00"};</script>
+            <script>var ytInitialData = {"contents":{"twoColumnBrowseResultsRenderer":{"tabs":[{"tabRenderer":{"content":{"richGridRenderer":{"contents":[%s]}}}}]}}};</script></html>
+            """.formatted(page1Items);
+
+        StringBuilder page2Items = new StringBuilder();
+        for (int i = 19; i <= 32; i++) {
+            if (i > 19) page2Items.append(",");
+            page2Items.append("""
+                {"richItemRenderer":{"content":{"videoRenderer":{
+                  "videoId":"VID_%02d",
+                  "title":{"runs":[{"text":"Video %02d"}]},
+                  "viewCountText":{"simpleText":"%d views"},
+                  "publishedTimeText":{"simpleText":"%d weeks ago"},
+                  "lengthText":{"simpleText":"12:00"}
+                }}}}
+                """.formatted(i, i, 100 * i, i - 15));
+        }
+        String continuationJson = """
+            {"onResponseReceivedActions":[{"appendContinuationItemsAction":{"continuationItems":[%s]}}]}
+            """.formatted(page2Items);
+
+        String shortsTabHtml = """
+            <html><script>var ytInitialData = {"contents":{"richGridRenderer":{"contents":[
+              {"richItemRenderer":{"content":{"shortsLockupViewModel":{
+                "entityId":"shorts-shelf-item-SHORT_99",
+                "onTap":{"innertubeCommand":{"reelWatchEndpoint":{"videoId":"SHORT_99"}}},
+                "overlayMetadata":{"primaryText":{"content":"Quick Short 99"},"secondRow":{"metadataParts":[{"text":{"content":"500 views"}}]}}
+              }}}}
+            ]}}};</script></html>
+            """;
+
+        String streamsTabHtml = """
+            <html><script>var ytInitialData = {"contents":{"richGridRenderer":{"contents":[
+              {"richItemRenderer":{"content":{"videoRenderer":{
+                "videoId":"STREAM_01",
+                "title":{"runs":[{"text":"Live Stream Archive"}]},
+                "viewCountText":{"simpleText":"900 views"},
+                "publishedTimeText":{"simpleText":"2 months ago"},
+                "lengthText":{"simpleText":"1:00:00"}
+              }}}}
+            ]}}};</script></html>
+            """;
+
+        when(mockHttp.send(any(HttpRequest.class), any(HttpResponse.BodyHandler.class))).thenAnswer(inv -> {
+            HttpRequest req = inv.getArgument(0);
+            String uri = req.uri().toString();
+            HttpResponse<String> res = Mockito.mock(HttpResponse.class);
+            if (uri.contains("channel_id=UC_FULL_CAT_123456789012")) {
+                when(res.statusCode()).thenReturn(200);
+                when(res.body()).thenReturn(rssBuilder.toString());
+            } else if (uri.contains("youtubei/v1/browse")) {
+                when(res.statusCode()).thenReturn(200);
+                when(res.body()).thenReturn(continuationJson);
+            } else if (uri.endsWith("/videos")) {
+                when(res.statusCode()).thenReturn(200);
+                when(res.body()).thenReturn(videosTabHtml);
+            } else if (uri.endsWith("/shorts")) {
+                when(res.statusCode()).thenReturn(200);
+                when(res.body()).thenReturn(shortsTabHtml);
+            } else if (uri.endsWith("/streams")) {
+                when(res.statusCode()).thenReturn(200);
+                when(res.body()).thenReturn(streamsTabHtml);
+            } else if (uri.endsWith("/@fullcat")) {
+                when(res.statusCode()).thenReturn(200);
+                when(res.body()).thenReturn(channelHtml);
+            } else {
+                when(res.statusCode()).thenReturn(404);
+                when(res.body()).thenReturn("");
+            }
+            return res;
+        });
+
+        ChannelSnapshotDto snapshot = httpService.fetchChannelSnapshot("https://www.youtube.com/@fullcat");
+        assertThat(snapshot.videoCount()).isEqualTo(34);
+        assertThat(snapshot.longFormCount()).isEqualTo(33);
+        assertThat(snapshot.shortsCount()).isEqualTo(1);
+        var vid01 = snapshot.videos().stream().filter(v -> "VID_01".equals(v.videoId())).findFirst().orElseThrow();
+        assertThat(vid01.publishedAt()).isEqualTo("2026-12-19T10:00:00Z");
+        assertThat(vid01.durationSeconds()).isEqualTo(481);
+        assertThat(vid01.descriptionSnippet()).isEqualTo("RSS description 1");
+        assertThat(snapshot.videos()).anyMatch(v -> "VID_32".equals(v.videoId()));
+        assertThat(snapshot.videos()).anyMatch(v -> "STREAM_01".equals(v.videoId()));
+        assertThat(snapshot.videos()).anyMatch(v -> "SHORT_99".equals(v.videoId()) && v.shortVideo());
+    }
 }

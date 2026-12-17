@@ -113,6 +113,15 @@ public class YoutubeIngestionService {
         "(\\d+)\\s+(second|minute|min|hour|hr|day|week|month|year)s?\\s+ago",
         Pattern.CASE_INSENSITIVE
     );
+    private static final Pattern INNERTUBE_API_KEY_PATTERN = Pattern.compile(
+        "\"INNERTUBE_API_KEY\"\\s*:\\s*\"([A-Za-z0-9_-]{20,80})\""
+    );
+    private static final Pattern INNERTUBE_CLIENT_VERSION_PATTERN = Pattern.compile(
+        "\"INNERTUBE_CLIENT_VERSION\"\\s*:\\s*\"([0-9.]+)\""
+    );
+    private static final int MAX_TAB_VIDEOS = 500;
+    private static final int MAX_SHORTS_IDS = 500;
+    private static final int MAX_CONTINUATION_PAGES = 15;
 
     private final ObjectMapper objectMapper;
     private final HttpClient httpClient;
@@ -576,33 +585,61 @@ public class YoutubeIngestionService {
     }
 
     private List<ChannelVideoDto> fetchChannelRssVideos(String channelId, String canonicalChannelUrl) {
-        String shortsHtml = fetchTabHtml(canonicalChannelUrl, "shorts");
+        List<ChannelVideoDto> primaryRss = List.of();
+        List<ChannelVideoDto> shortsRss = List.of();
+        String shortsHtml = null;
+        String videosHtml = null;
+        String streamsHtml = null;
+
+        try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+            var primaryFuture = CompletableFuture.supplyAsync(() ->
+                (channelId != null && !channelId.isBlank())
+                    ? parseRssFeed("https://www.youtube.com/feeds/videos.xml?channel_id=" + channelId, false, Set.of())
+                    : List.<ChannelVideoDto>of(),
+                executor
+            );
+            var shortsRssFuture = CompletableFuture.supplyAsync(() ->
+                (channelId != null && channelId.startsWith("UC") && channelId.length() > 2)
+                    ? parseRssFeed("https://www.youtube.com/feeds/videos.xml?playlist_id=UUSH" + channelId.substring(2), true, Set.of())
+                    : List.<ChannelVideoDto>of(),
+                executor
+            );
+            var shortsHtmlFuture = CompletableFuture.supplyAsync(() -> fetchTabHtml(canonicalChannelUrl, "shorts"), executor);
+            var videosHtmlFuture = CompletableFuture.supplyAsync(() -> fetchTabHtml(canonicalChannelUrl, "videos"), executor);
+            var streamsHtmlFuture = CompletableFuture.supplyAsync(() -> fetchTabHtml(canonicalChannelUrl, "streams"), executor);
+
+            primaryRss = primaryFuture.join();
+            shortsRss = shortsRssFuture.join();
+            shortsHtml = shortsHtmlFuture.join();
+            videosHtml = videosHtmlFuture.join();
+            streamsHtml = streamsHtmlFuture.join();
+        } catch (Exception ex) {
+            log.debug("Parallel channel feed fetch fell back cleanly: {}", ex.getClass().getSimpleName());
+        }
+
         Set<String> knownShortIds = extractShortsTabVideoIds(shortsHtml);
-
-        List<ChannelVideoDto> primaryFeed = (channelId != null && !channelId.isBlank())
-            ? parseRssFeed(
-                "https://www.youtube.com/feeds/videos.xml?channel_id=" + channelId,
-                false,
-                knownShortIds
-            )
-            : List.of();
-        List<ChannelVideoDto> shortsFeed = (channelId != null && channelId.startsWith("UC") && channelId.length() > 2)
-            ? parseRssFeed(
-                "https://www.youtube.com/feeds/videos.xml?playlist_id=UUSH" + channelId.substring(2),
-                true,
-                knownShortIds
-            )
-            : List.of();
-
-        if (primaryFeed.isEmpty()) {
-            String videosHtml = fetchTabHtml(canonicalChannelUrl, "videos");
-            primaryFeed = parseVideosTabFromHtml(videosHtml, knownShortIds);
+        List<ChannelVideoDto> htmlShorts = parseShortsTabWithContinuations(shortsHtml);
+        for (ChannelVideoDto s : htmlShorts) {
+            if (s.videoId() != null && !s.videoId().isBlank()) {
+                knownShortIds.add(s.videoId());
+            }
         }
-        if (shortsFeed.isEmpty() && shortsHtml != null) {
-            shortsFeed = parseShortsTabFromHtml(shortsHtml);
+        for (ChannelVideoDto s : shortsRss) {
+            if (s.videoId() != null && !s.videoId().isBlank()) {
+                knownShortIds.add(s.videoId());
+            }
         }
 
-        return mergeChannelFeeds(primaryFeed, shortsFeed, knownShortIds);
+        List<ChannelVideoDto> htmlVideos = parseVideosTabWithContinuations(videosHtml, knownShortIds);
+        List<ChannelVideoDto> htmlStreams = parseVideosTabWithContinuations(streamsHtml, knownShortIds);
+
+        List<List<ChannelVideoDto>> allSources = new ArrayList<>();
+        allSources.add(shortsRss);
+        allSources.add(primaryRss);
+        allSources.add(htmlShorts);
+        allSources.add(htmlVideos);
+        allSources.add(htmlStreams);
+        return mergeChannelVideoSources(allSources, knownShortIds);
     }
 
     List<ChannelVideoDto> mergeChannelFeeds(
@@ -610,23 +647,23 @@ public class YoutubeIngestionService {
         List<ChannelVideoDto> shortsFeed,
         Set<String> knownShortIds
     ) {
+        return mergeChannelVideoSources(List.of(shortsFeed, primaryFeed), knownShortIds);
+    }
+
+    private List<ChannelVideoDto> mergeChannelVideoSources(
+        List<List<ChannelVideoDto>> sources,
+        Set<String> knownShortIds
+    ) {
         Map<String, ChannelVideoDto> byId = new LinkedHashMap<>();
-        for (ChannelVideoDto video : shortsFeed) {
-            if (video.videoId() != null && !video.videoId().isBlank()) {
-                byId.put(video.videoId(), markAsShort(video));
-            }
-        }
-        for (ChannelVideoDto video : primaryFeed) {
-            if (video.videoId() == null || video.videoId().isBlank()) {
-                continue;
-            }
-            boolean isShort = video.shortVideo()
-                || byId.containsKey(video.videoId())
-                || knownShortIds.contains(video.videoId());
-            ChannelVideoDto normalized = isShort ? markAsShort(video) : video;
-            byId.putIfAbsent(video.videoId(), normalized);
-            if (isShort && !byId.get(video.videoId()).shortVideo()) {
-                byId.put(video.videoId(), normalized);
+        for (List<ChannelVideoDto> source : sources) {
+            if (source == null) continue;
+            for (ChannelVideoDto video : source) {
+                if (video.videoId() == null || video.videoId().isBlank()) {
+                    continue;
+                }
+                boolean isShort = video.shortVideo() || knownShortIds.contains(video.videoId());
+                ChannelVideoDto normalized = isShort ? markAsShort(video) : video;
+                byId.merge(video.videoId(), normalized, (existing, incoming) -> mergeVideoEntries(existing, incoming, isShort));
             }
         }
 
@@ -636,6 +673,63 @@ public class YoutubeIngestionService {
             Comparator.reverseOrder()
         ));
         return merged;
+    }
+
+    private static ChannelVideoDto mergeVideoEntries(
+        ChannelVideoDto existing,
+        ChannelVideoDto incoming,
+        boolean forceShort
+    ) {
+        boolean isShort = forceShort || existing.shortVideo() || incoming.shortVideo();
+        String title = preferRealTitle(existing.title(), incoming.title());
+        String publishedAt = hasText(existing.publishedAt()) ? existing.publishedAt() : incoming.publishedAt();
+        long views = Math.max(existing.views(), incoming.views());
+        double ratingAvg = existing.ratingAverage() > 0 ? existing.ratingAverage() : incoming.ratingAverage();
+        long ratingCount = Math.max(existing.ratingCount(), incoming.ratingCount());
+        String desc = hasText(existing.descriptionSnippet()) ? existing.descriptionSnippet() : incoming.descriptionSnippet();
+        int durationSec = existing.durationSeconds() > 0 ? existing.durationSeconds() : incoming.durationSeconds();
+        long comments = Math.max(existing.commentsCount(), incoming.commentsCount());
+        double watchMin = existing.watchTimeMinutes() > 0 ? existing.watchTimeMinutes() : incoming.watchTimeMinutes();
+        double avgViewDur = existing.avgViewDurationSeconds() > 0 ? existing.avgViewDurationSeconds() : incoming.avgViewDurationSeconds();
+        long subsGained = Math.max(existing.subscribersGained(), incoming.subscribersGained());
+        boolean hasCaptions = existing.hasCaptions() || incoming.hasCaptions();
+        String transcriptPreview = hasText(existing.transcriptPreview()) ? existing.transcriptPreview() : incoming.transcriptPreview();
+        String url = isShort
+            ? "https://www.youtube.com/shorts/" + existing.videoId()
+            : (hasText(existing.url()) ? existing.url() : incoming.url());
+        String thumb = hasText(existing.thumbnailUrl()) ? existing.thumbnailUrl() : incoming.thumbnailUrl();
+
+        return new ChannelVideoDto(
+            existing.videoId(),
+            title,
+            url,
+            thumb,
+            publishedAt,
+            views,
+            ratingAvg,
+            ratingCount,
+            desc,
+            isShort,
+            title.length(),
+            durationSec,
+            comments,
+            watchMin,
+            avgViewDur,
+            subsGained,
+            hasCaptions,
+            transcriptPreview
+        );
+    }
+
+    private static boolean hasText(String value) {
+        return value != null && !value.isBlank();
+    }
+
+    private static String preferRealTitle(String primary, String fallback) {
+        if (hasText(primary) && !primary.startsWith("YouTube Video (") && !primary.startsWith("YouTube Short (")) {
+            return primary;
+        }
+        return hasText(fallback) ? fallback : (primary != null ? primary : "");
     }
 
     private static ChannelVideoDto markAsShort(ChannelVideoDto video) {
@@ -680,7 +774,7 @@ public class YoutubeIngestionService {
             return shortIds;
         }
         Matcher m = SHORTS_LINK_IN_HTML.matcher(shortsHtml);
-        while (m.find() && shortIds.size() < 60) {
+        while (m.find() && shortIds.size() < MAX_SHORTS_IDS) {
             shortIds.add(m.group(1));
         }
         return shortIds;
@@ -708,13 +802,130 @@ public class YoutubeIngestionService {
         return results;
     }
 
+    private List<ChannelVideoDto> parseVideosTabWithContinuations(String html, Set<String> knownShortIds) {
+        return collectTabWithContinuations(html, false, knownShortIds);
+    }
+
+    private List<ChannelVideoDto> parseShortsTabWithContinuations(String html) {
+        return collectTabWithContinuations(html, true, Set.of());
+    }
+
+    private List<ChannelVideoDto> collectTabWithContinuations(
+        String html,
+        boolean shortsTab,
+        Set<String> knownShortIds
+    ) {
+        JsonNode root = extractYtInitialData(html);
+        if (root == null) {
+            return List.of();
+        }
+        List<ChannelVideoDto> results = new ArrayList<>();
+        Set<String> seenIds = new HashSet<>();
+        if (shortsTab) {
+            collectShortsRenderers(root, seenIds, results);
+        } else {
+            collectLockupAndVideoRenderers(root, knownShortIds, seenIds, results);
+        }
+
+        Optional<String> apiKey = extractRegexGroup(INNERTUBE_API_KEY_PATTERN, html);
+        if (apiKey.isEmpty()) {
+            return results;
+        }
+        String clientVersion = extractRegexGroup(INNERTUBE_CLIENT_VERSION_PATTERN, html)
+            .orElse("2.20250101.00.00");
+        String token = extractContinuationToken(root);
+        Set<String> seenTokens = new HashSet<>();
+        int pages = 0;
+
+        while (hasText(token)
+            && seenTokens.add(token)
+            && pages < MAX_CONTINUATION_PAGES
+            && results.size() < MAX_TAB_VIDEOS) {
+            JsonNode nextRoot = fetchBrowseContinuation(apiKey.get(), clientVersion, token);
+            if (nextRoot == null) {
+                break;
+            }
+            int beforeCount = results.size();
+            if (shortsTab) {
+                collectShortsRenderers(nextRoot, seenIds, results);
+            } else {
+                collectLockupAndVideoRenderers(nextRoot, knownShortIds, seenIds, results);
+            }
+            if (results.size() == beforeCount) {
+                break;
+            }
+            token = extractContinuationToken(nextRoot);
+            pages++;
+        }
+        return results;
+    }
+
+    private JsonNode fetchBrowseContinuation(String apiKey, String clientVersion, String token) {
+        try {
+            String body = objectMapper.writeValueAsString(Map.of(
+                "context", Map.of(
+                    "client", Map.of(
+                        "clientName", "WEB",
+                        "clientVersion", clientVersion
+                    )
+                ),
+                "continuation", token
+            ));
+            HttpRequest request = HttpRequest.newBuilder()
+                .uri(URI.create("https://www.youtube.com/youtubei/v1/browse?key=" + URLEncoder.encode(apiKey, StandardCharsets.UTF_8)))
+                .header("Content-Type", "application/json")
+                .header(
+                    "User-Agent",
+                    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+                )
+                .header("Origin", "https://www.youtube.com")
+                .timeout(Duration.ofSeconds(6))
+                .POST(HttpRequest.BodyPublishers.ofString(body))
+                .build();
+            HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
+            if (response.statusCode() != 200 || response.body() == null || response.body().isBlank()) {
+                return null;
+            }
+            return objectMapper.readTree(response.body());
+        } catch (Exception ex) {
+            log.debug("YouTube browse continuation skipped: {}", ex.getClass().getSimpleName());
+            return null;
+        }
+    }
+
+    private String extractContinuationToken(JsonNode node) {
+        if (node == null) return null;
+        if (node.isObject()) {
+            if (node.has("continuationItemRenderer")) {
+                String token = node.get("continuationItemRenderer")
+                    .path("continuationEndpoint")
+                    .path("continuationCommand")
+                    .path("token")
+                    .asText("");
+                if (!token.isBlank()) {
+                    return token;
+                }
+            }
+            for (JsonNode child : node) {
+                String found = extractContinuationToken(child);
+                if (found != null) return found;
+            }
+        } else if (node.isArray()) {
+            for (JsonNode item : node) {
+                String found = extractContinuationToken(item);
+                if (found != null) return found;
+            }
+        }
+        return null;
+    }
+
     private void collectLockupAndVideoRenderers(
         JsonNode node,
         Set<String> knownShortIds,
         Set<String> seenIds,
         List<ChannelVideoDto> out
     ) {
-        if (node == null || out.size() >= 25) return;
+        if (node == null || out.size() >= MAX_TAB_VIDEOS) return;
         if (node.isObject()) {
             if (node.has("lockupViewModel")) {
                 parseLockupViewModel(node.get("lockupViewModel"), knownShortIds, seenIds, out);
@@ -723,12 +934,12 @@ public class YoutubeIngestionService {
             }
             for (JsonNode child : node) {
                 collectLockupAndVideoRenderers(child, knownShortIds, seenIds, out);
-                if (out.size() >= 25) break;
+                if (out.size() >= MAX_TAB_VIDEOS) break;
             }
         } else if (node.isArray()) {
             for (JsonNode item : node) {
                 collectLockupAndVideoRenderers(item, knownShortIds, seenIds, out);
-                if (out.size() >= 25) break;
+                if (out.size() >= MAX_TAB_VIDEOS) break;
             }
         }
     }
@@ -838,7 +1049,7 @@ public class YoutubeIngestionService {
     }
 
     private void collectShortsRenderers(JsonNode node, Set<String> seenIds, List<ChannelVideoDto> out) {
-        if (node == null || out.size() >= 25) return;
+        if (node == null || out.size() >= MAX_TAB_VIDEOS) return;
         if (node.isObject()) {
             if (node.has("shortsLockupViewModel")) {
                 JsonNode slvm = node.get("shortsLockupViewModel");
@@ -888,12 +1099,12 @@ public class YoutubeIngestionService {
             }
             for (JsonNode child : node) {
                 collectShortsRenderers(child, seenIds, out);
-                if (out.size() >= 25) break;
+                if (out.size() >= MAX_TAB_VIDEOS) break;
             }
         } else if (node.isArray()) {
             for (JsonNode item : node) {
                 collectShortsRenderers(item, seenIds, out);
-                if (out.size() >= 25) break;
+                if (out.size() >= MAX_TAB_VIDEOS) break;
             }
         }
     }
@@ -1231,7 +1442,7 @@ public class YoutubeIngestionService {
         if (videos == null || videos.isEmpty()) {
             return List.of();
         }
-        int limit = Math.min(videos.size(), 20);
+        int limit = Math.min(videos.size(), 45);
         try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
             List<CompletableFuture<ChannelVideoDto>> futures = new ArrayList<>();
             for (int i = 0; i < videos.size(); i++) {
