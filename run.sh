@@ -68,7 +68,7 @@ fi
 
 if [ ! -x frontend/node_modules/.bin/next ]; then
   printf 'Installing frontend dependencies...\n'
-  (cd frontend && npm install) || fail "Frontend dependency installation failed."
+  (cd frontend && npm install --ignore-scripts) || fail "Frontend dependency installation failed."
 fi
 
 if command -v docker >/dev/null 2>&1 && docker compose version >/dev/null 2>&1; then

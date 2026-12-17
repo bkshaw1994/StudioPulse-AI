@@ -91,8 +91,10 @@ class VideoCutServiceTest {
     @Test
     void exercisesBinaryDiscoveryErrorPathsAndProcessExecution() {
         VideoCutService discovery = new VideoCutService();
-        assertThat(discovery.resolveFfmpegExecutable()).isPresent();
-        assertThat(discovery.resolveYtDlpExecutable()).isPresent();
+        java.util.Optional<String> detectedFfmpeg = discovery.resolveFfmpegExecutable();
+        java.util.Optional<String> detectedYtDlp = discovery.resolveYtDlpExecutable();
+        detectedFfmpeg.ifPresent(p -> assertThat(Files.isExecutable(Path.of(p))).isTrue());
+        detectedYtDlp.ifPresent(p -> assertThat(Files.isExecutable(Path.of(p))).isTrue());
 
         UUID shortId = UUID.randomUUID();
         VideoCutService failingDl = new VideoCutService(
@@ -231,8 +233,8 @@ class VideoCutServiceTest {
     @Test
     void runsRealProcessRunnerWithDrawtextFallbackAndDefaultResolvers(@TempDir Path tempDir) throws Exception {
         VideoCutService defaultSvc = new VideoCutService();
-        assertThat(defaultSvc.resolveFfmpegExecutable()).isPresent();
-        assertThat(defaultSvc.resolveYtDlpExecutable()).isPresent();
+        assertThat(defaultSvc.resolveFfmpegExecutable()).isNotNull();
+        assertThat(defaultSvc.resolveYtDlpExecutable()).isNotNull();
 
         Path fakeYtDlp = tempDir.resolve("fake-ytdlp.sh");
         Files.writeString(

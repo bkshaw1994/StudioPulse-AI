@@ -119,7 +119,7 @@ export function OnboardingTutorialModal({
   saving = false,
   onComplete,
   onClose,
-}: OnboardingTutorialModalProps) {
+}: Readonly<OnboardingTutorialModalProps>) {
   const [stepIndex, setStepIndex] = useState(0);
 
   useEffect(() => {
@@ -151,11 +151,11 @@ export function OnboardingTutorialModal({
   };
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm"
-      role="dialog"
+    <dialog
+      open
       aria-modal="true"
       aria-labelledby="onboarding-tutorial-title"
+      className="fixed inset-0 z-50 m-0 flex h-full w-full max-h-none max-w-none items-center justify-center border-0 bg-black/60 p-4 backdrop-blur-sm"
     >
       <div className="relative w-full max-w-2xl overflow-hidden rounded-2xl border border-studio-border bg-studio-panel shadow-2xl">
         {/* Progress bar */}
@@ -297,6 +297,6 @@ export function OnboardingTutorialModal({
           </div>
         </div>
       </div>
-    </div>
+    </dialog>
   );
 }
