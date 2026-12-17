@@ -1,29 +1,15 @@
 "use client";
 
-import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { Loader2 } from "lucide-react";
 import { StudioShell } from "@/components/StudioShell";
 import { YoutubePublishBetaPanel } from "@/components/YoutubePublishBetaPanel";
-import { api, getStoredToken } from "@/lib/api";
-import {
-  AiStatusResponse,
-  ChannelSnapshotDto,
-  GenerationRunResponse,
-  ProjectResponse,
-  PublishingKitDto,
-  UserSummary,
-} from "@/types/api";
+import { useStudioWorkspace } from "@/store/useStudioWorkspace";
+import { PublishingKitDto } from "@/types/api";
 
 export default function YoutubePublishBetaPage() {
-  const router = useRouter();
-
-  const [loading, setLoading] = useState(true);
-  const [user, setUser] = useState<UserSummary | null>(null);
-  const [channel, setChannel] = useState<ProjectResponse | null>(null);
-  const [snapshot, setSnapshot] = useState<ChannelSnapshotDto | null>(null);
-  const [runs, setRuns] = useState<GenerationRunResponse[]>([]);
-  const [aiStatus, setAiStatus] = useState<AiStatusResponse | null>(null);
+  const { user, channel, snapshot, runs, aiStatus, loading, error: workspaceError } =
+    useStudioWorkspace();
 
   const [oauthNotice, setOauthNotice] = useState<string | null>(null);
   const [oauthError, setOauthError] = useState<string | null>(null);
@@ -45,45 +31,7 @@ export default function YoutubePublishBetaPage() {
     }
   }, []);
 
-  useEffect(() => {
-    if (!getStoredToken()) {
-      router.replace("/login");
-      return;
-    }
-
-    const load = async () => {
-      const [me, myChannel, ai] = await Promise.all([
-        api.me(),
-        api.getMyChannel(),
-        api.getAiStatus(),
-      ]);
-      setUser(me);
-      setChannel(myChannel);
-      setAiStatus(ai);
-
-      if (myChannel) {
-        const runList = await api.listProjectRuns(myChannel.id);
-        setRuns(runList);
-
-        const snapRun = runList.find((r) => r.channelSnapshot != null);
-        if (snapRun?.channelSnapshot) {
-          setSnapshot(snapRun.channelSnapshot);
-        }
-        if (myChannel.youtubeUrl) {
-          void api
-            .getChannelAnalytics(myChannel.id, myChannel.youtubeUrl)
-            .then((freshSnap) => setSnapshot(freshSnap))
-            .catch(() => null);
-        }
-      }
-    };
-
-    load()
-      .catch((err) =>
-        setOauthError(err instanceof Error ? err.message : "Failed to initialize Direct Publish tab")
-      )
-      .finally(() => setLoading(false));
-  }, [router]);
+  const effectiveOauthError = oauthError ?? workspaceError;
 
   const findSuggestedKitForVideo = useCallback(
     (videoId: string): PublishingKitDto | null => {
@@ -128,7 +76,7 @@ export default function YoutubePublishBetaPage() {
           availableVideos={availableVideos}
           findSuggestedKitForVideo={findSuggestedKitForVideo}
           oauthNotice={oauthNotice}
-          oauthError={oauthError}
+          oauthError={effectiveOauthError}
         />
       </main>
     </StudioShell>

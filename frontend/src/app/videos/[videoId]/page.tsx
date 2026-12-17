@@ -23,6 +23,14 @@ import { ThumbnailStudioPanel } from "@/components/ThumbnailStudioPanel";
 import { YoutubePublishBetaPanel } from "@/components/YoutubePublishBetaPanel";
 import { api, getStoredToken } from "@/lib/api";
 import {
+  computeFormatMetrics,
+  formatAvgDeltaPct,
+  formatVideoDuration,
+  getTitleLimitForVideo,
+  hasLongSeoDescription,
+  hasShortHashtag,
+} from "@/lib/formatMetrics";
+import {
   AiStatusResponse,
   ChannelVideoDto,
   GenerationRunResponse,
@@ -51,6 +59,7 @@ export default function VideoOptimizerPage() {
   const [user, setUser] = useState<UserSummary | null>(null);
   const [channel, setChannel] = useState<ProjectResponse | null>(null);
   const [video, setVideo] = useState<ChannelVideoDto | null>(null);
+  const [formatAvgViews, setFormatAvgViews] = useState<number | null>(null);
   const [aiStatus, setAiStatus] = useState<AiStatusResponse | null>(null);
   const [activeRun, setActiveRun] = useState<GenerationRunResponse | null>(null);
 
@@ -186,6 +195,19 @@ export default function VideoOptimizerPage() {
 
       setTone(myChannel.defaultTone);
       const runs = await api.listProjectRuns(myChannel.id);
+      const snapRun = runs.find((r) => r.channelSnapshot != null);
+      if (snapRun?.channelSnapshot?.videos?.length) {
+        const sameFormat = snapRun.channelSnapshot.videos.filter(
+          (v) => Boolean(v.shortVideo) === Boolean(videoDetails.shortVideo)
+        );
+        const fmtStats = computeFormatMetrics(
+          sameFormat,
+          videoDetails.shortVideo ? "short" : "long"
+        );
+        if (fmtStats.count > 0) {
+          setFormatAvgViews(fmtStats.avgViews);
+        }
+      }
       const existing = runs.find(
         (r) =>
           r.publishingKit != null &&
@@ -338,10 +360,14 @@ export default function VideoOptimizerPage() {
                   )}
                   <div className="min-w-0">
                     <p className="text-xs font-bold text-studio-ink">
-                      Recommended Thumbnail Update &amp; Generator
+                      {video.shortVideo
+                        ? "Shorts Visual Hook & Cover Frame Audit"
+                        : "Recommended Thumbnail Update & Generator"}
                     </p>
                     <p className="text-[11px] text-studio-muted">
-                      Audit this thumbnail&apos;s CTR legibility, see recommended visual changes, and generate 16:9 thumbnails for higher engagement.
+                      {video.shortVideo
+                        ? "Audit your vertical Short frame's focal contrast, text clutter, and first-3-second hook readability."
+                        : "Audit this thumbnail's CTR legibility, see recommended visual changes, and generate 16:9 thumbnails for higher engagement."}
                     </p>
                   </div>
                 </div>
@@ -365,24 +391,93 @@ export default function VideoOptimizerPage() {
                 <img
                   src={video.thumbnailUrl}
                   alt={video.title}
-                  className="h-36 w-64 shrink-0 rounded-xl border border-studio-border object-cover"
+                  className="w-full sm:w-56 md:w-64 aspect-video sm:aspect-auto sm:h-36 shrink-0 rounded-xl border border-studio-border object-cover"
                 />
               )}
               <div className="space-y-2 min-w-0">
-                <span className="inline-flex items-center gap-1 rounded-full border border-studio-border bg-studio-bg px-2.5 py-0.5 text-[11px] font-medium text-studio-muted">
-                  Current YouTube Details
-                </span>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span
+                    className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[10px] font-bold uppercase ${
+                      video.shortVideo
+                        ? "border border-studio-rose/40 bg-studio-rose/15 text-studio-rose"
+                        : "border border-studio-accent/40 bg-studio-accent/15 text-studio-accent"
+                    }`}
+                  >
+                    {video.shortVideo ? "YouTube Short (<60s Vertical)" : "Long-Form Video"}
+                  </span>
+                  <span className="inline-flex items-center gap-1 rounded-full border border-studio-border bg-studio-bg px-2.5 py-0.5 text-[11px] font-medium text-studio-muted">
+                    Current YouTube Details
+                  </span>
+                </div>
                 <h1 className="text-lg font-bold text-studio-ink leading-snug">{video.title}</h1>
                 <div className="flex flex-wrap items-center gap-3 text-xs text-studio-muted font-mono">
                   <span className="inline-flex items-center gap-1 text-studio-ink">
                     <Eye className="h-3.5 w-3.5 text-studio-pulse" />
                     {video.views.toLocaleString()} views
                   </span>
+                  {formatAvgViews !== null && formatAvgViews > 0 && (() => {
+                    const delta = formatAvgDeltaPct(video.views, formatAvgViews);
+                    const above = video.views >= formatAvgViews;
+                    return (
+                      <span
+                        className={`rounded-full px-2 py-0.5 text-[10px] ${
+                          above
+                            ? "bg-studio-emerald/15 text-studio-emerald"
+                            : "bg-studio-amber/15 text-studio-amber"
+                        }`}
+                      >
+                        {above ? `+${delta}%` : `${delta}%`} vs {video.shortVideo ? "Short" : "Long"} avg
+                      </span>
+                    );
+                  })()}
                   <span className="inline-flex items-center gap-1">
                     <ThumbsUp className="h-3.5 w-3.5 text-studio-accent" />
-                    {video.ratingCount.toLocaleString()}
+                    {video.ratingCount.toLocaleString()} (
+                    {video.views > 0 ? ((video.ratingCount / video.views) * 100).toFixed(2) : "0.00"}%)
                   </span>
-                  <span>{video.titleLength}ch title</span>
+                  {(video.durationSeconds ?? 0) > 0 && (
+                    <span className="rounded border border-studio-border bg-studio-bg px-1.5 py-0.5 text-[11px] text-studio-ink">
+                      {formatVideoDuration(video.durationSeconds)}
+                    </span>
+                  )}
+                  <span
+                    className={
+                      video.titleLength <= getTitleLimitForVideo(video)
+                        ? "text-studio-emerald"
+                        : "text-studio-amber"
+                    }
+                  >
+                    {video.titleLength}/{getTitleLimitForVideo(video)}ch{" "}
+                    {video.shortVideo ? "hook" : "title"}
+                  </span>
+                  {video.shortVideo ? (
+                    <span className={hasShortHashtag(video) ? "text-studio-emerald" : "text-studio-amber"}>
+                      {hasShortHashtag(video) ? "#shorts ✓" : "missing #shorts"}
+                    </span>
+                  ) : (
+                    <span className={hasLongSeoDescription(video) ? "text-studio-emerald" : "text-studio-amber"}>
+                      {hasLongSeoDescription(video) ? "SEO Desc ✓" : "thin SEO desc"}
+                    </span>
+                  )}
+                  {(video.avgViewDurationSeconds ?? 0) > 0 && (
+                    <span className="text-studio-pulse">
+                      Avg watch: {formatVideoDuration(video.avgViewDurationSeconds)}
+                      {video.shortVideo && (video.durationSeconds ?? 0) > 0
+                        ? ` (${Math.round(((video.avgViewDurationSeconds ?? 0) / (video.durationSeconds ?? 1)) * 100)}% loop)`
+                        : ""}
+                    </span>
+                  )}
+                  {!video.shortVideo && (video.watchTimeMinutes ?? 0) > 0 && (
+                    <span className="text-studio-emerald">
+                      {Math.round(video.watchTimeMinutes ?? 0).toLocaleString()}m watch time
+                    </span>
+                  )}
+                  {(video.commentsCount ?? 0) > 0 && (
+                    <span>{(video.commentsCount ?? 0).toLocaleString()} comments</span>
+                  )}
+                  {(video.subscribersGained ?? 0) > 0 && (
+                    <span className="text-studio-emerald">+{video.subscribersGained} subs</span>
+                  )}
                   {video.publishedAt && <span>{video.publishedAt.slice(0, 10)}</span>}
                   {video.hasCaptions && (
                     <span className="rounded-full border border-studio-emerald/40 bg-studio-emerald/15 px-2 py-0.5 text-[10px] font-semibold text-studio-emerald">
@@ -392,13 +487,18 @@ export default function VideoOptimizerPage() {
                 </div>
                 <div className="rounded-xl border border-studio-border bg-studio-bg p-3 text-xs text-studio-muted">
                   <div className="flex items-center justify-between mb-1">
-                    <span className="font-semibold text-studio-ink">Current Description</span>
+                    <span className="font-semibold text-studio-ink">
+                      {video.shortVideo ? "Current Shorts Caption & Hashtags" : "Current Description"}
+                    </span>
                     {video.descriptionSnippet && (
                       <CopyButton text={video.descriptionSnippet} label="Copy Current" />
                     )}
                   </div>
                   <p className="line-clamp-3 leading-relaxed">
-                    {video.descriptionSnippet || "No public description found on YouTube — see suggested SEO description below."}
+                    {video.descriptionSnippet ||
+                      (video.shortVideo
+                        ? "No Shorts caption found — keep captions punchy with #shorts and a Related Video link."
+                        : "No public description found on YouTube — see suggested SEO description below.")}
                   </p>
                 </div>
                 {video.transcriptPreview && (

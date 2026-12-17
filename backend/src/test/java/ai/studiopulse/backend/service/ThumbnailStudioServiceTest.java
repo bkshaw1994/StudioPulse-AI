@@ -8,6 +8,8 @@ import ai.studiopulse.backend.dto.ThumbnailStudioDtos.GeneratedThumbnailImageRes
 import ai.studiopulse.backend.dto.ThumbnailStudioDtos.ThumbnailRecommendationRequest;
 import ai.studiopulse.backend.dto.ThumbnailStudioDtos.ThumbnailRecommendationResponse;
 import ai.studiopulse.backend.entity.SourceType;
+import ai.studiopulse.backend.exception.AiServiceException;
+import ai.studiopulse.backend.exception.BadRequestException;
 import ai.studiopulse.backend.service.SettingsService.ResolvedApiKey;
 import ai.studiopulse.backend.service.ThumbnailStudioService.DownloadedThumbnail;
 import ai.studiopulse.backend.service.ThumbnailStudioService.GeneratedImageBytes;
@@ -27,6 +29,7 @@ import java.util.Optional;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.eq;
@@ -211,5 +214,114 @@ class ThumbnailStudioServiceTest {
         assertThat(res.generatorEngine()).isEqualTo("GEMINI_IMAGE");
         assertThat(res.modelUsed()).isEqualTo("gemini-2.5-flash-image");
         assertThat(res.imageDataUrl()).isEqualTo("data:image/png;base64," + Base64.getEncoder().encodeToString(fakePng));
+    }
+
+    @Test
+    void coversCacheHitReferenceCompositeAndValidationErrors() throws Exception {
+        byte[] sampleFrame = ThumbnailStudioService.renderStudioCompositePng(
+            null, "BASE", "RAW", new Color(20, 80, 140)
+        );
+        ThumbnailStudioService service = new ThumbnailStudioService(
+            props,
+            settingsService,
+            projectService,
+            youtubeIngestionService,
+            aiCacheService,
+            objectMapper,
+            (key, model, content, config) -> "{not-valid-json",
+            (key, prompt, ref, mime) -> Optional.empty(),
+            vid -> Optional.of(new DownloadedThumbnail(sampleFrame, "image/png", "https://i.ytimg.com/vi/" + vid + "/hqdefault.jpg"))
+        );
+
+        String cachedPayload = """
+            {
+              "overallScore":82,
+              "mobileLegibilityScore":85,
+              "visualClutterScore":80,
+              "focalContrastScore":84,
+              "curiosityGapScore":79,
+              "redundantTextWarnings":[],
+              "updateRecommendations":["Keep punchy font"],
+              "engagementBoosters":["Add arrow"],
+              "summary":"Cached recommendation",
+              "concepts":[]
+            }
+            """;
+        when(aiCacheService.getCachedResponse("hash123")).thenReturn(Optional.of(cachedPayload));
+        ThumbnailRecommendationResponse cached = service.recommendThumbnails(
+            new ThumbnailRecommendationRequest(null, "LvK_GMColPE", "Focus", "Bold", null),
+            userId
+        );
+        assertThat(cached.summary()).isEqualTo("Cached recommendation");
+
+        // Cache miss with invalid JSON -> AiServiceException
+        when(aiCacheService.getCachedResponse("hash123")).thenReturn(Optional.empty());
+        assertThatThrownBy(() -> service.recommendThumbnails(
+            new ThumbnailRecommendationRequest(null, "LvK_GMColPE", null, null, null),
+            userId
+        )).isInstanceOf(AiServiceException.class);
+
+        // Composite generation using reference thumbnail bytes & invalid accent color fallback
+        GeneratedThumbnailImageResponse composite = service.generateThumbnailImage(
+            new GenerateThumbnailImageRequest(
+                "LvK_GMColPE",
+                "Very Long Boss Title That Wraps Cleanly Across Two Lines On Studio Canvas",
+                "Dramatic boss portrait",
+                "WOW",
+                "LIVE",
+                "not-hex",
+                true
+            ),
+            userId
+        );
+        assertThat(composite.generatorEngine()).isEqualTo("STUDIO_HD_COMPOSITE");
+
+        assertThatThrownBy(() -> service.generateThumbnailImage(
+            new GenerateThumbnailImageRequest("bad!", "Title", "Prompt", null, null, null, false),
+            userId
+        )).isInstanceOf(BadRequestException.class);
+        assertThatThrownBy(() -> service.generateThumbnailImage(
+            new GenerateThumbnailImageRequest(null, "Title", "Prompt", null, null, null, false),
+            userId
+        )).isInstanceOf(BadRequestException.class);
+
+        // Text-only recommendation fallback when thumbnail download is empty & channel is null, plus exception fallback in image gen
+        when(projectService.getPrimaryChannelWorkspace(userId)).thenReturn(null);
+        ThumbnailStudioService fallbackService = new ThumbnailStudioService(
+            props,
+            settingsService,
+            projectService,
+            youtubeIngestionService,
+            aiCacheService,
+            objectMapper,
+            (key, model, content, config) -> cachedPayload,
+            (key, prompt, ref, mime) -> {
+                throw new RuntimeException("image model overloaded");
+            },
+            vid -> Optional.empty()
+        );
+        ThumbnailRecommendationResponse textOnly = fallbackService.recommendThumbnails(
+            new ThumbnailRecommendationRequest(null, "LvK_GMColPE", null, "Crisp", "gemini-4-hydrogen"),
+            userId
+        );
+        assertThat(textOnly.analyzedWithVision()).isFalse();
+
+        GeneratedThumbnailImageResponse fallbackImg = fallbackService.generateThumbnailImage(
+            new GenerateThumbnailImageRequest("LvK_GMColPE", "Title", "Hero frame", null, null, "#10B981", true),
+            userId
+        );
+        assertThat(fallbackImg.generatorEngine()).isEqualTo("STUDIO_HD_COMPOSITE");
+
+        // Portrait 360x640 image covers tall-source branch of drawCoverImage + 3-line wrapping
+        BufferedImage portrait = new BufferedImage(360, 640, BufferedImage.TYPE_INT_RGB);
+        java.io.ByteArrayOutputStream pOut = new java.io.ByteArrayOutputStream();
+        ImageIO.write(portrait, "png", pOut);
+        byte[] portraitComposite = ThumbnailStudioService.renderStudioCompositePng(
+            pOut.toByteArray(),
+            "EXTREMELY DRAMATIC MULTI LINE HEADLINE FOR MOBILE THUMBNAIL CLICKTHROUGH",
+            "",
+            new Color(239, 68, 68)
+        );
+        assertThat(portraitComposite.length).isGreaterThan(1000);
     }
 }

@@ -2,6 +2,7 @@ package ai.studiopulse.backend.service;
 
 import ai.studiopulse.backend.config.AppProperties;
 import ai.studiopulse.backend.dto.GenerationDtos.ChannelSnapshotDto;
+import ai.studiopulse.backend.dto.YoutubePublishDtos.LiveYoutubeVideoResponse;
 import ai.studiopulse.backend.dto.YoutubePublishDtos.OauthUrlResponse;
 import ai.studiopulse.backend.dto.YoutubePublishDtos.SaveYoutubeOauthCredentialsRequest;
 import ai.studiopulse.backend.dto.YoutubePublishDtos.ThumbnailUploadRequest;
@@ -12,6 +13,9 @@ import ai.studiopulse.backend.dto.YoutubePublishDtos.VideoRevisionResponse;
 import ai.studiopulse.backend.dto.YoutubePublishDtos.YoutubeConnectionStatusResponse;
 import ai.studiopulse.backend.entity.User;
 import ai.studiopulse.backend.entity.VideoPublishRevision;
+import ai.studiopulse.backend.exception.AiServiceException;
+import ai.studiopulse.backend.exception.BadRequestException;
+import ai.studiopulse.backend.exception.ResourceNotFoundException;
 import ai.studiopulse.backend.repository.UserRepository;
 import ai.studiopulse.backend.repository.VideoPublishRevisionRepository;
 import ai.studiopulse.backend.service.YoutubePublishService.HttpTransport;
@@ -36,6 +40,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.when;
 
@@ -228,6 +233,218 @@ class YoutubePublishServiceTest {
         assertThat(enriched.shortsCount()).isEqualTo(2);
         assertThat(enriched.longFormCount()).isEqualTo(1);
         assertThat(enriched.totalSubscribersGained()).isEqualTo(65L);
+
+        LiveYoutubeVideoResponse live = service.fetchLiveVideoSnippet("LvK_GMColPE", user.getId());
+        assertThat(live.videoId()).isEqualTo("LvK_GMColPE");
+        assertThat(service.listRevisions(user.getId())).isNotEmpty();
+        assertThat(service.getStatus(user.getId()).connected()).isTrue();
+
+        YoutubeConnectionStatusResponse disconnected = service.disconnect(user.getId());
+        assertThat(disconnected.connected()).isFalse();
+        assertThat(disconnected.hasCustomClientCredentials()).isFalse();
+    }
+
+    @Test
+    void handlesUnconfiguredErrorsAndOauthCallbackDenial() {
+        AppProperties props = new AppProperties();
+        props.getYoutubeOauth().setFrontendUrl("http://localhost:3000");
+
+        YoutubePublishService service = new YoutubePublishService(
+            userRepository, revisionRepository, youtubeIngestionService, encryptionService,
+            props, objectMapper, null, req -> new TransportResponse(500, "{}")
+        );
+
+        assertThatThrownBy(() -> service.createAuthorizeUrl(user.getId()))
+            .isInstanceOf(BadRequestException.class);
+        assertThatThrownBy(() -> service.updateYoutubeVideo("LvK_GMColPE", new UpdateYoutubeVideoRequest("T", "D", List.of(), null), user.getId()))
+            .isInstanceOf(BadRequestException.class);
+        assertThatThrownBy(() -> service.fetchLiveVideoSnippet("invalid!", user.getId()))
+            .isInstanceOf(BadRequestException.class);
+
+        String deniedRedirect = service.handleOauthCallback(null, null, "access_denied");
+        assertThat(deniedRedirect).contains("oauthError=");
+        String invalidStateRedirect = service.handleOauthCallback("code", "missing-state", null);
+        assertThat(invalidStateRedirect).contains("oauthError=");
+    }
+
+    @Test
+    void coversTokenRefreshUpstreamErrorsRollbackGuardsAndDataUrlValidation() {
+        AppProperties props = new AppProperties();
+        props.getEncryption().setMasterKey("test-master-encryption-key-32bytes!");
+        props.getYoutubeOauth().setClientId("global-client-id.apps.googleusercontent.com");
+        props.getYoutubeOauth().setClientSecret("global-secret");
+        props.getYoutubeOauth().setFrontendUrl("http://localhost:3000");
+
+        int[] refreshCalls = {0};
+        boolean[] failPut = {false};
+        boolean[] failThumb = {false};
+        HttpTransport transport = request -> {
+            String url = request.uri().toString();
+            String method = request.method();
+            if (url.contains("oauth2.googleapis.com/token")) {
+                refreshCalls[0]++;
+                return new TransportResponse(200, """
+                    {"access_token":"ya29.refreshed","refresh_token":"1//refreshed","expires_in":3600}
+                    """);
+            }
+            if (url.contains("youtube/v3/channels")) {
+                return new TransportResponse(200, """
+                    {"items":[{"id":"UC_MINE","snippet":{"title":"BK Gaming"},"contentDetails":{"relatedPlaylists":{"uploads":"UU_MINE"}}}]}
+                    """);
+            }
+            if (url.contains("youtube/v3/videos") && "GET".equals(method)) {
+                return new TransportResponse(200, """
+                    {"items":[{"id":"LvK_GMColPE","snippet":{"title":"Old Title","description":"Old","categoryId":"20","tags":[]},"status":{"privacyStatus":"public"},"statistics":{"viewCount":"100","likeCount":"5"}}]}
+                    """);
+            }
+            if (url.contains("youtube/v3/videos") && "PUT".equals(method)) {
+                if (failPut[0]) {
+                    return new TransportResponse(403, """
+                        {"error":{"message":"Quota exceeded on update"}}
+                        """);
+                }
+                return new TransportResponse(200, """
+                    {"id":"LvK_GMColPE","snippet":{"title":"New","description":"","categoryId":"20"}}
+                    """);
+            }
+            if (url.contains("thumbnails/set") && "POST".equals(method)) {
+                if (failThumb[0]) {
+                    return new TransportResponse(400, """
+                        {"error":{"message":"Invalid image frame"}}
+                        """);
+                }
+                return new TransportResponse(200, "{}");
+            }
+            return new TransportResponse(500, "unexpected upstream error");
+        };
+
+        YoutubePublishService service = new YoutubePublishService(
+            userRepository, revisionRepository, youtubeIngestionService, encryptionService,
+            props, objectMapper, null, transport
+        );
+
+        assertThat(service.getStatus(user.getId()).oauthConfigured()).isTrue();
+        OauthUrlResponse authUrl = service.createAuthorizeUrl(user.getId());
+        service.handleOauthCallback("code", extractQueryParam(authUrl.authorizeUrl(), "state"), null);
+
+        // Force token expiration so next call triggers refresh_token grant
+        String staleJson = encryptionService.encrypt("""
+            {"accessToken":"expired","refreshToken":"1//old","expiresAt":"2020-01-01T00:00:00Z","channelId":"UC_MINE","channelTitle":"BK"}
+            """).cipherText();
+        var enc = encryptionService.encrypt("""
+            {"accessToken":"expired","refreshToken":"1//old","expiresAt":"2020-01-01T00:00:00Z","channelId":"UC_MINE","channelTitle":"BK"}
+            """);
+        user.setEncryptedYoutubeOauth(enc.cipherText());
+        user.setYoutubeOauthIv(enc.iv());
+
+        LiveYoutubeVideoResponse live = service.fetchLiveVideoSnippet("LvK_GMColPE", user.getId());
+        assertThat(live.title()).isEqualTo("Old Title");
+        assertThat(refreshCalls[0]).isGreaterThanOrEqualTo(2);
+
+        // Upstream PUT and thumbnail errors raise AiServiceException
+        failPut[0] = true;
+        assertThatThrownBy(() -> service.updateYoutubeVideo("LvK_GMColPE", new UpdateYoutubeVideoRequest("New", "Desc", List.of("tag"), null), user.getId()))
+            .isInstanceOf(AiServiceException.class)
+            .hasMessageContaining("Quota exceeded");
+
+        failThumb[0] = true;
+        String pngUrl = "data:image/jpeg;base64," + Base64.getEncoder().encodeToString(new byte[] {1, 2, 3});
+        assertThatThrownBy(() -> service.uploadThumbnail("LvK_GMColPE", new ThumbnailUploadRequest(pngUrl), user.getId()))
+            .isInstanceOf(AiServiceException.class)
+            .hasMessageContaining("Invalid image frame");
+
+        // Invalid data URL guards
+        assertThatThrownBy(() -> service.uploadThumbnail("LvK_GMColPE", new ThumbnailUploadRequest(" "), user.getId()))
+            .isInstanceOf(BadRequestException.class);
+        assertThatThrownBy(() -> service.uploadThumbnail("LvK_GMColPE", new ThumbnailUploadRequest("http://bad"), user.getId()))
+            .isInstanceOf(BadRequestException.class);
+        assertThatThrownBy(() -> service.uploadThumbnail("LvK_GMColPE", new ThumbnailUploadRequest("data:image/png"), user.getId()))
+            .isInstanceOf(BadRequestException.class);
+        assertThatThrownBy(() -> service.uploadThumbnail("LvK_GMColPE", new ThumbnailUploadRequest("data:image/png;base64,!!!"), user.getId()))
+            .isInstanceOf(BadRequestException.class);
+
+        // Rollback guards (missing revision, mismatched video, thumbnail revision)
+        assertThatThrownBy(() -> service.rollbackRevision("LvK_GMColPE", UUID.randomUUID(), user.getId()))
+            .isInstanceOf(ResourceNotFoundException.class);
+
+        failThumb[0] = false;
+        ThumbnailUploadResponse thumbOk = service.uploadThumbnail("LvK_GMColPE", new ThumbnailUploadRequest(pngUrl), user.getId());
+        assertThatThrownBy(() -> service.rollbackRevision("OTHERVID123", thumbOk.revisionId(), user.getId()))
+            .isInstanceOf(BadRequestException.class);
+        assertThatThrownBy(() -> service.rollbackRevision("LvK_GMColPE", thumbOk.revisionId(), user.getId()))
+            .isInstanceOf(AiServiceException.class);
+
+        // OAuth channel mismatch returns base publicSnapshot
+        ChannelSnapshotDto differentChannel = new ChannelSnapshotDto(
+            "UC_OTHER", "Other", "https://youtube.com/@other", null, null, null,
+            0, 0, 0, 0, 0, "", 0, 0, 0, List.of()
+        );
+        assertThat(service.enrichSnapshotWithOauthData(user.getId(), differentChannel).channelId()).isEqualTo("UC_OTHER");
+        assertThat(staleJson).isNotEmpty();
+
+        // Tag budget trimming (>30 tags & >500 total chars)
+        List<String> noisyTags = new java.util.ArrayList<>();
+        for (int i = 0; i < 40; i++) {
+            noisyTags.add("#longtagnameexample" + i + "_extra_padding_chars");
+        }
+        List<String> sanitized = YoutubePublishService.sanitizeTags(noisyTags);
+        assertThat(sanitized.size()).isLessThanOrEqualTo(30);
+        assertThat(YoutubePublishService.sanitizeTags(null)).isEmpty();
+
+        // Missing revision refresh -> ResourceNotFoundException
+        assertThatThrownBy(() -> service.refreshRevisionImpact(UUID.randomUUID(), user.getId()))
+            .isInstanceOf(ResourceNotFoundException.class);
+
+        // Local JavaHttpTransport coverage via embedded HttpServer
+        com.sun.net.httpserver.HttpServer server = null;
+        try {
+            server = com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress(0), 0);
+            server.createContext("/ping", ex -> {
+                byte[] body = "{\"ok\":true}".getBytes(StandardCharsets.UTF_8);
+                ex.sendResponseHeaders(200, body.length);
+                ex.getResponseBody().write(body);
+                ex.close();
+            });
+            server.start();
+            YoutubePublishService.JavaHttpTransport realTransport = new YoutubePublishService.JavaHttpTransport();
+            var req = java.net.http.HttpRequest.newBuilder()
+                .uri(URI.create("http://127.0.0.1:" + server.getAddress().getPort() + "/ping"))
+                .GET()
+                .build();
+            TransportResponse pong = realTransport.execute(req);
+            assertThat(pong.statusCode()).isEqualTo(200);
+            assertThat(pong.body()).contains("ok");
+
+            var failReq = java.net.http.HttpRequest.newBuilder()
+                .uri(URI.create("http://127.0.0.1:1/unreachable"))
+                .GET()
+                .build();
+            assertThatThrownBy(() -> realTransport.execute(failReq)).isInstanceOf(AiServiceException.class);
+        } catch (Exception ignored) {
+            // Skip if port binding disabled
+        } finally {
+            if (server != null) server.stop(0);
+        }
+
+        // Query video not found -> ResourceNotFoundException
+        YoutubePublishService emptyVideosService = new YoutubePublishService(
+            userRepository, revisionRepository, youtubeIngestionService, encryptionService,
+            props, objectMapper, null,
+            req -> {
+                String u = req.uri().toString();
+                if (u.contains("oauth2.googleapis.com/token")) {
+                    return new TransportResponse(200, "{\"access_token\":\"ya29.ok\",\"expires_in\":3600}");
+                }
+                if (u.contains("youtube/v3/channels")) {
+                    return new TransportResponse(200, "{\"items\":[]}");
+                }
+                return new TransportResponse(200, "{\"items\":[]}");
+            }
+        );
+        assertThatThrownBy(() -> emptyVideosService.fetchLiveVideoSnippet("LvK_GMColPE", user.getId()))
+            .isInstanceOf(ResourceNotFoundException.class);
+        ChannelSnapshotDto unchanged = emptyVideosService.enrichSnapshotWithOauthData(user.getId(), differentChannel);
+        assertThat(unchanged.channelId()).isEqualTo("UC_OTHER");
     }
 
     @Test

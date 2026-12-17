@@ -388,6 +388,7 @@ export default function ProjectStudioPage() {
     <StudioShell
       user={user}
       aiConfigured={aiStatus?.configured}
+      splitScroll
       pageTitle={project?.title || "Workspace"}
       pageSubtitle={project?.description || undefined}
       backHref="/dashboard"
@@ -405,9 +406,9 @@ export default function ProjectStudioPage() {
       }
     >
       {/* Split-Pane Studio */}
-      <div className="mx-auto grid w-full max-w-[1600px] flex-1 gap-6 px-4 sm:px-6 py-6 lg:grid-cols-12">
+      <div className="mx-auto grid w-full max-w-[1600px] flex-1 gap-6 px-4 sm:px-6 py-4 sm:py-5 lg:h-full lg:min-h-0 lg:grid-cols-12 lg:overflow-hidden">
         {/* Left Pane */}
-        <div className="lg:col-span-5 space-y-5">
+        <div className="lg:col-span-5 space-y-5 lg:h-full lg:min-h-0 lg:overflow-y-auto lg:pr-2">
           {/* Mode Tabs */}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 rounded-2xl border border-studio-border bg-studio-surface p-1.5">
             <button
@@ -741,19 +742,22 @@ export default function ProjectStudioPage() {
                 {runs.map((run) => (
                   <div
                     key={run.id}
-                    onClick={() => {
-                      setActiveRun(run);
-                      if (run.channelSnapshot) setChannelSnapshot(run.channelSnapshot);
-                      if (run.channelAudit) setRightView("audit");
-                      else if (run.publishingKit) setRightView("kit");
-                    }}
-                    className={`group flex cursor-pointer items-center justify-between gap-2 rounded-xl border p-2.5 text-xs transition ${
+                    className={`group flex items-center justify-between gap-2 rounded-xl border p-2.5 text-xs transition ${
                       activeRun?.id === run.id
                         ? "border-studio-accent bg-studio-accent/10"
                         : "border-studio-border bg-studio-bg hover:border-studio-muted/50"
                     }`}
                   >
-                    <div className="min-w-0">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveRun(run);
+                        if (run.channelSnapshot) setChannelSnapshot(run.channelSnapshot);
+                        if (run.channelAudit) setRightView("audit");
+                        else if (run.publishingKit) setRightView("kit");
+                      }}
+                      className="min-w-0 flex-1 text-left focus:outline-none"
+                    >
                       <div className="flex items-center gap-1.5">
                         <span className="font-semibold text-studio-accent">{run.runType}</span>
                         {run.cacheHit && (
@@ -770,14 +774,12 @@ export default function ProjectStudioPage() {
                       <p className="mt-0.5 truncate text-[11px] text-studio-muted">
                         {new Date(run.createdAt).toLocaleString()} &bull; {run.totalTokens} tok
                       </p>
-                    </div>
+                    </button>
                     <button
                       type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        handleDeleteRun(run.id);
-                      }}
-                      className="rounded p-1 text-studio-muted opacity-0 group-hover:opacity-100 hover:bg-studio-rose/15 hover:text-studio-rose"
+                      aria-label="Delete snapshot"
+                      onClick={() => handleDeleteRun(run.id)}
+                      className="rounded p-1 text-studio-muted opacity-0 group-hover:opacity-100 focus:opacity-100 hover:bg-studio-rose/15 hover:text-studio-rose"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
                     </button>
@@ -789,7 +791,7 @@ export default function ProjectStudioPage() {
         </div>
 
         {/* Right Pane */}
-        <div className="lg:col-span-7 space-y-4">
+        <div className="lg:col-span-7 space-y-4 lg:h-full lg:min-h-0 lg:overflow-y-auto lg:pr-2">
           {/* Right Pane View Tabs (Analytics & Videos | AI Growth Audit | Publishing Kit) */}
           {(channelSnapshot || loadingSnapshot || activeRun?.channelAudit || activeRun?.publishingKit) && (
             <div className="flex flex-wrap items-center justify-between gap-3">

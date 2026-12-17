@@ -1,15 +1,11 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import {
   AlertTriangle,
-  ArrowLeft,
   ArrowRight,
-  BarChart3,
   CheckCircle2,
-  Eye,
   Film,
   Loader2,
   Sparkles,
@@ -21,14 +17,12 @@ import {
 import { ChannelAnalyticsDashboard } from "@/components/ChannelAnalyticsDashboard";
 import { ChannelAuditCard } from "@/components/ChannelAuditCard";
 import { StudioShell } from "@/components/StudioShell";
-import { api, getStoredToken } from "@/lib/api";
-import {
-  AiStatusResponse,
-  ChannelSnapshotDto,
-  GenerationRunResponse,
-  ProjectResponse,
-  UserSummary,
-} from "@/types/api";
+import { api } from "@/lib/api";
+import { computeFormatMetrics, getTitleLimitForVideo } from "@/lib/formatMetrics";
+import { useAppDispatch } from "@/store/hooks";
+import { useStudioWorkspace } from "@/store/useStudioWorkspace";
+import { refreshProjectRuns, upsertRun } from "@/store/workspaceSlice";
+import { GenerationRunResponse } from "@/types/api";
 
 type ChannelSectionTab = "overview" | "improvements";
 
@@ -42,72 +36,44 @@ interface ImprovementDiagnostic {
 }
 
 export default function ChannelAnalyticsPage() {
-  const router = useRouter();
+  const dispatch = useAppDispatch();
+  const {
+    user,
+    channel,
+    snapshot,
+    runs,
+    aiStatus,
+    loading,
+    loadingSnapshot,
+    error: workspaceError,
+    forceRefreshSnapshot,
+  } = useStudioWorkspace();
 
-  const [loading, setLoading] = useState(true);
-  const [user, setUser] = useState<UserSummary | null>(null);
-  const [channel, setChannel] = useState<ProjectResponse | null>(null);
-  const [snapshot, setSnapshot] = useState<ChannelSnapshotDto | null>(null);
-  const [auditRun, setAuditRun] = useState<GenerationRunResponse | null>(null);
-  const [aiStatus, setAiStatus] = useState<AiStatusResponse | null>(null);
+  const latestAuditFromRuns = useMemo(
+    () => runs.find((r) => r.channelAudit != null) ?? null,
+    [runs]
+  );
+  const [generatedAuditRun, setGeneratedAuditRun] = useState<GenerationRunResponse | null>(null);
+  const auditRun = generatedAuditRun ?? latestAuditFromRuns;
 
   const [activeTab, setActiveTab] = useState<ChannelSectionTab>("overview");
-  const [loadingSnapshot, setLoadingSnapshot] = useState(false);
   const [runningAudit, setRunningAudit] = useState(false);
   const [pipelineStage, setPipelineStage] = useState<string>("IDLE");
-  const [error, setError] = useState<string | null>(null);
+  const [localError, setLocalError] = useState<string | null>(null);
+  const error = localError ?? workspaceError;
 
-  const fetchSnapshot = useCallback(async (projectId: string, url?: string) => {
-    setLoadingSnapshot(true);
+  const fetchSnapshot = async () => {
+    setLocalError(null);
     try {
-      const fresh = await api.getChannelAnalytics(projectId, url);
-      setSnapshot(fresh);
+      await forceRefreshSnapshot();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to refresh channel analytics");
-    } finally {
-      setLoadingSnapshot(false);
+      setLocalError(err instanceof Error ? err.message : "Failed to refresh channel analytics");
     }
-  }, []);
-
-  useEffect(() => {
-    if (!getStoredToken()) {
-      router.replace("/login");
-      return;
-    }
-
-    const load = async () => {
-      const [me, myChannel, ai] = await Promise.all([
-        api.me(),
-        api.getMyChannel(),
-        api.getAiStatus(),
-      ]);
-      setUser(me);
-      setChannel(myChannel);
-      setAiStatus(ai);
-
-      if (myChannel) {
-        const runs = await api.listProjectRuns(myChannel.id);
-        const latestAudit = runs.find((r) => r.channelAudit != null) ?? null;
-        setAuditRun(latestAudit);
-
-        const snapRun = runs.find((r) => r.channelSnapshot != null);
-        if (snapRun?.channelSnapshot) {
-          setSnapshot(snapRun.channelSnapshot);
-        }
-        if (myChannel.youtubeUrl) {
-          void fetchSnapshot(myChannel.id, myChannel.youtubeUrl);
-        }
-      }
-    };
-
-    load()
-      .catch((err) => setError(err instanceof Error ? err.message : "Failed to load Channel Analytics"))
-      .finally(() => setLoading(false));
-  }, [router, fetchSnapshot]);
+  };
 
   const handleRunChannelImprovements = async () => {
     if (!channel) return;
-    setError(null);
+    setLocalError(null);
     setActiveTab("improvements");
     setRunningAudit(true);
     setPipelineStage("STAGE:EXTRACTING");
@@ -124,19 +90,18 @@ export default function ChannelAnalyticsPage() {
           onStage: (stage) => setPipelineStage(stage),
           onDone: (run) => {
             setPipelineStage("DONE");
-            setAuditRun(run);
-            if (run.channelSnapshot) {
-              setSnapshot(run.channelSnapshot);
-            }
+            setGeneratedAuditRun(run);
+            dispatch(upsertRun(run));
+            void dispatch(refreshProjectRuns(channel.id));
           },
           onError: (msg) => {
-            setError(msg);
+            setLocalError(msg);
             setPipelineStage("IDLE");
           },
         }
       );
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Channel improvement analysis failed");
+      setLocalError(err instanceof Error ? err.message : "Channel improvement analysis failed");
       setPipelineStage("IDLE");
     } finally {
       setRunningAudit(false);
@@ -148,13 +113,13 @@ export default function ChannelAnalyticsPage() {
     if (!snapshot || snapshot.videos.length === 0) return [];
     const items: ImprovementDiagnostic[] = [];
 
-    const truncated = snapshot.videos.filter((v) => v.titleLength > 60);
+    const truncated = snapshot.videos.filter((v) => v.titleLength > getTitleLimitForVideo(v));
     if (truncated.length > 0) {
       items.push({
         area: "Mobile Title Truncation",
         severity: truncated.length >= 4 ? "high" : "medium",
-        finding: `${truncated.length} of ${snapshot.videoCount} recent videos exceed 60 characters and get cut off on YouTube mobile feeds.`,
-        recommendation: "Shorten titles to 45–58 characters with the main hook front-loaded in the first 5 words.",
+        finding: `${truncated.length} of ${snapshot.videoCount} recent uploads exceed format limits (<=60ch Long / <=50ch Shorts) and clip on mobile feeds.`,
+        recommendation: "Shorten Long titles to <=60ch and Shorts hook titles to <=50ch with the curiosity payoff upfront.",
         actionHref: "/video-analytics",
         actionLabel: "Fix Titles in Content Analytics",
       });
@@ -162,8 +127,8 @@ export default function ChannelAnalyticsPage() {
       items.push({
         area: "Mobile Title Length",
         severity: "good",
-        finding: "All recent titles fit cleanly within 60 characters on mobile screens.",
-        recommendation: "Keep testing sharper curiosity-gap hooks while holding <= 60 characters to protect Browse & Suggested CTR.",
+        finding: "All recent titles fit cleanly within mobile limits (<=60ch Long / <=50ch Shorts).",
+        recommendation: "Keep testing sharper curiosity-gap hooks while staying inside format length limits.",
       });
     }
 
@@ -194,12 +159,17 @@ export default function ChannelAnalyticsPage() {
       });
     }
 
-    const underperformers = snapshot.videos.filter((v) => v.views < snapshot.averageViews * 0.5);
+    const longMetrics = computeFormatMetrics(snapshot.videos.filter((v) => !v.shortVideo), "long");
+    const shortMetrics = computeFormatMetrics(snapshot.videos.filter((v) => v.shortVideo), "short");
+    const underperformers = snapshot.videos.filter((v) => {
+      const fmtAvg = v.shortVideo ? shortMetrics.avgViews : longMetrics.avgViews;
+      return fmtAvg > 0 && v.views < fmtAvg * 0.5;
+    });
     if (underperformers.length > 0) {
       items.push({
-        area: "Low-Reach Videos (<50% Channel Avg)",
+        area: "Low-Reach Uploads (<50% Format Avg)",
         severity: "high",
-        finding: `${underperformers.length} video(s) are getting under 50% of your channel average (${Math.round(snapshot.averageViews).toLocaleString()} views).`,
+        finding: `${underperformers.length} upload(s) sit below 50% of their own format average (Long ${Math.round(longMetrics.avgViews).toLocaleString()} / Shorts ${Math.round(shortMetrics.avgViews).toLocaleString()}).`,
         recommendation: "Refresh titles + upgrade thumbnails in Thumbnail Studio to trigger a fresh wave of Suggested & Browse impressions.",
         actionHref: `/videos/${underperformers[0].videoId}`,
         actionLabel: "Boost Reach on Lowest Video",
@@ -343,106 +313,32 @@ export default function ChannelAnalyticsPage() {
                   <ChannelAnalyticsDashboard
                     snapshot={snapshot}
                     refreshing={loadingSnapshot}
-                    onRefresh={() => fetchSnapshot(channel.id, channel.youtubeUrl || undefined)}
+                    onRefresh={() => fetchSnapshot()}
                     showVideoList={false}
                   />
                 ) : null}
 
-                {/* Always-Visible "Areas of Improvement" Section (How to Improve Channel Reach) */}
+                {/* Slim Link Banner to Improvements Tab (keeps all improvement cards in one place with zero duplication) */}
                 {snapshot && (
-                  <section className="rounded-2xl border border-studio-amber/40 bg-studio-surface p-5 space-y-4">
-                    <div className="flex flex-wrap items-center justify-between gap-3">
-                      <div>
-                        <h2 className="text-base font-bold text-studio-ink inline-flex items-center gap-2">
-                          <Target className="h-4 w-4 text-studio-amber" />
-                          Areas of Improvement &mdash; How to Improve Channel Reach
-                        </h2>
-                        <p className="text-xs text-studio-muted">
-                          Actionable reach blockers and AI-recommended growth plays to expand impressions, Home-feed clicks, and new viewer discovery.
-                        </p>
-                      </div>
-                      <div className="flex flex-wrap items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={() => setActiveTab("improvements")}
-                          className="inline-flex items-center gap-1.5 rounded-xl border border-studio-amber/40 bg-studio-amber/10 px-3 py-1.5 text-xs font-semibold text-studio-amber hover:bg-studio-amber/20"
-                        >
-                          Full Audit &amp; Profile Fixes
-                          <ArrowRight className="h-3.5 w-3.5" />
-                        </button>
-                      </div>
+                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-studio-amber/40 bg-studio-surface px-5 py-4">
+                    <div className="space-y-0.5">
+                      <p className="inline-flex items-center gap-2 text-sm font-bold text-studio-ink">
+                        <Target className="h-4 w-4 text-studio-amber" />
+                        Channel Areas of Improvement ({diagnostics.filter((d) => d.severity !== "good").length} flagged)
+                      </p>
+                      <p className="text-xs text-studio-muted">
+                        Review format-aware channel diagnostics, bio fixes, and AI growth playbooks in the Improvements tab.
+                      </p>
                     </div>
-
-                    {diagnostics.length > 0 && (
-                      <div className="grid gap-3 md:grid-cols-2">
-                        {diagnostics.map((item, idx) => (
-                          <div
-                            key={idx}
-                            className={`rounded-xl border p-4 space-y-2 ${
-                              item.severity === "high"
-                                ? "border-studio-rose/40 bg-studio-rose/5"
-                                : item.severity === "medium"
-                                ? "border-studio-amber/40 bg-studio-amber/5"
-                                : "border-studio-emerald/40 bg-studio-emerald/5"
-                            }`}
-                          >
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="text-xs font-bold text-studio-ink inline-flex items-center gap-1.5">
-                                {item.severity === "good" ? (
-                                  <CheckCircle2 className="h-3.5 w-3.5 text-studio-emerald" />
-                                ) : (
-                                  <AlertTriangle
-                                    className={`h-3.5 w-3.5 ${
-                                      item.severity === "high" ? "text-studio-rose" : "text-studio-amber"
-                                    }`}
-                                  />
-                                )}
-                                {item.area}
-                              </span>
-                              <span
-                                className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${
-                                  item.severity === "high"
-                                    ? "bg-studio-rose/15 text-studio-rose"
-                                    : item.severity === "medium"
-                                    ? "bg-studio-amber/15 text-studio-amber"
-                                    : "bg-studio-emerald/15 text-studio-emerald"
-                                }`}
-                              >
-                                {item.severity === "good" ? "Healthy" : `${item.severity} priority`}
-                              </span>
-                            </div>
-                            <p className="text-xs text-studio-ink/90">{item.finding}</p>
-                            <p className="text-xs text-studio-muted">
-                              <strong className="text-studio-ink">How to improve reach:</strong> {item.recommendation}
-                            </p>
-                            {item.actionHref && item.actionLabel && (
-                              <Link
-                                href={item.actionHref}
-                                className="inline-flex items-center gap-1 text-xs font-semibold text-studio-accent hover:underline pt-1"
-                              >
-                                {item.actionLabel}
-                                <ArrowRight className="h-3 w-3" />
-                              </Link>
-                            )}
-                          </div>
-                        ))}
-                      </div>
-                    )}
-
-                    {auditRun?.channelAudit?.growthPlaybook?.increaseViewsIdeas && (
-                      <div className="rounded-xl border border-studio-pulse/35 bg-studio-bg p-4 space-y-2">
-                        <p className="inline-flex items-center gap-1.5 text-xs font-semibold text-studio-pulse">
-                          <Eye className="h-3.5 w-3.5" />
-                          AI Reach Expansion Ideas for Your Channel
-                        </p>
-                        <ul className="list-disc pl-5 space-y-1 text-xs text-studio-ink/90">
-                          {auditRun.channelAudit.growthPlaybook.increaseViewsIdeas.map((idea, i) => (
-                            <li key={i}>{idea}</li>
-                          ))}
-                        </ul>
-                      </div>
-                    )}
-                  </section>
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab("improvements")}
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-studio-amber px-4 py-2 text-xs font-semibold text-studio-accent-ink hover:opacity-90"
+                    >
+                      Open Channel Improvements
+                      <ArrowRight className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
                 )}
               </>
             )}

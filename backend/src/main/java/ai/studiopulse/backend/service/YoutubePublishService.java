@@ -1205,7 +1205,7 @@ public class YoutubePublishService {
         return s != null && !s.isBlank();
     }
 
-    private static final class JavaHttpTransport implements HttpTransport {
+    static final class JavaHttpTransport implements HttpTransport {
         private final HttpClient client = HttpClient.newBuilder()
             .connectTimeout(Duration.ofSeconds(10))
             .followRedirects(HttpClient.Redirect.NORMAL)
