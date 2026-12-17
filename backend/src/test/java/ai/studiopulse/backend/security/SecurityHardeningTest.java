@@ -44,6 +44,18 @@ class SecurityHardeningTest {
     }
 
     @Test
+    void corsAllowsWildcardVercelPreviewOriginPatterns() {
+        AppProperties props = new AppProperties();
+        props.getCors().setAllowedOrigins(java.util.List.of("http://localhost:3000", "https://*.vercel.app"));
+        SecurityConfig cfg = new SecurityConfig(null, null, null, props, objectMapper);
+        org.springframework.web.cors.CorsConfiguration cors =
+            cfg.corsConfigurationSource().getCorsConfiguration(new MockHttpServletRequest("GET", "/api/health"));
+        assertThat(cors).isNotNull();
+        assertThat(cors.checkOrigin("https://studiopulse-git-main.vercel.app")).isEqualTo("https://studiopulse-git-main.vercel.app");
+        assertThat(cors.checkOrigin("https://evil.example.com")).isNull();
+    }
+
+    @Test
     void enforcesCrossTenantIsolationSecurityHeadersAndAccountDeletion() throws Exception {
         String tokenA = registerAndGetToken("tenant-a-" + UUID.randomUUID() + "@studiopulse.ai");
         String tokenB = registerAndGetToken("tenant-b-" + UUID.randomUUID() + "@studiopulse.ai");

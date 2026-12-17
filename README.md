@@ -80,6 +80,32 @@ npm run dev
 
 ---
 
+## Deploying to Vercel
+
+StudioPulse AI consists of two Vercel-deployable web apps (`frontend/` and `marketing/`) plus the stateful Java 21 backend (`backend/`):
+
+1. **Deploy the Next.js Studio App (`frontend/`) on Vercel:**
+   - Import the repository in Vercel and set **Root Directory** to `frontend` (`frontend/vercel.json` is preconfigured for Next.js + Node 22).
+   - Add Environment Variables in Vercel:
+     - `NEXT_PUBLIC_API_URL=https://your-backend-domain`
+     - `NEXT_PUBLIC_IDLE_WARNING_MS=840000`
+     - `NEXT_PUBLIC_IDLE_LOGOUT_GRACE_MS=60000`
+
+2. **Deploy the Static Marketing Site (`marketing/`) on Vercel (Optional):**
+   - Create a second Vercel project pointing to **Root Directory** `marketing` (`marketing/vercel.json` configures clean URLs and security headers).
+   - Update canonical URLs and `<meta name="studiopulse-app-url">` in `marketing/index.html` to point to your live Vercel URLs.
+
+3. **Host the Spring Boot Backend (`backend/Dockerfile`) & Data Services:**
+   - Deploy `backend/Dockerfile` (Java 21, `ffmpeg`, and `yt-dlp` included) on Render, Railway, Fly.io, or Cloud Run with PostgreSQL (or Supabase) and Redis.
+   - Set these backend environment variables:
+     - `CORS_ALLOWED_ORIGINS=https://your-app.vercel.app,https://*.vercel.app`
+     - `FRONTEND_URL=https://your-app.vercel.app`
+     - `YOUTUBE_OAUTH_REDIRECT_URI=https://your-backend-domain/api/youtube/oauth/callback`
+     - `DB_URL`, `DB_USERNAME`, `DB_PASSWORD`, `REDIS_HOST`, `REDIS_PORT`, `JWT_SECRET`, `ENCRYPTION_MASTER_KEY`, `GEMINI_API_KEY`
+     - Optional: `SUPABASE_SYNC_ENABLED=true`, `SUPABASE_URL`, `SUPABASE_SECRET_KEY`
+
+---
+
 ## Verification Commands
 
 - **Backend compilation & full unit/integration test suite**:
