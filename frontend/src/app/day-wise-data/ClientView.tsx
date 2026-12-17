@@ -17,16 +17,25 @@ import {
   Wand2,
 } from "lucide-react";
 import { CopyButton } from "@/components/CopyButton";
+import { GraphDateRangeToggle } from "@/components/GraphDateRangeToggle";
 import { PaginationBar } from "@/components/PaginationBar";
 import { StudioShell } from "@/components/StudioShell";
 import { StudioLoadingSkeleton } from "@/components/StudioLoadingSkeleton";
 import {
   buildDayWiseCsv,
   buildDayWiseReport,
+  groupDayWiseEntriesByMonth,
+  groupDayWiseEntriesByYear,
   sortDayWiseEntries,
   type DayFormatScope,
   type DaySortKey,
 } from "@/lib/dayWiseMetrics";
+import {
+  describeGraphDateRange,
+  filterVideosByDateRange,
+  formatGraphDateRange,
+  type GraphDateRange,
+} from "@/lib/graphDateRange";
 import { paginateItems } from "@/lib/pagination";
 import { useAppDispatch, useAppSelector } from "@/store/hooks";
 import { setPreferredTimeZone } from "@/store/uiSlice";
@@ -61,6 +70,7 @@ export default function DayWiseDataPage() {
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(7);
   const [hoveredDateKey, setHoveredDateKey] = useState<string | null>(null);
+  const [graphDateRange, setGraphDateRange] = useState<GraphDateRange>(28);
   const [localError, setLocalError] = useState<string | null>(null);
   const error = localError ?? workspaceError;
 
@@ -108,11 +118,35 @@ export default function DayWiseDataPage() {
     [sortedDays, page, pageSize]
   );
 
-  // Last 21 days chronologically for SVG timeline chart
+  const chartVideos = useMemo(
+    () => filterVideosByDateRange(videos, graphDateRange),
+    [videos, graphDateRange]
+  );
+  const chartReport = useMemo(
+    () =>
+      buildDayWiseReport(chartVideos, {
+        timeZone: selectedTz || undefined,
+        formatScope,
+        includeZeroDays: graphDateRange !== "all",
+        maxCalendarSpanDays: graphDateRange === 7 ? 7 : 28,
+      }),
+    [chartVideos, selectedTz, formatScope, graphDateRange]
+  );
+
+  // Upload dates are plotted with each video's lifetime views.
   const chartDays = useMemo(() => {
-    const chrono = [...report.days].sort((a, b) => a.dateKey.localeCompare(b.dateKey));
-    return chrono.slice(-21);
-  }, [report.days]);
+    const chronological = [...chartReport.days].sort((a, b) =>
+      a.dateKey.localeCompare(b.dateKey)
+    );
+    if (graphDateRange !== "all") return chronological;
+    const monthly = groupDayWiseEntriesByMonth(chronological);
+    return monthly.length > 24
+      ? groupDayWiseEntriesByYear(chronological)
+      : monthly;
+  }, [chartReport.days, graphDateRange]);
+  const chartTimeUnit =
+    graphDateRange === "all" && chartDays[0]?.weekday === "Year" ? "year" : "month";
+  const timelinePlotWidth = 548;
 
   const maxChartDayViews = useMemo(
     () => Math.max(1, ...chartDays.map((d) => d.totalViews)),
@@ -272,17 +306,21 @@ export default function DayWiseDataPage() {
             </div>
 
             {/* Daily Views Timeline Chart (Stacked Long vs Shorts per Date) */}
-            {chartDays.length > 0 && (
-              <section className="rounded-2xl border border-studio-border bg-studio-surface p-4 sm:p-5 space-y-3">
+            <section className="rounded-2xl border border-studio-border bg-studio-surface p-4 sm:p-5 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <h2 className="text-sm font-semibold text-studio-ink">
-                      Day-by-Day Views Breakdown (Latest {chartDays.length} Days Shown)
+                      {graphDateRange === "all"
+                        ? `Upload Views by ${chartTimeUnit} (${formatGraphDateRange(graphDateRange)})`
+                        : `Upload Views by Day (${formatGraphDateRange(graphDateRange)})`}
                     </h2>
                     <p className="text-[11px] text-studio-muted">
-                      Hover or tap any day bar to inspect exact Long-Form vs. Shorts performance on that date
+                      {graphDateRange === "all"
+                        ? `${chartTimeUnit === "year" ? "Annual" : "Monthly"} lifetime views from all uploads. Hover or tap a bar for details.`
+                        : "Lifetime views from uploads published in this period. Hover or tap a bar for details."}
                     </p>
                   </div>
+                  <GraphDateRangeToggle value={graphDateRange} onChange={setGraphDateRange} />
                   <div className="flex flex-wrap items-center gap-3 text-[11px]">
                     <span className="inline-flex items-center gap-1.5 text-studio-ink">
                       <span className="h-2.5 w-2.5 rounded-sm bg-studio-accent" />
@@ -294,7 +332,10 @@ export default function DayWiseDataPage() {
                     </span>
                     <span className="inline-flex items-center gap-1 font-mono text-studio-amber">
                       <span className="w-3 border-t-2 border-dashed border-studio-amber" />
-                      Overall Avg: {formatCompact(Math.round(chartDayAverages.overallAvg))}
+                      {graphDateRange === "all"
+                        ? `${chartTimeUnit === "year" ? "Annual" : "Monthly"} Avg`
+                        : "Overall Avg"}:{" "}
+                      {formatCompact(Math.round(chartDayAverages.overallAvg))}
                     </span>
                     {chartDayAverages.hasLong && (
                       <span className="inline-flex items-center gap-1 font-mono text-studio-accent">
@@ -311,7 +352,7 @@ export default function DayWiseDataPage() {
                   </div>
                 </div>
 
-                <div className="relative h-44 sm:h-52 w-full pt-2 overflow-hidden">
+                <div className="relative h-44 sm:h-52 w-full pt-2">
                   <svg viewBox="0 0 600 185" className="h-full w-full">
                     {[0.25, 0.5, 0.75, 1].map((pct) => {
                       const y = 155 - pct * 135;
@@ -380,7 +421,7 @@ export default function DayWiseDataPage() {
                       })}
 
                     {chartDays.map((day, idx) => {
-                      const slotW = 542 / chartDays.length;
+                      const slotW = timelinePlotWidth / chartDays.length;
                       const barW = Math.max(8, Math.min(26, slotW * 0.65));
                       const x = 44 + idx * slotW + (slotW - barW) / 2;
 
@@ -435,7 +476,7 @@ export default function DayWiseDataPage() {
                               )}
                             </>
                           )}
-                          {(chartDays.length <= 12 || idx % 2 === 0) && (
+                          {(chartDays.length <= 24 || idx % 2 === 0) && (
                             <text
                               x={x + barW / 2}
                               y={173}
@@ -444,7 +485,9 @@ export default function DayWiseDataPage() {
                               fontSize="8.5"
                               fontFamily="monospace"
                             >
-                              {day.dateKey.slice(5)}
+                              {graphDateRange === "all"
+                                ? day.shortDateLabel
+                                : day.dateKey.slice(5)}
                             </text>
                           )}
                         </g>
@@ -470,8 +513,12 @@ export default function DayWiseDataPage() {
                     </div>
                   </div>
                 )}
+                {chartDays.length === 0 && (
+                  <p className="text-center text-xs text-studio-muted">
+                    No uploads published for {describeGraphDateRange(graphDateRange)}.
+                  </p>
+                )}
               </section>
-            )}
 
             {/* Filter, Format Scope & Export Bar */}
             <div className="rounded-2xl border border-studio-border bg-studio-surface p-4 flex flex-wrap items-center justify-between gap-3">

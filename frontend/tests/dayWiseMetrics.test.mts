@@ -3,8 +3,12 @@ import assert from "node:assert/strict";
 import {
   buildDayWiseCsv,
   buildDayWiseReport,
+  groupDayWiseEntriesByMonth,
+  groupDayWiseEntriesByYear,
   sortDayWiseEntries,
 } from "../src/lib/dayWiseMetrics.ts";
+import { filterVideosByDateRange } from "../src/lib/graphDateRange.ts";
+import { groupVideosByPeriod } from "../src/lib/graphSeries.ts";
 import type { ChannelVideoDto } from "../src/types/api.ts";
 
 function makeVideo(overrides: Partial<ChannelVideoDto>): ChannelVideoDto {
@@ -91,4 +95,60 @@ test("sortDayWiseEntries, formatScope, and buildDayWiseCsv behave accurately", (
   const csv = buildDayWiseCsv(byOldest);
   assert.ok(csv.startsWith("Date,Weekday,TotalUploads"));
   assert.ok(csv.includes('"Quote, ""Title"""'));
+});
+
+test("filterVideosByDateRange keeps only valid uploads within the selected trailing period", () => {
+  const now = Date.parse("2026-12-17T12:00:00Z");
+  const videos = [
+    makeVideo({ videoId: "inside", publishedAt: "2026-12-12T12:00:00Z" }),
+    makeVideo({ videoId: "outside", publishedAt: "2026-12-09T11:59:59Z" }),
+    makeVideo({ videoId: "future", publishedAt: "2026-12-18T12:00:00Z" }),
+    makeVideo({ videoId: "invalid", publishedAt: "not-a-date" }),
+  ];
+
+  assert.deepEqual(
+    filterVideosByDateRange(videos, 7, now).map((video) => video.videoId),
+    ["inside"]
+  );
+  assert.deepEqual(
+    filterVideosByDateRange(videos, 28, now).map((video) => video.videoId),
+    ["inside", "outside"]
+  );
+  assert.equal(filterVideosByDateRange(videos, "all", now).length, videos.length);
+});
+
+test("groupDayWiseEntriesByMonth rolls up uploads and metrics into readable monthly buckets", () => {
+  const report = buildDayWiseReport(
+    [
+      makeVideo({ videoId: "dec-1", publishedAt: "2026-12-01T10:00:00Z", views: 100, ratingCount: 10 }),
+      makeVideo({ videoId: "dec-2", publishedAt: "2026-12-18T10:00:00Z", views: 300, ratingCount: 30 }),
+      makeVideo({ videoId: "jan-1", publishedAt: "2027-01-02T10:00:00Z", views: 200, ratingCount: 10 }),
+    ],
+    { timeZone: "UTC" }
+  );
+  const monthly = groupDayWiseEntriesByMonth(report.days);
+
+  assert.equal(monthly.length, 2);
+  assert.equal(monthly[0].dateKey, "2026-12");
+  assert.equal(monthly[0].totalViews, 400);
+  assert.equal(monthly[0].totalUploads, 2);
+  assert.equal(monthly[0].engagementPct, 10);
+  assert.equal(monthly[1].dateKey, "2027-01");
+  assert.equal(groupDayWiseEntriesByYear(report.days)[0].totalViews, 400);
+});
+
+test("groupVideosByPeriod computes readable format-aware upload averages", () => {
+  const videos = [
+    makeVideo({ videoId: "long-a", publishedAt: "2026-12-01T10:00:00Z", views: 100 }),
+    makeVideo({ videoId: "long-b", publishedAt: "2026-12-08T10:00:00Z", views: 300 }),
+    makeVideo({ videoId: "short", publishedAt: "2026-12-12T10:00:00Z", views: 500, shortVideo: true }),
+  ];
+  const monthly = groupVideosByPeriod(videos, "month");
+
+  assert.equal(monthly.length, 1);
+  assert.equal(monthly[0].label, "Dec 2026");
+  assert.equal(monthly[0].longCount, 2);
+  assert.equal(monthly[0].longAverageViews, 200);
+  assert.equal(monthly[0].shortAverageViews, 500);
+  assert.equal(groupVideosByPeriod(videos, "year")[0].label, "2026");
 });
