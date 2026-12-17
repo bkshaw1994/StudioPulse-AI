@@ -75,29 +75,62 @@ test("buildPageWindow computes compact page button ranges", () => {
 
 test("auth storage helpers store, clear, and read access + refresh tokens", () => {
   installMockBrowser();
-  assert.equal(getStoredToken(), null);
+  const cookieJar = new Map<string, string>();
+  (globalThis as Record<string, unknown>).document = {
+    get cookie() {
+      return Array.from(cookieJar.entries())
+        .map(([k, v]) => `${k}=${v}`)
+        .join("; ");
+    },
+    set cookie(raw: string) {
+      const first = raw.split(";")[0];
+      const eq = first.indexOf("=");
+      if (eq > 0) {
+        const key = first.slice(0, eq).trim();
+        const val = first.slice(eq + 1).trim();
+        if (!val || raw.includes("Max-Age=0")) {
+          cookieJar.delete(key);
+        } else {
+          cookieJar.set(key, val);
+        }
+      }
+    },
+  };
+  try {
+    assert.equal(getStoredToken(), null);
 
-  setStoredToken("access-1");
-  assert.equal(getStoredToken(), "access-1");
+    setStoredToken("access-1");
+    assert.equal(getStoredToken(), "access-1");
+    assert.equal(cookieJar.get("studiopulse_jwt_token"), "access-1");
 
-  storeAuthSession({
-    token: "access-2",
-    refreshToken: "refresh-2",
-    tokenType: "Bearer",
-    expiresInMs: 900000,
-    refreshExpiresInMs: 604800000,
-    user: { id: "u1", email: "a@b.com", fullName: "A", createdAt: "2026-12-10T00:00:00Z" },
-  });
-  assert.equal(getStoredToken(), "access-2");
-  assert.equal(getStoredRefreshToken(), "refresh-2");
+    storeAuthSession({
+      token: "access-2",
+      refreshToken: "refresh-2",
+      tokenType: "Bearer",
+      expiresInMs: 900000,
+      refreshExpiresInMs: 604800000,
+      user: { id: "u1", email: "a@b.com", fullName: "A", createdAt: "2026-12-10T00:00:00Z" },
+    });
+    assert.equal(getStoredToken(), "access-2");
+    assert.equal(getStoredRefreshToken(), "refresh-2");
+    assert.equal(cookieJar.get("studiopulse_jwt_token"), "access-2");
+    assert.equal(cookieJar.get("studiopulse_refresh_token"), "refresh-2");
 
-  clearAuthSession();
-  assert.equal(getStoredToken(), null);
-  assert.equal(getStoredRefreshToken(), null);
+    // Cookie fallback works even if localStorage is cleared externally
+    (globalThis as Record<string, { localStorage: { removeItem: (k: string) => void } }>).window.localStorage.removeItem("studiopulse_jwt_token");
+    assert.equal(getStoredToken(), "access-2");
 
-  setStoredToken("temp");
-  setStoredToken(null);
-  assert.equal(getStoredToken(), null);
+    clearAuthSession();
+    assert.equal(getStoredToken(), null);
+    assert.equal(getStoredRefreshToken(), null);
+    assert.equal(cookieJar.has("studiopulse_jwt_token"), false);
+
+    setStoredToken("temp");
+    setStoredToken(null);
+    assert.equal(getStoredToken(), null);
+  } finally {
+    delete (globalThis as Record<string, unknown>).document;
+  }
 });
 
 test("api client transparently refreshes expired JWT on 401 and deduplicates concurrent refreshes", async () => {

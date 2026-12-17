@@ -35,6 +35,28 @@ const TOKEN_STORAGE_KEY = "studiopulse_jwt_token";
 const REFRESH_TOKEN_STORAGE_KEY = "studiopulse_refresh_token";
 const LOGOUT_SYNC_KEY = "studiopulse_logout_sync";
 
+function writeClientCookie(name: string, value: string | null, maxAgeSeconds = 900): void {
+  if (typeof document === "undefined") return;
+  const secureAttr = typeof window !== "undefined" && window.location?.protocol === "https:" ? "; Secure" : "";
+  if (value) {
+    document.cookie = `${name}=${encodeURIComponent(value)}; Path=/; SameSite=Lax; Max-Age=${maxAgeSeconds}${secureAttr}`;
+  } else {
+    document.cookie = `${name}=; Path=/; SameSite=Lax; Max-Age=0${secureAttr}`;
+  }
+}
+
+function readClientCookie(name: string): string | null {
+  if (typeof document === "undefined" || !document.cookie) return null;
+  const prefix = `${name}=`;
+  for (const part of document.cookie.split(";")) {
+    const trimmed = part.trim();
+    if (trimmed.startsWith(prefix)) {
+      return decodeURIComponent(trimmed.slice(prefix.length));
+    }
+  }
+  return null;
+}
+
 let refreshInFlight: Promise<string | null> | null = null;
 
 export class ApiError extends Error {
@@ -58,29 +80,41 @@ export class ApiError extends Error {
 
 export function getStoredToken(): string | null {
   if (typeof window === "undefined") return null;
-  return window.localStorage.getItem(TOKEN_STORAGE_KEY);
+  return window.localStorage.getItem(TOKEN_STORAGE_KEY) ?? readClientCookie(TOKEN_STORAGE_KEY);
 }
 
 export function getStoredRefreshToken(): string | null {
   if (typeof window === "undefined") return null;
-  return window.localStorage.getItem(REFRESH_TOKEN_STORAGE_KEY);
+  return (
+    window.localStorage.getItem(REFRESH_TOKEN_STORAGE_KEY) ??
+    readClientCookie(REFRESH_TOKEN_STORAGE_KEY)
+  );
 }
 
 export function setStoredToken(token: string | null): void {
   if (typeof window === "undefined") return;
   if (token) {
     window.localStorage.setItem(TOKEN_STORAGE_KEY, token);
+    writeClientCookie(TOKEN_STORAGE_KEY, token, 900);
   } else {
     window.localStorage.removeItem(TOKEN_STORAGE_KEY);
     window.localStorage.removeItem(REFRESH_TOKEN_STORAGE_KEY);
+    writeClientCookie(TOKEN_STORAGE_KEY, null);
+    writeClientCookie(REFRESH_TOKEN_STORAGE_KEY, null);
   }
 }
 
 export function storeAuthSession(auth: AuthResponse): void {
   if (typeof window === "undefined") return;
+  const tokenMaxAge = auth.expiresInMs ? Math.max(60, Math.floor(auth.expiresInMs / 1000)) : 900;
+  const refreshMaxAge = auth.refreshExpiresInMs
+    ? Math.max(60, Math.floor(auth.refreshExpiresInMs / 1000))
+    : 604800;
   window.localStorage.setItem(TOKEN_STORAGE_KEY, auth.token);
+  writeClientCookie(TOKEN_STORAGE_KEY, auth.token, tokenMaxAge);
   if (auth.refreshToken) {
     window.localStorage.setItem(REFRESH_TOKEN_STORAGE_KEY, auth.refreshToken);
+    writeClientCookie(REFRESH_TOKEN_STORAGE_KEY, auth.refreshToken, refreshMaxAge);
   }
 }
 
@@ -88,6 +122,8 @@ export function clearAuthSession(broadcast = true): void {
   if (typeof window === "undefined") return;
   window.localStorage.removeItem(TOKEN_STORAGE_KEY);
   window.localStorage.removeItem(REFRESH_TOKEN_STORAGE_KEY);
+  writeClientCookie(TOKEN_STORAGE_KEY, null);
+  writeClientCookie(REFRESH_TOKEN_STORAGE_KEY, null);
   if (broadcast) {
     try {
       window.localStorage.setItem(LOGOUT_SYNC_KEY, String(Date.now()));
