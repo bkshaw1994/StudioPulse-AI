@@ -24,9 +24,10 @@ import {
   Tv,
   Wand2,
 } from "lucide-react";
+import { GraphRangeButtons } from "@/components/GraphRangeButtons";
 import { PaginationBar } from "@/components/PaginationBar";
 import { StudioShell } from "@/components/StudioShell";
-import { StudioLoadingSkeleton } from "@/components/StudioLoadingSkeleton";
+import { StudioLoadingState } from "@/components/LoadingState";
 import { api } from "@/lib/api";
 import {
   computeFormatMetrics,
@@ -38,6 +39,11 @@ import {
   videoNeedsOptimization,
   type FormatMetrics,
 } from "@/lib/formatMetrics";
+import {
+  filterVideosByDateRange,
+  getGraphDateRangeLabel,
+  type GraphDateRange,
+} from "@/lib/graphDateRange";
 import { paginateItems } from "@/lib/pagination";
 import { useAppDispatch } from "@/store/hooks";
 import { useStudioWorkspace } from "@/store/useStudioWorkspace";
@@ -135,6 +141,7 @@ export default function VideoAnalyticsPage() {
   );
 
   const videos = useMemo(() => snapshot?.videos ?? [], [snapshot]);
+  const [graphRange, setGraphRange] = useState<GraphDateRange>("all");
   const rawLongVideos = useMemo(() => videos.filter((v) => !v.shortVideo), [videos]);
   const rawShortVideos = useMemo(() => videos.filter((v) => v.shortVideo), [videos]);
 
@@ -231,10 +238,23 @@ export default function VideoAnalyticsPage() {
     [filterAndSortVideos, rawShortVideos, shortMetrics.avgViews]
   );
 
-  const maxRatings = useMemo(
-    () => Math.max(1, ...scopedVideos.map((v) => v.ratingCount)),
-    [scopedVideos]
+  const graphScopedVideos = useMemo(
+    () => filterVideosByDateRange(scopedVideos, graphRange),
+    [scopedVideos, graphRange]
   );
+
+  const maxRatings = useMemo(
+    () => Math.max(1, ...graphScopedVideos.map((v) => v.ratingCount)),
+    [graphScopedVideos]
+  );
+
+  const graphHighlightVideos = useMemo(() => {
+    const sorted = [...graphScopedVideos].sort((a, b) => b.views - a.views);
+    return {
+      topPerformer: sorted[0] ?? null,
+      lowestPerformer: sorted[sorted.length - 1] ?? null,
+    };
+  }, [graphScopedVideos]);
 
   const handleGenerateReachPlan = async () => {
     if (!channel) return;
@@ -420,7 +440,7 @@ export default function VideoAnalyticsPage() {
   }, [videos.length, sectionView, rawLongVideos, rawShortVideos, longMetrics, shortMetrics]);
 
   if (loading) {
-    return <StudioLoadingSkeleton />;
+    return <StudioLoadingState />;
   }
 
   return (
@@ -684,21 +704,28 @@ export default function VideoAnalyticsPage() {
             {scopedVideos.length > 0 && (
               <div className="grid gap-5 lg:grid-cols-2">
                 <section className="rounded-2xl border border-studio-border bg-studio-surface p-4 sm:p-5 space-y-3">
-                  <div>
-                    <h2 className="text-sm font-semibold text-studio-ink">
-                      {sectionView === "short"
-                        ? "Shorts Engagement (Likes/Ratings)"
-                        : sectionView === "long"
-                        ? "Long-Form Engagement (Ratings)"
-                        : "Engagement (Ratings) by Video"}
-                    </h2>
-                    <p className="text-[11px] text-studio-muted">
-                      Compares viewer rating volume and like-to-view rate within{" "}
-                      {sectionView === "both" ? "your recent uploads" : `your ${sectionView} catalog`}
-                    </p>
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div>
+                      <h2 className="text-sm font-semibold text-studio-ink">
+                        {sectionView === "short"
+                          ? "Shorts Engagement (Likes/Ratings)"
+                          : sectionView === "long"
+                          ? "Long-Form Engagement (Ratings)"
+                          : "Engagement (Ratings) by Video"}
+                      </h2>
+                      <p className="text-[11px] text-studio-muted">
+                        Compares viewer rating volume and like-to-view rate ({getGraphDateRangeLabel(graphRange)})
+                      </p>
+                    </div>
+                    <GraphRangeButtons value={graphRange} onChange={setGraphRange} />
                   </div>
+                  {graphScopedVideos.length === 0 ? (
+                    <div className="rounded-xl border border-dashed border-studio-border bg-studio-bg/60 p-6 text-center text-xs text-studio-muted">
+                      No uploads published in {getGraphDateRangeLabel(graphRange)}. Switch to 28 Days or All.
+                    </div>
+                  ) : (
                   <div className="space-y-2.5">
-                    {[...scopedVideos]
+                    {[...graphScopedVideos]
                       .sort((a, b) => b.ratingCount - a.ratingCount)
                       .slice(0, 6)
                       .map((v) => {
@@ -739,59 +766,69 @@ export default function VideoAnalyticsPage() {
                         );
                       })}
                   </div>
+                  )}
                 </section>
 
                 <section className="rounded-2xl border border-studio-border bg-studio-surface p-4 sm:p-5 space-y-4">
-                  <div>
-                    <h2 className="text-sm font-semibold text-studio-ink">
-                      {sectionView === "short"
-                        ? "Top Short vs. Highest-Upside Short"
-                        : sectionView === "long"
-                        ? "Top Long Video vs. Highest-Upside Long Video"
-                        : "Top Performer vs. Highest-Upside Fix"}
-                    </h2>
-                    <p className="text-[11px] text-studio-muted">
-                      Click either video to inspect format-specific suggestions, thumbnails, or direct updates
-                    </p>
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div>
+                      <h2 className="text-sm font-semibold text-studio-ink">
+                        {sectionView === "short"
+                          ? "Top Short vs. Highest-Upside Short"
+                          : sectionView === "long"
+                          ? "Top Long Video vs. Highest-Upside Long Video"
+                          : "Top Performer vs. Highest-Upside Fix"}
+                      </h2>
+                      <p className="text-[11px] text-studio-muted">
+                        Click either video to inspect format-specific suggestions ({getGraphDateRangeLabel(graphRange)})
+                      </p>
+                    </div>
+                    <GraphRangeButtons value={graphRange} onChange={setGraphRange} />
                   </div>
 
+                  {graphScopedVideos.length === 0 ? (
+                    <div className="rounded-xl border border-dashed border-studio-border bg-studio-bg/60 p-6 text-center text-xs text-studio-muted">
+                      No uploads published in {getGraphDateRangeLabel(graphRange)}. Switch to 28 Days or All.
+                    </div>
+                  ) : (
                   <div className="grid gap-3 sm:grid-cols-2">
-                    {stats.topPerformer && (
+                    {graphHighlightVideos.topPerformer && (
                       <Link
-                        href={`/videos/${stats.topPerformer.videoId}`}
+                        href={`/videos/${graphHighlightVideos.topPerformer.videoId}`}
                         className="rounded-xl border border-studio-emerald/40 bg-studio-emerald/5 p-3.5 space-y-2 hover:border-studio-emerald transition"
                       >
                         <span className="inline-flex rounded-full bg-studio-emerald/15 px-2 py-0.5 text-[10px] font-bold uppercase text-studio-emerald">
-                          #1 Top {stats.topPerformer.shortVideo ? "Short" : "Long Video"}
+                          #1 Top {graphHighlightVideos.topPerformer.shortVideo ? "Short" : "Long Video"}
                         </span>
                         <p className="text-xs font-bold text-studio-ink line-clamp-2">
-                          {stats.topPerformer.title}
+                          {graphHighlightVideos.topPerformer.title}
                         </p>
                         <p className="font-mono text-xs text-studio-emerald">
-                          {stats.topPerformer.views.toLocaleString()} views &bull;{" "}
-                          {stats.topPerformer.ratingCount.toLocaleString()} likes
+                          {graphHighlightVideos.topPerformer.views.toLocaleString()} views &bull;{" "}
+                          {graphHighlightVideos.topPerformer.ratingCount.toLocaleString()} likes
                         </p>
                       </Link>
                     )}
 
-                    {stats.lowestPerformer && (
+                    {graphHighlightVideos.lowestPerformer && (
                       <Link
-                        href={`/videos/${stats.lowestPerformer.videoId}`}
+                        href={`/videos/${graphHighlightVideos.lowestPerformer.videoId}`}
                         className="rounded-xl border border-studio-amber/40 bg-studio-amber/5 p-3.5 space-y-2 hover:border-studio-amber transition"
                       >
                         <span className="inline-flex rounded-full bg-studio-amber/15 px-2 py-0.5 text-[10px] font-bold uppercase text-studio-amber">
-                          Upside {stats.lowestPerformer.shortVideo ? "Short" : "Long Video"}
+                          Upside {graphHighlightVideos.lowestPerformer.shortVideo ? "Short" : "Long Video"}
                         </span>
                         <p className="text-xs font-bold text-studio-ink line-clamp-2">
-                          {stats.lowestPerformer.title}
+                          {graphHighlightVideos.lowestPerformer.title}
                         </p>
                         <p className="font-mono text-xs text-studio-amber">
-                          {stats.lowestPerformer.views.toLocaleString()} views &bull;{" "}
-                          {stats.lowestPerformer.titleLength}/{getTitleLimitForVideo(stats.lowestPerformer)}ch title
+                          {graphHighlightVideos.lowestPerformer.views.toLocaleString()} views &bull;{" "}
+                          {graphHighlightVideos.lowestPerformer.titleLength}/{getTitleLimitForVideo(graphHighlightVideos.lowestPerformer)}ch title
                         </p>
                       </Link>
                     )}
                   </div>
+                  )}
                 </section>
               </div>
             )}

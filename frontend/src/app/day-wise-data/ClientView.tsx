@@ -17,9 +17,10 @@ import {
   Wand2,
 } from "lucide-react";
 import { CopyButton } from "@/components/CopyButton";
+import { GraphRangeButtons } from "@/components/GraphRangeButtons";
 import { PaginationBar } from "@/components/PaginationBar";
 import { StudioShell } from "@/components/StudioShell";
-import { StudioLoadingSkeleton } from "@/components/StudioLoadingSkeleton";
+import { StudioLoadingState } from "@/components/LoadingState";
 import {
   buildDayWiseCsv,
   buildDayWiseReport,
@@ -27,6 +28,11 @@ import {
   type DayFormatScope,
   type DaySortKey,
 } from "@/lib/dayWiseMetrics";
+import {
+  filterDayEntriesByDateRange,
+  getGraphDateRangeLabel,
+  type GraphDateRange,
+} from "@/lib/graphDateRange";
 import { paginateItems } from "@/lib/pagination";
 import { useAppDispatch, useAppSelector } from "@/store/hooks";
 import { setPreferredTimeZone } from "@/store/uiSlice";
@@ -60,6 +66,7 @@ export default function DayWiseDataPage() {
   const [sortBy, setSortBy] = useState<DaySortKey>("newest");
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(7);
+  const [chartRange, setChartRange] = useState<GraphDateRange>("all");
   const [hoveredDateKey, setHoveredDateKey] = useState<string | null>(null);
   const [localError, setLocalError] = useState<string | null>(null);
   const error = localError ?? workspaceError;
@@ -108,11 +115,11 @@ export default function DayWiseDataPage() {
     [sortedDays, page, pageSize]
   );
 
-  // Last 21 days chronologically for SVG timeline chart
+  // Chronological timeline filtered by selected 7 Days / 28 Days / All range
   const chartDays = useMemo(() => {
     const chrono = [...report.days].sort((a, b) => a.dateKey.localeCompare(b.dateKey));
-    return chrono.slice(-21);
-  }, [report.days]);
+    return filterDayEntriesByDateRange(chrono, chartRange);
+  }, [report.days, chartRange]);
 
   const maxChartDayViews = useMemo(
     () => Math.max(1, ...chartDays.map((d) => d.totalViews)),
@@ -163,7 +170,7 @@ export default function DayWiseDataPage() {
   };
 
   if (loading) {
-    return <StudioLoadingSkeleton />;
+    return <StudioLoadingState />;
   }
 
   return (
@@ -272,17 +279,26 @@ export default function DayWiseDataPage() {
             </div>
 
             {/* Daily Views Timeline Chart (Stacked Long vs Shorts per Date) */}
-            {chartDays.length > 0 && (
+            {report.days.length > 0 && (
               <section className="rounded-2xl border border-studio-border bg-studio-surface p-4 sm:p-5 space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-start justify-between gap-2">
                   <div>
                     <h2 className="text-sm font-semibold text-studio-ink">
-                      Day-by-Day Views Breakdown (Latest {chartDays.length} Days Shown)
+                      Day-by-Day Views Breakdown ({getGraphDateRangeLabel(chartRange)} &bull; {chartDays.length} Days Shown)
                     </h2>
                     <p className="text-[11px] text-studio-muted">
                       Hover or tap any day bar to inspect exact Long-Form vs. Shorts performance on that date
                     </p>
                   </div>
+                  <GraphRangeButtons
+                    value={chartRange}
+                    onChange={(next) => {
+                      setChartRange(next);
+                      setHoveredDateKey(null);
+                    }}
+                  />
+                </div>
+                {chartDays.length > 0 && (
                   <div className="flex flex-wrap items-center gap-3 text-[11px]">
                     <span className="inline-flex items-center gap-1.5 text-studio-ink">
                       <span className="h-2.5 w-2.5 rounded-sm bg-studio-accent" />
@@ -309,8 +325,13 @@ export default function DayWiseDataPage() {
                       </span>
                     )}
                   </div>
-                </div>
+                )}
 
+                {chartDays.length === 0 ? (
+                  <div className="rounded-xl border border-dashed border-studio-border bg-studio-bg/60 p-8 text-center text-xs text-studio-muted">
+                    No upload days recorded in {getGraphDateRangeLabel(chartRange)}. Switch to 28 Days or All to view earlier dates.
+                  </div>
+                ) : (
                 <div className="relative h-44 sm:h-52 w-full pt-2 overflow-hidden">
                   <svg viewBox="0 0 600 185" className="h-full w-full">
                     {[0.25, 0.5, 0.75, 1].map((pct) => {
@@ -452,6 +473,7 @@ export default function DayWiseDataPage() {
                     })}
                   </svg>
                 </div>
+                )}
 
                 {hoveredDay && (
                   <div className="rounded-xl border border-studio-border bg-studio-bg px-3.5 py-2 text-xs flex flex-wrap items-center justify-between gap-2">

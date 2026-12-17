@@ -17,6 +17,7 @@ import {
   Users,
   Wand2,
 } from "lucide-react";
+import { GraphRangeButtons } from "@/components/GraphRangeButtons";
 import { PaginationBar } from "@/components/PaginationBar";
 import {
   computeFormatMetrics,
@@ -24,6 +25,11 @@ import {
   formatVideoDuration,
   getTitleLimitForVideo,
 } from "@/lib/formatMetrics";
+import {
+  filterVideosByDateRange,
+  getGraphDateRangeLabel,
+  type GraphDateRange,
+} from "@/lib/graphDateRange";
 import { paginateItems } from "@/lib/pagination";
 import { ChannelSnapshotDto, ChannelVideoDto } from "@/types/api";
 
@@ -46,18 +52,30 @@ export function ChannelAnalyticsDashboard({
 }: ChannelAnalyticsDashboardProps) {
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
   const [hoveredCumIdx, setHoveredCumIdx] = useState<number | null>(null);
+  const [graphRange, setGraphRange] = useState<GraphDateRange>("all");
   const [searchQuery, setSearchQuery] = useState("");
   const [sortBy, setSortBy] = useState<SortKey>("newest");
   const [formatFilter, setFormatFilter] = useState<FormatFilter>("all");
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(6);
 
+  const handleGraphRangeChange = (next: GraphDateRange) => {
+    setGraphRange(next);
+    setHoveredIdx(null);
+    setHoveredCumIdx(null);
+  };
+
+  const graphVideos = useMemo(
+    () => filterVideosByDateRange(snapshot.videos, graphRange),
+    [snapshot.videos, graphRange]
+  );
+
   // Chronological order (oldest -> newest) for time-series charts
   const chronologicalVideos = useMemo(() => {
-    return [...snapshot.videos].sort((a, b) =>
+    return [...graphVideos].sort((a, b) =>
       (a.publishedAt || "").localeCompare(b.publishedAt || "")
     );
-  }, [snapshot.videos]);
+  }, [graphVideos]);
 
   // Cumulative views series (Total + Long-Form + Shorts)
   const cumulativeSeries = useMemo(() => {
@@ -82,27 +100,27 @@ export function ChannelAnalyticsDashboard({
 
   // Top 5 performers
   const topVideos = useMemo(() => {
-    return [...snapshot.videos].sort((a, b) => b.views - a.views).slice(0, 5);
-  }, [snapshot.videos]);
+    return [...graphVideos].sort((a, b) => b.views - a.views).slice(0, 5);
+  }, [graphVideos]);
 
   // Format-separated metrics (Shorts vs Long-Form)
   const longMetrics = useMemo(
-    () => computeFormatMetrics(snapshot.videos.filter((v) => !v.shortVideo), "long"),
-    [snapshot.videos]
+    () => computeFormatMetrics(graphVideos.filter((v) => !v.shortVideo), "long"),
+    [graphVideos]
   );
   const shortMetrics = useMemo(
-    () => computeFormatMetrics(snapshot.videos.filter((v) => v.shortVideo), "short"),
-    [snapshot.videos]
+    () => computeFormatMetrics(graphVideos.filter((v) => v.shortVideo), "short"),
+    [graphVideos]
   );
 
   // Title length health (format-aware: <=60ch Long, <=50ch Shorts)
   const titleHealth = useMemo(() => {
-    const optimal = snapshot.videos.filter(
+    const optimal = graphVideos.filter(
       (v) => v.titleLength <= getTitleLimitForVideo(v)
     ).length;
-    const truncated = snapshot.videos.length - optimal;
+    const truncated = graphVideos.length - optimal;
     return { optimal, truncated };
-  }, [snapshot.videos]);
+  }, [graphVideos]);
 
   // Filtered & sorted table rows
   const filteredVideos = useMemo(() => {
@@ -129,8 +147,15 @@ export function ChannelAnalyticsDashboard({
     });
   }, [snapshot.videos, searchQuery, sortBy, formatFilter]);
 
-  const maxViews = Math.max(1, snapshot.maxViews);
   const avgViews = Math.max(1, snapshot.averageViews);
+  const graphTotalViews = useMemo(
+    () => graphVideos.reduce((acc, v) => acc + v.views, 0),
+    [graphVideos]
+  );
+  const graphLongCount = longMetrics.count;
+  const graphShortCount = shortMetrics.count;
+  const graphAvgRaw = graphVideos.length > 0 ? graphTotalViews / graphVideos.length : 0;
+  const maxViews = Math.max(1, ...graphVideos.map((v) => v.views));
 
   useEffect(() => {
     setCurrentPage(1);
@@ -283,43 +308,49 @@ export function ChannelAnalyticsDashboard({
           <div className="grid gap-5 lg:grid-cols-2">
             {/* Graph 1: Views per Video Bar Chart + Avg Benchmark */}
             <section className="rounded-2xl border border-studio-border bg-studio-surface p-5 space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-start justify-between gap-2">
                 <div>
                   <h3 className="text-sm font-semibold text-studio-ink">
-                    Views per Upload (Chronological)
+                    Views per Upload ({getGraphDateRangeLabel(graphRange)})
                   </h3>
                   <p className="text-[11px] text-studio-muted">
                     Hover or tap any bar to compare against its own format average (Long vs Shorts)
                   </p>
                 </div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="inline-flex items-center gap-1.5 rounded-full border border-studio-border bg-studio-bg px-2.5 py-0.5 text-[11px] text-studio-ink">
-                      <span className="h-2.5 w-2.5 rounded-sm bg-studio-accent" />
-                      Long Video
-                    </span>
-                    <span className="inline-flex items-center gap-1.5 rounded-full border border-studio-border bg-studio-bg px-2.5 py-0.5 text-[11px] text-studio-ink">
-                      <span className="h-2.5 w-2.5 rounded-sm bg-studio-rose" />
-                      Short Video
-                    </span>
-                    <span className="inline-flex items-center gap-1.5 rounded-full border border-studio-amber/40 bg-studio-bg px-2.5 py-0.5 font-mono text-[11px] text-studio-amber">
-                      <span className="w-3 border-t-2 border-dashed border-studio-amber" />
-                      Overall Avg: {formatCompact(Math.round(snapshot.averageViews))}
-                    </span>
-                    {longMetrics.count > 0 && (
-                      <span className="inline-flex items-center gap-1.5 rounded-full border border-studio-accent/40 bg-studio-bg px-2.5 py-0.5 font-mono text-[11px] text-studio-accent">
-                        <span className="w-3 border-t-2 border-dashed border-studio-accent" />
-                        Long Avg: {formatCompact(Math.round(longMetrics.avgViews))}
-                      </span>
-                    )}
-                    {shortMetrics.count > 0 && (
-                      <span className="inline-flex items-center gap-1.5 rounded-full border border-studio-rose/40 bg-studio-bg px-2.5 py-0.5 font-mono text-[11px] text-studio-rose">
-                        <span className="w-3 border-t-2 border-dotted border-studio-rose" />
-                        Short Avg: {formatCompact(Math.round(shortMetrics.avgViews))}
-                      </span>
-                    )}
-                  </div>
+                <GraphRangeButtons value={graphRange} onChange={handleGraphRangeChange} />
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-studio-border bg-studio-bg px-2.5 py-0.5 text-[11px] text-studio-ink">
+                  <span className="h-2.5 w-2.5 rounded-sm bg-studio-accent" />
+                  Long Video
+                </span>
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-studio-border bg-studio-bg px-2.5 py-0.5 text-[11px] text-studio-ink">
+                  <span className="h-2.5 w-2.5 rounded-sm bg-studio-rose" />
+                  Short Video
+                </span>
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-studio-amber/40 bg-studio-bg px-2.5 py-0.5 font-mono text-[11px] text-studio-amber">
+                  <span className="w-3 border-t-2 border-dashed border-studio-amber" />
+                  Overall Avg: {formatCompact(Math.round(graphAvgRaw))}
+                </span>
+                {longMetrics.count > 0 && (
+                  <span className="inline-flex items-center gap-1.5 rounded-full border border-studio-accent/40 bg-studio-bg px-2.5 py-0.5 font-mono text-[11px] text-studio-accent">
+                    <span className="w-3 border-t-2 border-dashed border-studio-accent" />
+                    Long Avg: {formatCompact(Math.round(longMetrics.avgViews))}
+                  </span>
+                )}
+                {shortMetrics.count > 0 && (
+                  <span className="inline-flex items-center gap-1.5 rounded-full border border-studio-rose/40 bg-studio-bg px-2.5 py-0.5 font-mono text-[11px] text-studio-rose">
+                    <span className="w-3 border-t-2 border-dotted border-studio-rose" />
+                    Short Avg: {formatCompact(Math.round(shortMetrics.avgViews))}
+                  </span>
+                )}
               </div>
 
+              {chronologicalVideos.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-studio-border bg-studio-bg/60 p-8 text-center text-xs text-studio-muted">
+                  No uploads published in {getGraphDateRangeLabel(graphRange)}. Switch to 28 Days or All to inspect earlier uploads.
+                </div>
+              ) : (
               <div className="relative h-44 sm:h-52 w-full pt-2">
                 <svg viewBox="0 0 600 190" className="h-full w-full overflow-hidden">
                   {/* Gridlines */}
@@ -354,12 +385,12 @@ export function ChannelAnalyticsDashboard({
                     {
                       key: "overall",
                       label: "Overall",
-                      value: snapshot.averageViews,
+                      value: graphAvgRaw,
                       color: "rgb(var(--studio-amber))",
                       dash: "5 4",
                       anchorX: 40,
                       anchor: "start" as const,
-                      show: snapshot.videoCount > 0,
+                      show: graphVideos.length > 0,
                     },
                     {
                       key: "long",
@@ -487,39 +518,46 @@ export function ChannelAnalyticsDashboard({
                   );
                 })()}
               </div>
+              )}
             </section>
 
             {/* Graph 2: Cumulative View Momentum Area Chart */}
             <section className="rounded-2xl border border-studio-border bg-studio-surface p-5 space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-start justify-between gap-2">
                 <div>
                   <h3 className="text-sm font-semibold text-studio-ink">
-                    Cumulative View Trajectory
+                    Cumulative View Trajectory ({getGraphDateRangeLabel(graphRange)})
                   </h3>
                   <p className="text-[11px] text-studio-muted">
                     Total, Long-Form, and Shorts catalog growth curves from oldest to latest upload
                   </p>
                 </div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="inline-flex items-center gap-1.5 rounded-full border border-studio-emerald/35 bg-studio-emerald/10 px-2.5 py-0.5 font-mono text-[11px] text-studio-emerald">
-                    <span className="w-3 border-t-2 border-studio-emerald" />
-                    Total: {snapshot.totalViews.toLocaleString()}
+                <GraphRangeButtons value={graphRange} onChange={handleGraphRangeChange} />
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-studio-emerald/35 bg-studio-emerald/10 px-2.5 py-0.5 font-mono text-[11px] text-studio-emerald">
+                  <span className="w-3 border-t-2 border-studio-emerald" />
+                  Total: {graphTotalViews.toLocaleString()}
+                </span>
+                {longMetrics.count > 0 && (
+                  <span className="inline-flex items-center gap-1.5 rounded-full border border-studio-accent/35 bg-studio-bg px-2.5 py-0.5 font-mono text-[11px] text-studio-accent">
+                    <span className="w-3 border-t-2 border-studio-accent" />
+                    Long: {longMetrics.totalViews.toLocaleString()}
                   </span>
-                  {longMetrics.count > 0 && (
-                    <span className="inline-flex items-center gap-1.5 rounded-full border border-studio-accent/35 bg-studio-bg px-2.5 py-0.5 font-mono text-[11px] text-studio-accent">
-                      <span className="w-3 border-t-2 border-studio-accent" />
-                      Long: {longMetrics.totalViews.toLocaleString()}
-                    </span>
-                  )}
-                  {shortMetrics.count > 0 && (
-                    <span className="inline-flex items-center gap-1.5 rounded-full border border-studio-rose/35 bg-studio-bg px-2.5 py-0.5 font-mono text-[11px] text-studio-rose">
-                      <span className="w-3 border-t-2 border-dashed border-studio-rose" />
-                      Shorts: {shortMetrics.totalViews.toLocaleString()}
-                    </span>
-                  )}
-                </div>
+                )}
+                {shortMetrics.count > 0 && (
+                  <span className="inline-flex items-center gap-1.5 rounded-full border border-studio-rose/35 bg-studio-bg px-2.5 py-0.5 font-mono text-[11px] text-studio-rose">
+                    <span className="w-3 border-t-2 border-dashed border-studio-rose" />
+                    Shorts: {shortMetrics.totalViews.toLocaleString()}
+                  </span>
+                )}
               </div>
 
+              {cumulativeSeries.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-studio-border bg-studio-bg/60 p-8 text-center text-xs text-studio-muted">
+                  No uploads published in {getGraphDateRangeLabel(graphRange)}. Switch to 28 Days or All to see cumulative curves.
+                </div>
+              ) : (
               <div className="relative h-44 sm:h-52 w-full pt-2">
                 <svg viewBox="0 0 600 190" className="h-full w-full overflow-hidden">
                   <defs>
@@ -554,9 +592,10 @@ export function ChannelAnalyticsDashboard({
                     );
                   })}
 
-                  {cumulativeSeries.length > 1 && (() => {
+                  {cumulativeSeries.length > 0 && (() => {
+                    const denom = Math.max(1, cumulativeSeries.length - 1);
                     const pts = cumulativeSeries.map((item, idx) => {
-                      const x = 46 + (idx / (cumulativeSeries.length - 1)) * 538;
+                      const x = cumulativeSeries.length === 1 ? 315 : 46 + (idx / denom) * 538;
                       return {
                         x,
                         yTotal: 160 - (item.cumulative / maxCumulative) * 140,
@@ -667,13 +706,22 @@ export function ChannelAnalyticsDashboard({
                   </div>
                 )}
               </div>
+              )}
             </section>
 
             {/* Graph 3: Top Performers Comparison */}
             <section className="rounded-2xl border border-studio-border bg-studio-surface p-5 space-y-3">
-              <h3 className="text-sm font-semibold text-studio-ink">
-                Top 5 Performing Uploads
-              </h3>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-sm font-semibold text-studio-ink">
+                  Top 5 Performing Uploads ({getGraphDateRangeLabel(graphRange)})
+                </h3>
+                <GraphRangeButtons value={graphRange} onChange={handleGraphRangeChange} />
+              </div>
+              {topVideos.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-studio-border bg-studio-bg/60 p-6 text-center text-xs text-studio-muted">
+                  No uploads in {getGraphDateRangeLabel(graphRange)}.
+                </div>
+              ) : (
               <div className="space-y-2.5">
                 {topVideos.map((v, idx) => {
                   const pct = Math.max(6, Math.round((v.views / maxViews) * 100));
@@ -697,20 +745,24 @@ export function ChannelAnalyticsDashboard({
                   );
                 })}
               </div>
+              )}
             </section>
 
             {/* Graph 4: Format Donut & Title Length Packaging Health */}
             <section className="rounded-2xl border border-studio-border bg-studio-surface p-5 space-y-4">
-              <h3 className="text-sm font-semibold text-studio-ink">
-                Format Mix &amp; Title Length Health
-              </h3>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-sm font-semibold text-studio-ink">
+                  Format Mix &amp; Title Length Health ({getGraphDateRangeLabel(graphRange)})
+                </h3>
+                <GraphRangeButtons value={graphRange} onChange={handleGraphRangeChange} />
+              </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-center">
                 {/* Donut Chart */}
                 <div className="flex items-center gap-4">
                   {(() => {
-                    const total = Math.max(1, snapshot.videoCount);
-                    const longPct = (snapshot.longFormCount / total) * 100;
+                    const total = Math.max(1, graphVideos.length);
+                    const longPct = (graphLongCount / total) * 100;
                     const r = 34;
                     const circ = 2 * Math.PI * r;
                     const longDash = (longPct / 100) * circ;
@@ -721,19 +773,21 @@ export function ChannelAnalyticsDashboard({
                           cy="45"
                           r={r}
                           fill="transparent"
-                          stroke="rgb(var(--studio-rose))"
+                          stroke={graphVideos.length === 0 ? "rgb(var(--studio-border))" : "rgb(var(--studio-rose))"}
                           strokeWidth="12"
                         />
-                        <circle
-                          cx="45"
-                          cy="45"
-                          r={r}
-                          fill="transparent"
-                          stroke="rgb(var(--studio-accent))"
-                          strokeWidth="12"
-                          strokeDasharray={`${longDash} ${circ}`}
-                          transform="rotate(-90 45 45)"
-                        />
+                        {graphVideos.length > 0 && (
+                          <circle
+                            cx="45"
+                            cy="45"
+                            r={r}
+                            fill="transparent"
+                            stroke="rgb(var(--studio-accent))"
+                            strokeWidth="12"
+                            strokeDasharray={`${longDash} ${circ}`}
+                            transform="rotate(-90 45 45)"
+                          />
+                        )}
                         <text
                           x="45"
                           y="49"
@@ -742,7 +796,7 @@ export function ChannelAnalyticsDashboard({
                           fontSize="12"
                           fontWeight="bold"
                         >
-                          {snapshot.videoCount}
+                          {graphVideos.length}
                         </text>
                       </svg>
                     );
@@ -751,7 +805,7 @@ export function ChannelAnalyticsDashboard({
                     <div className="flex items-center gap-2">
                       <span className="h-2.5 w-2.5 rounded-full bg-studio-accent shrink-0" />
                       <span className="text-studio-ink">
-                        Long-Form: <strong>{snapshot.longFormCount}</strong>
+                        Long-Form: <strong>{graphLongCount}</strong>
                         {longMetrics.count > 0 && (
                           <span className="ml-1.5 font-mono text-[11px] text-studio-muted">
                             (avg {formatCompact(Math.round(longMetrics.avgViews))}, {longMetrics.avgEngagementPct}% eng)
@@ -762,7 +816,7 @@ export function ChannelAnalyticsDashboard({
                     <div className="flex items-center gap-2">
                       <span className="h-2.5 w-2.5 rounded-full bg-studio-rose shrink-0" />
                       <span className="text-studio-ink">
-                        Shorts: <strong>{snapshot.shortsCount}</strong>
+                        Shorts: <strong>{graphShortCount}</strong>
                         {shortMetrics.count > 0 && (
                           <span className="ml-1.5 font-mono text-[11px] text-studio-muted">
                             (avg {formatCompact(Math.round(shortMetrics.avgViews))}, {shortMetrics.avgEngagementPct}% eng)
@@ -783,7 +837,7 @@ export function ChannelAnalyticsDashboard({
                       className="bg-studio-emerald"
                       style={{
                         width: `${Math.round(
-                          (titleHealth.optimal / Math.max(1, snapshot.videoCount)) * 100
+                          (titleHealth.optimal / Math.max(1, graphVideos.length)) * 100
                         )}%`,
                       }}
                     />
@@ -791,7 +845,7 @@ export function ChannelAnalyticsDashboard({
                       className="bg-studio-amber"
                       style={{
                         width: `${Math.round(
-                          (titleHealth.truncated / Math.max(1, snapshot.videoCount)) * 100
+                          (titleHealth.truncated / Math.max(1, graphVideos.length)) * 100
                         )}%`,
                       }}
                     />
