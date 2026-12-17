@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630" fill="none">
+  <rect width="1200" height="630" fill="#F8FAFC"/>
+  <rect x="48" y="48" width="1104" height="534" rx="20" stroke="#E2E8F0" stroke-width="2" fill="#FFFFFF"/>
+
+  <rect x="96" y="102" width="52" height="52" rx="12" fill="#0F172A"/>
+  <path d="M115 116L135 128L115 140V116Z" fill="#FFFFFF"/>
+  <text x="166" y="138" fill="#0F172A" font-family="system-ui, -apple-system, sans-serif" font-size="30" font-weight="700">StudioPulse AI v2</text>
+
+  <rect x="96" y="182" width="335" height="36" rx="8" fill="#F1F5F9" stroke="#E2E8F0"/>
+  <text x="116" y="206" fill="#334155" font-family="system-ui, sans-serif" font-size="15" font-weight="700">YOUTUBE SEO &amp; ANALYTICS STUDIO</text>
+
+  <text x="96" y="292" fill="#0F172A" font-family="system-ui, -apple-system, sans-serif" font-size="54" font-weight="800">Turn Every Upload Into</text>
+  <text x="96" y="360" fill="#1D4ED8" font-family="system-ui, -apple-system, sans-serif" font-size="54" font-weight="800">High-CTR Packaging &amp; Growth</text>
+  <text x="96" y="420" fill="#475569" font-family="system-ui, -apple-system, sans-serif" font-size="24">3-Step Gemini Pipeline • Separate Shorts vs. Long Metrics • Best Upload Time</text>
+
+  <rect x="96" y="476" width="220" height="48" rx="8" fill="#F8FAFC" stroke="#E2E8F0"/>
+  <text x="122" y="506" fill="#0F172A" font-family="monospace" font-size="18" font-weight="600">00:00 Chapters</text>
+
+  <rect x="336" y="476" width="248" height="48" rx="8" fill="#F8FAFC" stroke="#E2E8F0"/>
+  <text x="362" y="506" fill="#0F172A" font-family="monospace" font-size="18" font-weight="600">Vision CTR Critic</text>
+
+  <rect x="604" y="476" width="244" height="48" rx="8" fill="#F8FAFC" stroke="#E2E8F0"/>
+  <text x="630" y="506" fill="#0F172A" font-family="monospace" font-size="18" font-weight="600">Best Time Advisor</text>
+
+  <rect x="868" y="476" width="236" height="48" rx="8" fill="#1D4ED8"/>
+  <text x="900" y="506" fill="#FFFFFF" font-family="system-ui, sans-serif" font-size="18" font-weight="700">Launch Studio →</text>
+</svg>

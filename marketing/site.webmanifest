@@ -1,0 +1,16 @@
+{
+  "name": "StudioPulse AI v2",
+  "short_name": "StudioPulse AI",
+  "description": "AI YouTube packaging studio, Shorts vs. Long-Form analytics, and optimal upload timing workspace.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f8fafc",
+  "theme_color": "#1d4ed8",
+  "icons": [
+    {
+      "src": "./favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}
