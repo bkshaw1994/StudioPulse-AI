@@ -292,11 +292,15 @@ public class YoutubeIngestionService {
                     String watchHtml = fetchHtml(watchUrl);
                     String richDesc = base.descriptionSnippet();
                     Optional<String> transcript = Optional.empty();
+                    int resolvedDuration = base.durationSeconds();
                     if (watchHtml != null) {
                         richDesc = extractRegexGroup(META_DESCRIPTION_PATTERN, watchHtml)
                             .map(YoutubeIngestionService::unescapeHtml)
                             .orElse(base.descriptionSnippet());
-                        transcript = extractTranscriptFromWatchHtml(watchHtml, 1200);
+                        if (resolvedDuration <= 0) {
+                            resolvedDuration = extractWatchLengthSeconds(watchHtml);
+                        }
+                        transcript = extractRichHighlightContextFromWatchHtml(watchHtml, 7500);
                     }
                     return new ChannelVideoDto(
                         base.videoId(),
@@ -310,7 +314,7 @@ public class YoutubeIngestionService {
                         richDesc,
                         base.shortVideo(),
                         base.titleLength(),
-                        base.durationSeconds(),
+                        resolvedDuration,
                         base.commentsCount(),
                         base.watchTimeMinutes(),
                         base.avgViewDurationSeconds(),
@@ -328,10 +332,12 @@ public class YoutubeIngestionService {
         fetchOEmbedMetadata(watchUrl, meta);
         String watchHtml = fetchHtml(watchUrl);
         Optional<String> transcript = Optional.empty();
+        int fallbackDuration = 0;
         if (watchHtml != null) {
             extractRegexGroup(META_DESCRIPTION_PATTERN, watchHtml)
                 .ifPresent(d -> meta.append("Video Metadata Description: ").append(unescapeHtml(d)).append("\n"));
-            transcript = extractTranscriptFromWatchHtml(watchHtml, 1200);
+            fallbackDuration = extractWatchLengthSeconds(watchHtml);
+            transcript = extractRichHighlightContextFromWatchHtml(watchHtml, 7500);
         }
         String title = "YouTube Video (" + videoId + ")";
         String desc = "";
@@ -355,7 +361,7 @@ public class YoutubeIngestionService {
             desc,
             false,
             title.length(),
-            0,
+            fallbackDuration,
             0L,
             0.0,
             0.0,
@@ -1329,6 +1335,86 @@ public class YoutubeIngestionService {
         }
     }
 
+    Optional<String> extractRichHighlightContextFromWatchHtml(String watchHtml, int maxChars) {
+        if (watchHtml == null || watchHtml.isBlank()) {
+            return Optional.empty();
+        }
+        String peaks = extractMostReplayedPeaks(watchHtml);
+        int transcriptBudget = Math.max(1200, maxChars - (peaks.isEmpty() ? 0 : peaks.length() + 2));
+        Optional<String> transcript = extractTranscriptFromWatchHtml(watchHtml, transcriptBudget);
+        if (peaks.isEmpty()) {
+            return transcript;
+        }
+        if (transcript.isEmpty()) {
+            return Optional.of(peaks);
+        }
+        return Optional.of(peaks + "\n\n" + transcript.get());
+    }
+
+    String extractMostReplayedPeaks(String watchHtml) {
+        JsonNode root = extractYtInitialData(watchHtml);
+        if (root == null) {
+            return "";
+        }
+        record HeatPeak(int startSec, int endSec, double intensity) {}
+        List<int[]> rawPeaks = new ArrayList<>();
+        HeatMarkerCollector.collect(root, rawPeaks);
+        if (rawPeaks.isEmpty()) {
+            return "";
+        }
+        List<HeatPeak> peaks = rawPeaks.stream()
+            .map(arr -> new HeatPeak(arr[0], arr[1], arr[2] / 1000.0))
+            .sorted(Comparator.comparingDouble(HeatPeak::intensity).reversed())
+            .toList();
+        List<HeatPeak> selected = new ArrayList<>();
+        for (HeatPeak candidate : peaks) {
+            boolean overlaps = selected.stream().anyMatch(
+                existing -> Math.abs(existing.startSec() - candidate.startSec()) < 20
+            );
+            if (!overlaps) {
+                selected.add(candidate);
+                if (selected.size() >= 8) break;
+            }
+        }
+        selected.sort(Comparator.comparingInt(HeatPeak::startSec));
+        StringBuilder sb = new StringBuilder("[MOST REPLAYED PEAKS]\n");
+        for (HeatPeak peak : selected) {
+            sb.append(formatHighlightRange(peak.startSec(), peak.endSec()))
+                .append(String.format(Locale.ROOT, " (intensity %.2f)%n", peak.intensity()));
+        }
+        return sb.toString().trim();
+    }
+
+    private static final class HeatMarkerCollector {
+        static void collect(JsonNode node, List<int[]> rawOut) {
+            if (node == null || rawOut.size() >= 200) return;
+            if (node.isObject()) {
+                if (node.has("heatMarkerRenderer")) {
+                    JsonNode hm = node.get("heatMarkerRenderer");
+                    double score = hm.path("heatMarkerIntensityScoreNormalized").asDouble(0.0);
+                    long startMs = hm.path("timeRangeStartMillis").asLong(-1L);
+                    long durMs = hm.path("markerDurationMillis").asLong(12_000L);
+                    if (startMs >= 0 && score >= 0.45) {
+                        int startSec = (int) (startMs / 1000L);
+                        int spanSec = Math.max(10, Math.min(20, (int) Math.round(durMs / 1000.0)));
+                        rawOut.add(new int[] {startSec, startSec + spanSec, (int) Math.round(score * 1000)});
+                    }
+                }
+                for (JsonNode child : node) {
+                    collect(child, rawOut);
+                }
+            } else if (node.isArray()) {
+                for (JsonNode item : node) {
+                    collect(item, rawOut);
+                }
+            }
+        }
+    }
+
+    private static String formatHighlightRange(int startSec, int endSec) {
+        return String.format(Locale.ROOT, "%02d:%02d - %02d:%02d", startSec / 60, startSec % 60, endSec / 60, endSec % 60);
+    }
+
     Optional<String> extractTranscriptFromWatchHtml(String watchHtml, int maxChars) {
         if (watchHtml == null || watchHtml.isBlank()) {
             return Optional.empty();
@@ -1389,7 +1475,8 @@ public class YoutubeIngestionService {
                 return Optional.empty();
             }
 
-            StringBuilder sb = new StringBuilder();
+            List<String> lines = new ArrayList<>(texts.getLength());
+            int totalChars = 0;
             for (int i = 0; i < texts.getLength(); i++) {
                 Element el = (Element) texts.item(i);
                 double startSec = parseDoubleSafe(el.getAttribute("start"));
@@ -1400,11 +1487,30 @@ public class YoutubeIngestionService {
 
                 int mins = (int) (startSec / 60);
                 int secs = (int) (startSec % 60);
-                String formatted = String.format(Locale.ROOT, "[%02d:%02d] %s%n", mins, secs, lineText);
-                if (sb.length() + formatted.length() > maxChars) {
+                String formatted = String.format(Locale.ROOT, "[%02d:%02d] %s", mins, secs, lineText);
+                lines.add(formatted);
+                totalChars += formatted.length() + 1;
+            }
+            if (lines.isEmpty()) {
+                return Optional.empty();
+            }
+
+            StringBuilder sb = new StringBuilder();
+            if (totalChars <= maxChars) {
+                for (String line : lines) {
+                    sb.append(line).append('\n');
+                }
+                return Optional.of(sb.toString().trim());
+            }
+
+            // Sample evenly across the entire video timeline so middle & late highlights are visible
+            int step = Math.max(1, (int) Math.ceil((double) totalChars / Math.max(1, maxChars)));
+            for (int i = 0; i < lines.size(); i += step) {
+                String line = lines.get(i);
+                if (sb.length() + line.length() + 1 > maxChars) {
                     break;
                 }
-                sb.append(formatted);
+                sb.append(line).append('\n');
             }
             return sb.isEmpty() ? Optional.empty() : Optional.of(sb.toString().trim());
         } catch (Exception ex) {

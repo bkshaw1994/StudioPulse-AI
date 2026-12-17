@@ -68,8 +68,19 @@ public class ShortsQueueService {
     private static final Pattern RANGE_PATTERN = Pattern.compile(
         "(\\d{1,2}:\\d{2})\\s*[-–—to]+\\s*(\\d{1,2}:\\d{2})"
     );
+    private static final Pattern TRANSCRIPT_LINE_PATTERN = Pattern.compile(
+        "\\[(\\d{1,2}:\\d{2})\\]\\s*(.+)"
+    );
+    private static final List<String> HIGHLIGHT_KEYWORDS = List.of(
+        "best", "clutch", "insane", "secret", "hack", "tip", "trick", "mistake",
+        "win", "won", "boss", "final", "crazy", "important", "unlock", "fix",
+        "reveal", "secret", "never", "always", "biggest", "key", "huge", "warning"
+    );
     private static final int MAX_SYNC_BATCH = 5;
-    private static final int MAX_MIX_SEGMENTS = 4;
+    private static final int MAX_MIX_SEGMENTS = 8;
+    private static final int MIN_MIX_DURATION_SECONDS = 60;
+    private static final int MAX_MIX_DURATION_SECONDS = 90;
+    private static final int TARGET_MIX_DURATION_SECONDS = 75;
     private static final long POST_PROGRESS_TTL_HOURS = 1;
 
     private final QueuedShortRepository queuedShortRepository;
@@ -227,7 +238,11 @@ public class ShortsQueueService {
         Instant scheduledFor = parseScheduledInstant(request.scheduledForIso())
             .orElseGet(() -> Instant.now().plus(1, ChronoUnit.DAYS).truncatedTo(ChronoUnit.HOURS));
 
-        ShortDraftPayload draft = generateCrispShortDraft(userId, videoDetails, tone, cutMode);
+        ShortDraftPayload draft = ensureMixHighlightDraft(
+            generateCrispShortDraft(userId, videoDetails, tone, cutMode),
+            videoDetails,
+            cutMode
+        );
         ClipRange normalizedRange = normalizeClipRange(draft.clipTimeRange(), videoDetails.durationSeconds(), cutMode);
 
         QueuedShort entity = existing.filter(ignored -> regenerate).orElseGet(QueuedShort::new);
@@ -611,17 +626,18 @@ public class ShortsQueueService {
 
             String systemInstruction = mixMode
                 ? """
-                    You are StudioPulse AI's Senior YouTube Shorts Story Editor.
-                    Create ONE cohesive **Mix Short (Full Video Summary)** by stitching 3 or 4 crisp small sub-clips taken across the entire Long-Form video so viewers get a clear, complete mini-summary.
+                    You are StudioPulse AI's Senior YouTube Shorts Highlight Editor.
+                    Create ONE cohesive **1 to 1.5 minute (60-90 second) Mix Highlight Short** by stitching 5 to 7 high-impact highlight clips taken ONLY from the best/good areas of the Long-Form video.
                     Rules:
-                    - clipTimeRange: 3 or 4 chronological small clip windows separated by commas, e.g. "00:18 - 00:26, 02:12 - 02:21, 05:30 - 05:40" (each part 6-12 seconds, total 24-42 seconds across beginning, middle, and ending highlights).
-                    - shortTitle: <= 50 characters summarizing the full video payoff clearly.
-                    - hookLine: 1 sharp spoken/opening hook sentence (< 12 words) introducing the full video summary.
-                    - onScreenText: 2 to 5 bold words displayed in top-third vertical safe zone (e.g. "FULL SUMMARY IN 30S").
-                    - verticalCropNotes: concise 9:16 crop + crisp jump-cut transition cues connecting all small parts clearly.
-                    - shortsCaption: punchy 1-2 line summary caption ending with #shorts and 2 relevant tags (NO 00:00 chapters).
-                    - scriptBeats: map each stitched Part 1 / Part 2 / Part 3 clearly with what happens in the story.
-                    - crispScore: 84-99 quality/retention rating.
+                    - clipTimeRange: 5 to 7 chronological highlight windows separated by commas, e.g. "00:45 - 00:58, 02:15 - 02:30, 04:10 - 04:24, 06:05 - 06:20, 08:40 - 08:55" (each clip 10-18 seconds, total combined duration strictly 60-90 seconds when source video >= 90s).
+                    - Highlight Selection: Pick ONLY the highest-energy, high-value highlights (clutch plays, key breakthroughs, best tips, dramatic turns, payoff/climax). Strictly SKIP channel intros, greetings, sponsor reads, loading screens, dead air, and outros. Prioritize any [MOST REPLAYED PEAKS] if provided.
+                    - shortTitle: <= 50 characters highlighting the best moments/payoff clearly.
+                    - hookLine: 1 sharp spoken/opening hook sentence (< 12 words) teasing the top highlights.
+                    - onScreenText: 2 to 5 bold words displayed in top-third vertical safe zone (e.g. "TOP HIGHLIGHTS (1 MIN)").
+                    - verticalCropNotes: concise 9:16 crop + dynamic audio-leveled jump-cut transition cues linking the highlight clips cleanly.
+                    - shortsCaption: punchy 1-2 line highlight reel caption ending with #shorts and 2 relevant tags (NO 00:00 chapters).
+                    - scriptBeats: map each Part 1..N highlight timestamp cleanly with what makes that moment exciting.
+                    - crispScore: 85-99 quality/retention rating.
                     Return ONLY valid JSON matching the schema.
                     """
                 : """
@@ -645,10 +661,10 @@ public class ShortsQueueService {
                 Long Video Title: %s
                 Duration Seconds: %d
                 Description: %s
-                Timestamped Transcript / Context:
+                Timestamped Transcript / Peak Highlights:
                 %s
                 """.formatted(
-                mixMode ? "MIX_SUMMARY_MULTI_CLIP" : "SINGLE_BEST_MOMENT",
+                mixMode ? "MIX_HIGHLIGHT_REEL_60_TO_90S" : "SINGLE_BEST_MOMENT",
                 tone,
                 video.title(),
                 video.durationSeconds(),
@@ -656,7 +672,7 @@ public class ShortsQueueService {
                 ensureNonBlank(
                     video.transcriptPreview(),
                     mixMode
-                        ? "No transcript available; summarize the full video cleanly using 3-4 small parts spanning intro hook, mid breakdown, and climax."
+                        ? "No transcript available; select 5-6 chronological highlight areas from the peak action/value zones across the full video (total 60-90s, skipping intro and outro filler)."
                         : "No transcript available; base cut on strongest middle payoff segment."
                 )
             );
@@ -684,36 +700,32 @@ public class ShortsQueueService {
         String crispTitle = clampTitle50(baseTitle.replaceAll("\\|.*$", "").trim(), baseTitle);
 
         if ("MIX".equals(cutMode)) {
-            int safeDur = dur > 30 ? dur : 180;
-            int segLen = safeDur < 60 ? 6 : 9;
-            int s1 = Math.max(4, (int) Math.round(safeDur * 0.10));
-            int s2 = Math.max(s1 + segLen + 4, (int) Math.round(safeDur * 0.45));
-            int s3 = Math.max(s2 + segLen + 4, Math.min(safeDur - segLen - 1, (int) Math.round(safeDur * 0.80)));
-            if (s3 <= s2 + segLen) {
-                s1 = 0;
-                s2 = Math.max(segLen + 2, safeDur / 3);
-                s3 = Math.max(s2 + segLen + 2, (safeDur * 2) / 3);
+            int safeDur = dur > 30 ? dur : 300;
+            List<int[]> selected = selectHighlightMixWindows(safeDur, video.transcriptPreview(), List.of());
+            String range = formatMixWindows(selected);
+            int totalSec = selected.stream().mapToInt(w -> w[1] - w[0]).sum();
+            StringBuilder beats = new StringBuilder();
+            for (int i = 0; i < selected.size(); i++) {
+                if (i > 0) beats.append('\n');
+                int[] w = selected.get(i);
+                String label = i == 0
+                    ? "Opening highlight hook"
+                    : (i == selected.size() - 1 ? "Climax payoff & key takeaway" : "Peak highlight #" + (i + 1));
+                beats.append("Part ").append(i + 1)
+                    .append(" (").append(formatMmSs(w[0])).append("-").append(formatMmSs(w[1])).append("): ")
+                    .append(label);
             }
-            int e1 = Math.min(safeDur, s1 + segLen);
-            int e2 = Math.min(safeDur, s2 + segLen);
-            int e3 = Math.min(safeDur, s3 + segLen);
-            String range = formatMmSs(s1) + " - " + formatMmSs(e1)
-                + ", " + formatMmSs(s2) + " - " + formatMmSs(e2)
-                + ", " + formatMmSs(s3) + " - " + formatMmSs(e3);
-            int totalSec = (e1 - s1) + (e2 - s2) + (e3 - s3);
             return new ShortDraftPayload(
                 range,
-                Math.max(15, totalSec),
-                clampTitle50("Recap: " + crispTitle, crispTitle),
-                "The entire story of " + clampWords(crispTitle, 5) + " summarized in 3 crisp moments!",
-                "FULL VIDEO RECAP",
-                "9:16 Mix Short: clean hard-cuts linking Hook, Mid Breakthrough, and Final Payoff so viewers grasp the full video fast.",
-                "Quick 3-part recap of " + crispTitle + " — watch the full breakdown on the channel! #shorts #recap",
-                List.of("shorts", "recap", "highlights"),
-                92,
-                "Part 1 (" + formatMmSs(s1) + "-" + formatMmSs(e1) + "): Opening hook & stakes\n"
-                    + "Part 2 (" + formatMmSs(s2) + "-" + formatMmSs(e2) + "): Key turning point\n"
-                    + "Part 3 (" + formatMmSs(s3) + "-" + formatMmSs(e3) + "): Final payoff & clear takeaway"
+                totalSec,
+                clampTitle50("Highlights: " + crispTitle, crispTitle),
+                "The best moments from " + clampWords(crispTitle, 5) + " with zero filler!",
+                "TOP HIGHLIGHTS",
+                "9:16 Highlight Mix (" + totalSec + "s): audio-leveled cuts stitching only peak moments while skipping intro and outro filler.",
+                "Best highlights from " + crispTitle + " — watch the full video on the channel! #shorts #highlights",
+                List.of("shorts", "highlights", "recap"),
+                93,
+                beats.toString()
             );
         }
 
@@ -907,15 +919,19 @@ public class ShortsQueueService {
             int prevEnd = -1;
             if (hasText(rawRange)) {
                 Matcher m = RANGE_PATTERN.matcher(rawRange.trim());
-                while (m.find() && parts.size() < MAX_MIX_SEGMENTS) {
+                while (m.find() && parts.size() < MAX_MIX_SEGMENTS && totalSec < MAX_MIX_DURATION_SECONDS) {
                     int s = parseMmSs(m.group(1));
                     int e = parseMmSs(m.group(2));
                     if (s >= maxDur) continue;
                     if (s < prevEnd) s = prevEnd;
-                    if (e <= s) e = Math.min(maxDur, s + 9);
-                    if (e - s > 14) e = s + 12;
+                    if (e <= s) e = Math.min(maxDur, s + 12);
+                    if (e - s > 24) e = s + 20;
                     if (e - s < 4 && maxDur >= s + 5) e = Math.min(maxDur, s + 6);
                     e = Math.min(maxDur, e);
+                    int remainingBudget = MAX_MIX_DURATION_SECONDS - totalSec;
+                    if (e - s > remainingBudget) {
+                        e = s + remainingBudget;
+                    }
                     if (e - s >= 4) {
                         parts.add(formatMmSs(s) + " - " + formatMmSs(e));
                         totalSec += (e - s);
@@ -924,23 +940,12 @@ public class ShortsQueueService {
                 }
             }
             if (parts.size() >= 2) {
-                return new ClipRange(String.join(", ", parts), Math.max(12, Math.min(55, totalSec)));
+                return new ClipRange(String.join(", ", parts), Math.max(12, Math.min(MAX_MIX_DURATION_SECONDS, totalSec)));
             }
-            int segLen = maxDur < 60 ? 6 : 9;
-            int s1 = Math.max(0, Math.min(maxDur - segLen, (int) Math.round(maxDur * 0.10)));
-            int s2 = Math.max(s1 + segLen + 2, Math.min(maxDur - segLen, (int) Math.round(maxDur * 0.45)));
-            int s3 = Math.max(s2 + segLen + 2, Math.min(maxDur - segLen, (int) Math.round(maxDur * 0.80)));
-            List<String> fallbackParts = new ArrayList<>();
-            int fallbackTotal = 0;
-            for (int start : new int[] {s1, s2, s3}) {
-                int end = Math.min(maxDur, start + segLen);
-                if (end - start >= 4) {
-                    fallbackParts.add(formatMmSs(start) + " - " + formatMmSs(end));
-                    fallbackTotal += (end - start);
-                }
-            }
-            if (!fallbackParts.isEmpty()) {
-                return new ClipRange(String.join(", ", fallbackParts), Math.max(10, fallbackTotal));
+            List<int[]> fallbackWindows = selectHighlightMixWindows(maxDur, null, List.of());
+            if (!fallbackWindows.isEmpty()) {
+                int fallbackTotal = fallbackWindows.stream().mapToInt(w -> w[1] - w[0]).sum();
+                return new ClipRange(formatMixWindows(fallbackWindows), Math.max(10, fallbackTotal));
             }
         }
 
@@ -968,6 +973,196 @@ public class ShortsQueueService {
         end = Math.min(maxDur > 15 ? maxDur : 45, end);
         int duration = Math.max(10, end - start);
         return new ClipRange(formatMmSs(start) + " - " + formatMmSs(end), duration);
+    }
+
+    private static ShortDraftPayload ensureMixHighlightDraft(
+        ShortDraftPayload draft,
+        ChannelVideoDto videoDetails,
+        String cutMode
+    ) {
+        if (!"MIX".equals(cutMode)) {
+            return draft;
+        }
+        int maxDur = videoDetails.durationSeconds() > 30 ? videoDetails.durationSeconds() : 300;
+        List<int[]> seedWindows = new ArrayList<>();
+        if (hasText(draft.clipTimeRange())) {
+            Matcher m = RANGE_PATTERN.matcher(draft.clipTimeRange().trim());
+            while (m.find() && seedWindows.size() < MAX_MIX_SEGMENTS) {
+                int s = parseMmSs(m.group(1));
+                int e = parseMmSs(m.group(2));
+                if (s < maxDur) {
+                    if (e <= s) e = Math.min(maxDur, s + 13);
+                    if (e - s > 24) e = s + 20;
+                    e = Math.min(maxDur, e);
+                    if (e - s >= 5) {
+                        seedWindows.add(new int[] {s, e});
+                    }
+                }
+            }
+        }
+        int seedTotal = seedWindows.stream().mapToInt(w -> w[1] - w[0]).sum();
+        if (maxDur >= 90 && (seedTotal < MIN_MIX_DURATION_SECONDS || seedTotal > MAX_MIX_DURATION_SECONDS || seedWindows.size() < 4)) {
+            List<int[]> upgraded = selectHighlightMixWindows(maxDur, videoDetails.transcriptPreview(), seedWindows);
+            int total = upgraded.stream().mapToInt(w -> w[1] - w[0]).sum();
+            return new ShortDraftPayload(
+                formatMixWindows(upgraded),
+                total,
+                draft.shortTitle(),
+                draft.hookLine(),
+                draft.onScreenText(),
+                draft.verticalCropNotes(),
+                draft.shortsCaption(),
+                draft.hashtags(),
+                draft.crispScore(),
+                draft.scriptBeats()
+            );
+        }
+        return draft;
+    }
+
+    static List<int[]> selectHighlightMixWindows(
+        int totalDurationSeconds,
+        String transcriptPreview,
+        List<int[]> initialSeeds
+    ) {
+        int safeDur = Math.max(30, totalDurationSeconds);
+        boolean canHitFullTarget = safeDur >= 90;
+        int minTarget = canHitFullTarget ? MIN_MIX_DURATION_SECONDS : Math.max(15, (int) Math.round(safeDur * 0.65));
+        int desiredTarget = canHitFullTarget ? TARGET_MIX_DURATION_SECONDS : Math.min(safeDur - 2, minTarget + 8);
+        int maxTarget = canHitFullTarget ? MAX_MIX_DURATION_SECONDS : Math.max(minTarget, safeDur - 1);
+
+        int introCutoff = safeDur >= 120 ? Math.min(20, (int) Math.round(safeDur * 0.06)) : 0;
+        int outroCutoff = safeDur >= 120 ? (int) Math.round(safeDur * 0.94) : safeDur;
+
+        List<int[]> chosen = new ArrayList<>();
+        int totalSec = 0;
+
+        if (initialSeeds != null) {
+            for (int[] seed : initialSeeds) {
+                if (chosen.size() >= MAX_MIX_SEGMENTS || totalSec >= maxTarget) break;
+                totalSec = addNonOverlappingWindow(chosen, seed[0], seed[1], safeDur, maxTarget, totalSec);
+            }
+        }
+
+        if (totalSec < minTarget && hasText(transcriptPreview)) {
+            List<int[]> extracted = extractHighlightSeeds(transcriptPreview, safeDur, introCutoff, outroCutoff);
+            for (int[] seed : extracted) {
+                if (chosen.size() >= MAX_MIX_SEGMENTS || totalSec >= desiredTarget) break;
+                totalSec = addNonOverlappingWindow(chosen, seed[0], seed[1], safeDur, maxTarget, totalSec);
+            }
+        }
+
+        if (totalSec < minTarget) {
+            int segLen = canHitFullTarget ? 14 : Math.max(6, Math.min(12, safeDur / 4));
+            double[] anchors = canHitFullTarget
+                ? new double[] {0.14, 0.30, 0.46, 0.62, 0.77, 0.87, 0.22, 0.54}
+                : new double[] {0.12, 0.42, 0.72, 0.27, 0.58};
+            for (double anchor : anchors) {
+                if (chosen.size() >= MAX_MIX_SEGMENTS || totalSec >= desiredTarget) break;
+                int start = Math.max(introCutoff, Math.min(outroCutoff - segLen, (int) Math.round(safeDur * anchor)));
+                int end = Math.min(safeDur, start + segLen);
+                totalSec = addNonOverlappingWindow(chosen, start, end, safeDur, maxTarget, totalSec);
+            }
+        }
+
+        if (chosen.isEmpty()) {
+            chosen.add(new int[] {0, Math.min(safeDur, Math.min(30, maxTarget))});
+        }
+        chosen.sort(java.util.Comparator.comparingInt(w -> w[0]));
+        return chosen;
+    }
+
+    private static int addNonOverlappingWindow(
+        List<int[]> chosen,
+        int rawStart,
+        int rawEnd,
+        int safeDur,
+        int maxTarget,
+        int currentTotal
+    ) {
+        if (currentTotal >= maxTarget) return currentTotal;
+        int start = Math.max(0, Math.min(safeDur - 6, rawStart));
+        int end = Math.max(start + 6, Math.min(safeDur, rawEnd));
+        int len = Math.min(20, end - start);
+        int remaining = maxTarget - currentTotal;
+        if (len > remaining) {
+            len = remaining;
+        }
+        if (len < 6) return currentTotal;
+        end = Math.min(safeDur, start + len);
+        for (int[] existing : chosen) {
+            if (start < existing[1] + 3 && end > existing[0] - 3) {
+                return currentTotal;
+            }
+        }
+        chosen.add(new int[] {start, end});
+        return currentTotal + (end - start);
+    }
+
+    private static List<int[]> extractHighlightSeeds(
+        String transcriptPreview,
+        int safeDur,
+        int introCutoff,
+        int outroCutoff
+    ) {
+        List<int[]> peakRanges = new ArrayList<>();
+        List<int[]> scoredTranscriptWindows = new ArrayList<>();
+        String[] lines = transcriptPreview.split("\\r?\\n");
+        for (String line : lines) {
+            Matcher peakMatcher = RANGE_PATTERN.matcher(line);
+            if (peakMatcher.find() && !line.startsWith("[")) {
+                int s = parseMmSs(peakMatcher.group(1));
+                int e = parseMmSs(peakMatcher.group(2));
+                if (s >= introCutoff && s < outroCutoff - 5) {
+                    int clippedEnd = Math.min(safeDur, Math.max(s + 13, Math.min(s + 16, e)));
+                    peakRanges.add(new int[] {s, clippedEnd, 100});
+                }
+                continue;
+            }
+            Matcher lineMatcher = TRANSCRIPT_LINE_PATTERN.matcher(line.trim());
+            if (lineMatcher.find()) {
+                int sec = parseMmSs(lineMatcher.group(1));
+                if (sec < introCutoff || sec >= outroCutoff - 6) continue;
+                int score = scoreHighlightLine(lineMatcher.group(2));
+                if (score > 0) {
+                    int endSec = Math.min(safeDur, sec + 14);
+                    scoredTranscriptWindows.add(new int[] {sec, endSec, score});
+                }
+            }
+        }
+        scoredTranscriptWindows.sort((a, b) -> Integer.compare(b[2], a[2]));
+        List<int[]> combined = new ArrayList<>();
+        for (int[] p : peakRanges) {
+            combined.add(new int[] {p[0], p[1]});
+        }
+        for (int[] s : scoredTranscriptWindows) {
+            combined.add(new int[] {s[0], s[1]});
+        }
+        return combined;
+    }
+
+    private static int scoreHighlightLine(String text) {
+        if (!hasText(text)) return 0;
+        String lower = text.toLowerCase(Locale.ROOT);
+        if (lower.contains("subscribe") || lower.contains("sponsor") || lower.contains("welcome back to the channel")) {
+            return 0;
+        }
+        int score = 1;
+        if (lower.contains("!") || lower.contains("?")) score += 2;
+        for (String kw : HIGHLIGHT_KEYWORDS) {
+            if (lower.contains(kw)) {
+                score += 3;
+            }
+        }
+        return score;
+    }
+
+    private static String formatMixWindows(List<int[]> windows) {
+        List<String> parts = new ArrayList<>(windows.size());
+        for (int[] w : windows) {
+            parts.add(formatMmSs(w[0]) + " - " + formatMmSs(w[1]));
+        }
+        return String.join(", ", parts);
     }
 
     private static int parseMmSs(String mmss) {

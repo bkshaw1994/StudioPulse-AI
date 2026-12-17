@@ -29,8 +29,10 @@ public class VideoCutService {
         "(\\d{1,2}):(\\d{2})\\s*[-–—to]+\\s*(\\d{1,2}):(\\d{2})"
     );
     private static final int MAX_CUT_DURATION_SECONDS = 58;
-    private static final int MAX_MIX_SEGMENTS = 4;
-    private static final double MIX_FADE_SECONDS = 0.12;
+    private static final int MAX_MIX_DURATION_SECONDS = 90;
+    private static final int MAX_MIX_SEGMENTS = 8;
+    private static final double MIX_FADE_SECONDS = 0.08;
+    private static final double MIX_AUDIO_FADE_SECONDS = 0.06;
 
     public interface CommandRunner {
         CommandResult run(List<String> command, Duration timeout) throws IOException, InterruptedException;
@@ -343,6 +345,7 @@ public class VideoCutService {
         List<String> cmd = List.of(
             ffmpeg,
             "-y",
+            "-fflags", "+genpts",
             "-f", "concat",
             "-safe", "0",
             "-i", concatManifest.toString(),
@@ -370,7 +373,7 @@ public class VideoCutService {
         boolean fadeOut
     ) {
         StringBuilder filter = new StringBuilder(
-            "crop=ih*9/16:ih:(iw-ih*9/16)/2:0,scale=1080:1920:flags=lanczos,setsar=1,fps=30"
+            "crop=ih*9/16:ih:(iw-ih*9/16)/2:0,scale=1080:1920:flags=lanczos,setsar=1,fps=30,unsharp=5:5:0.45:5:5:0.0"
         );
         Optional<Path> fontPath = includeOverlayText ? resolveOverlayFont() : Optional.empty();
         if (fontPath.isPresent() && onScreenText != null && !onScreenText.isBlank()) {
@@ -394,6 +397,18 @@ public class VideoCutService {
                 .append(String.format(Locale.ROOT, "%.2f", MIX_FADE_SECONDS));
         }
 
+        StringBuilder audioFilter = new StringBuilder("dynaudnorm=f=150:g=15");
+        if (fadeIn) {
+            audioFilter.append(",afade=t=in:st=0:d=")
+                .append(String.format(Locale.ROOT, "%.2f", MIX_AUDIO_FADE_SECONDS));
+        }
+        if (fadeOut) {
+            audioFilter.append(",afade=t=out:st=")
+                .append(String.format(Locale.ROOT, "%.2f", Math.max(0, durationSeconds - MIX_AUDIO_FADE_SECONDS)))
+                .append(":d=")
+                .append(String.format(Locale.ROOT, "%.2f", MIX_AUDIO_FADE_SECONDS));
+        }
+
         List<String> cmd = new ArrayList<>();
         cmd.add(ffmpeg);
         cmd.add("-y");
@@ -407,6 +422,8 @@ public class VideoCutService {
         cmd.add(String.valueOf(durationSeconds));
         cmd.add("-vf");
         cmd.add(filter.toString());
+        cmd.add("-af");
+        cmd.add(audioFilter.toString());
         cmd.add("-pix_fmt");
         cmd.add("yuv420p");
         cmd.add("-c:v");
@@ -432,15 +449,24 @@ public class VideoCutService {
     public static List<CutTimeWindow> parseTimeWindows(String clipTimeRange) {
         List<CutTimeWindow> windows = new ArrayList<>();
         if (clipTimeRange != null && !clipTimeRange.isBlank()) {
+            List<int[]> rawMatches = new ArrayList<>();
             Matcher m = RANGE_PATTERN.matcher(clipTimeRange.trim());
-            int totalSeconds = 0;
-            while (m.find() && windows.size() < MAX_MIX_SEGMENTS && totalSeconds < MAX_CUT_DURATION_SECONDS) {
+            while (m.find() && rawMatches.size() < MAX_MIX_SEGMENTS) {
                 int start = Integer.parseInt(m.group(1)) * 60 + Integer.parseInt(m.group(2));
                 int end = Integer.parseInt(m.group(3)) * 60 + Integer.parseInt(m.group(4));
                 if (end <= start) {
-                    end = start + 10;
+                    end = start + 12;
                 }
-                int remaining = MAX_CUT_DURATION_SECONDS - totalSeconds;
+                rawMatches.add(new int[] {start, end});
+            }
+            boolean isMix = rawMatches.size() >= 2;
+            int maxTotalSeconds = isMix ? MAX_MIX_DURATION_SECONDS : MAX_CUT_DURATION_SECONDS;
+            int totalSeconds = 0;
+            for (int[] pair : rawMatches) {
+                if (totalSeconds >= maxTotalSeconds) break;
+                int start = pair[0];
+                int end = pair[1];
+                int remaining = maxTotalSeconds - totalSeconds;
                 if (end - start > remaining) {
                     end = start + Math.max(4, remaining);
                 }

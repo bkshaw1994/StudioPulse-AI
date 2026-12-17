@@ -228,6 +228,19 @@ class VideoCutServiceTest {
         String secondFilter = encodeCommands.getLast().get(encodeCommands.getLast().indexOf("-vf") + 1);
         assertThat(firstFilter).contains("fade=t=out").doesNotContain("fade=t=in");
         assertThat(secondFilter).contains("fade=t=in").doesNotContain("fade=t=out");
+
+        String firstAudioFilter = encodeCommands.getFirst().get(encodeCommands.getFirst().indexOf("-af") + 1);
+        String secondAudioFilter = encodeCommands.getLast().get(encodeCommands.getLast().indexOf("-af") + 1);
+        assertThat(firstAudioFilter).contains("dynaudnorm").contains("afade=t=out");
+        assertThat(secondAudioFilter).contains("dynaudnorm").contains("afade=t=in");
+
+        // 5-clip Mix highlight window spanning 75 seconds (1 min - 1.5 mins) parses fully up to 90s
+        var longMixWindows = VideoCutService.parseTimeWindows(
+            "00:45 - 01:00, 02:10 - 02:25, 04:00 - 04:15, 06:20 - 06:35, 08:30 - 08:45"
+        );
+        assertThat(longMixWindows).hasSize(5);
+        assertThat(longMixWindows.stream().mapToInt(VideoCutService.CutTimeWindow::durationSeconds).sum())
+            .isEqualTo(75);
     }
 
     @Test

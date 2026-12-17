@@ -609,4 +609,40 @@ class YoutubeIngestionServiceTest {
         assertThat(snapshot.videos()).anyMatch(v -> "STREAM_01".equals(v.videoId()));
         assertThat(snapshot.videos()).anyMatch(v -> "SHORT_99".equals(v.videoId()) && v.shortVideo());
     }
+
+    @Test
+    void extractsMostReplayedHighlightPeaksFromWatchHtml() {
+        YoutubeIngestionService svc = new YoutubeIngestionService(new ObjectMapper());
+        String watchWithHeatMarkers = """
+            <html><script>var ytInitialData = {"frameworkUpdates":{"entityBatchUpdate":{"mutations":[{"payload":{"macroMarkersListEntity":{"markersList":{"markers":[
+              {"heatMarkerRenderer":{"timeRangeStartMillis":15000,"markerDurationMillis":12000,"heatMarkerIntensityScoreNormalized":0.22}},
+              {"heatMarkerRenderer":{"timeRangeStartMillis":95000,"markerDurationMillis":15000,"heatMarkerIntensityScoreNormalized":0.95}},
+              {"heatMarkerRenderer":{"timeRangeStartMillis":280000,"markerDurationMillis":14000,"heatMarkerIntensityScoreNormalized":0.82}}
+            ]}}}}]}}};</script></html>
+            """;
+
+        String peaks = svc.extractMostReplayedPeaks(watchWithHeatMarkers);
+        assertThat(peaks)
+            .contains("[MOST REPLAYED PEAKS]")
+            .contains("01:35 - 01:50 (intensity 0.95)")
+            .contains("04:40 - 04:54 (intensity 0.82)")
+            .doesNotContain("00:15");
+
+        // Sampling across full timeline when transcript exceeds character budget
+        StringBuilder longXml = new StringBuilder("<transcript>");
+        for (int i = 0; i < 60; i++) {
+            longXml.append("<text start=\"").append(i * 15).append("\" dur=\"4.0\">Segment number ").append(i)
+                .append(" highlighting boss fight tip.</text>");
+        }
+        longXml.append("</transcript>");
+        var sampled = svc.parseTimedTextXml(longXml.toString(), 400);
+        assertThat(sampled).isPresent();
+        assertThat(sampled.get()).contains("[00:00]").contains("[06:45]").contains("[13:30]");
+
+        assertThat(svc.extractRichHighlightContextFromWatchHtml(watchWithHeatMarkers, 4000))
+            .isPresent()
+            .get()
+            .asString()
+            .contains("[MOST REPLAYED PEAKS]");
+    }
 }
