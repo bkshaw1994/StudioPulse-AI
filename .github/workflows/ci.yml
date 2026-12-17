@@ -40,6 +40,26 @@ jobs:
           NEXT_PUBLIC_API_URL: http://localhost:8080
         run: npm run test:coverage && npm run typecheck && npm run build
 
+  marketing:
+    name: Marketing Site (Next.js Typecheck & Build)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: marketing/package-lock.json
+      - name: Install Dependencies
+        working-directory: marketing
+        run: npm ci --ignore-scripts
+      - name: TypeScript Typecheck & Production Build
+        working-directory: marketing
+        env:
+          NEXT_PUBLIC_APP_URL: http://localhost:3000
+          NEXT_PUBLIC_MARKETING_URL: https://studiopulse-ai.vercel.app
+        run: npm run typecheck && npm run build
+
   security:
     name: Security & Dependency Scan
     runs-on: ubuntu-latest

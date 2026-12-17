@@ -1,21 +1,22 @@
-# StudioPulse AI v2 — Static Marketing Website
+# StudioPulse AI v2 — Next.js Marketing Website (`marketing/`)
 
-Standalone, zero-build, SEO-optimized static marketing site (`index.html`, `styles.css`, `app.js`, `favicon.svg`, `og-preview.svg`, `robots.txt`, `sitemap.xml`, `site.webmanifest`) built to introduce StudioPulse AI v2 to creators, rank cleanly for YouTube creator workflows, and route visitors straight into the web application.
+SSR-enabled Next.js 15 (App Router, TypeScript) marketing website built to introduce StudioPulse AI v2, rank cleanly for YouTube creator workflows, and route visitors straight into the web application.
 
-## Included Files
-- `index.html` — Semantic landing page with single valid `<head>`, Open Graph + Twitter/X Card tags, canonical & manifest links, progressive-enhancement reveal support, interactive Before/After toggle, capabilities strip, 9 module cards (including 9:16 Shorts Queue, Live Stats & Ranks, and Comment Auto-Reply), ARIA-compliant workflow tabs, live Long vs. Shorts mobile title preview card, creator use-cases, 6-driver Creator Engagement Growth section, architecture/security section, FAQ accordion, and JSON-LD `@graph` (`WebSite`, `WebPage`, `BreadcrumbList`, `SoftwareApplication`, `HowTo`, `FAQPage`).
-- `styles.css` — Light Slate & Cobalt / Dusk theme variables matching StudioPulse AI, crawler-safe progressive scroll-reveal states, reduced-motion support, and responsive mobile/tablet/desktop layouts.
-- `app.js` — Theme switcher (with dynamic `<meta name="theme-color">` sync), mobile navigation drawer, `aria-pressed` Before/After toggle, ARIA-aware tabs, live YouTube Mobile/Shorts preview tester, FAQ accordion, scroll-reveal observer, and dynamic app URL rewriting.
-- `og-preview.svg` & `favicon.svg` — Social preview graphic (`1200x630`) and vector brand mark.
-- `robots.txt`, `sitemap.xml`, `site.webmanifest` — Search engine crawl directives, image-annotated XML sitemap, and PWA web manifest.
+## Included Structure
+- `src/app/layout.tsx` — Dynamic SSR root layout reading the theme cookie (`paper` / `dusk`), canonical metadata, Open Graph + Twitter/X Card tags, robots, and web manifest.
+- `src/app/page.tsx` — Server Component rendering all marketing sections, the 6-driver Creator Engagement Growth section, and structured JSON-LD `@graph` (`WebSite`, `WebPage`, `BreadcrumbList`, `SoftwareApplication`, `HowTo`, `FAQPage`), resolving `?app=` or `NEXT_PUBLIC_APP_URL` directly during SSR.
+- `src/app/robots.ts` & `src/app/sitemap.ts` — Dynamic `robots.txt` and `sitemap.xml` routes driven by `NEXT_PUBLIC_MARKETING_URL`.
+- `src/components/` — Modular interactive React Client Components (`MarketingHeader`, `HeroPreviewToggle`, `WorkflowTabs`, `TitleCheckerDemo`, `FaqAccordion`, `RevealObserver`).
+- `public/` — `favicon.svg`, `og-preview.svg`, and `site.webmanifest`.
 
-## Production Configuration Checklist
-Before deploying to production:
-1. Update `<meta name="studiopulse-app-url" content="http://localhost:3000" />` in `index.html` to your live StudioPulse web app URL (or test with `?app=https://app.yourdomain.com`).
-2. Update `<link rel="canonical">`, `og:url`, `og:image`, `twitter:image`, and JSON-LD `@id`/`url` values in `index.html`, plus `robots.txt` and `sitemap.xml`, to match your deployed marketing domain.
+## Environment Variables (`marketing/.env.example`)
+- `NEXT_PUBLIC_APP_URL` — Live StudioPulse Next.js app URL (default `http://localhost:3000`)
+- `NEXT_PUBLIC_MARKETING_URL` — Live canonical marketing domain (default `https://studiopulse-ai.vercel.app`)
 
-## Local Preview
+## Local Development & Build
 ```bash
-python3 -m http.server 4000 --bind 0.0.0.0 --directory marketing
+cd marketing
+npm install --ignore-scripts
+npm run dev
 ```
 Open `http://localhost:4000`.
