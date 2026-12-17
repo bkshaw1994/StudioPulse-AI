@@ -199,7 +199,7 @@ export default function UploadComparisonPage() {
         ) : (
           <>
             {/* KPI Summary Row */}
-            <section className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+            <section className="grid grid-cols-1 min-[420px]:grid-cols-2 lg:grid-cols-4 gap-3">
               <SummaryKpi
                 label="Last Two Upload Gap"
                 value={latestGap ? latestGap.formattedGap : "—"}

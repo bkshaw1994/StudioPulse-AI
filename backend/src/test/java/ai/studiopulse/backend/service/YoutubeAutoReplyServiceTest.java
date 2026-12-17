@@ -1,13 +1,16 @@
 package ai.studiopulse.backend.service;
 
+import ai.studiopulse.backend.controller.YoutubeAutoReplyController;
 import ai.studiopulse.backend.dto.SettingsDtos.ApiKeyStatusResponse;
 import ai.studiopulse.backend.dto.YoutubeAutoReplyDtos.UpdateSettingsRequest;
 import ai.studiopulse.backend.dto.YoutubePublishDtos.YoutubeConnectionStatusResponse;
+import ai.studiopulse.backend.entity.User;
 import ai.studiopulse.backend.entity.YoutubeAutoReplyAttempt;
 import ai.studiopulse.backend.entity.YoutubeAutoReplySettings;
 import ai.studiopulse.backend.exception.BadRequestException;
 import ai.studiopulse.backend.repository.YoutubeAutoReplyAttemptRepository;
 import ai.studiopulse.backend.repository.YoutubeAutoReplySettingsRepository;
+import ai.studiopulse.backend.security.CustomUserDetails;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
@@ -22,6 +25,7 @@ import java.util.UUID;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -117,6 +121,78 @@ class YoutubeAutoReplyServiceTest {
         assertThat(attemptCaptor.getValue().getStatus()).isEqualTo(YoutubeAutoReplyAttempt.REPLIED);
         verify(historyService).record(userId, "YOUTUBE", "COMMENT_AUTO_REPLIED");
         verify(settingsRepository).save(settings);
+    }
+
+    @Test
+    void getSettingsAndDisableWithBlankInstructionsAndMissingGeminiKey() {
+        UUID userId = UUID.randomUUID();
+        when(settingsRepository.findByUserId(userId)).thenReturn(Optional.empty());
+        when(attemptRepository.countByUserIdAndStatus(userId, YoutubeAutoReplyAttempt.REPLIED)).thenReturn(2L);
+        when(attemptRepository.countByUserIdAndStatus(userId, YoutubeAutoReplyAttempt.FAILED)).thenReturn(1L);
+
+        YoutubeAutoReplyService service = createService();
+        var initial = service.getSettings(userId);
+        assertThat(initial.enabled()).isFalse();
+        assertThat(initial.instructions()).isEqualTo(YoutubeAutoReplyService.DEFAULT_INSTRUCTIONS);
+        assertThat(initial.totalReplies()).isEqualTo(2L);
+        assertThat(initial.failedReplies()).isEqualTo(1L);
+
+        when(youtubePublishService.getStatus(userId)).thenReturn(new YoutubeConnectionStatusResponse(
+            true, true, false, null, "Channel", "http://localhost:8080/api/youtube/oauth/callback"
+        ));
+        when(settingsService.getApiKeyStatus(userId)).thenReturn(new ApiKeyStatusResponse(
+            false, null, false, 0, 10, java.time.LocalDate.now()
+        ));
+        assertThatThrownBy(() -> service.saveSettings(userId, new UpdateSettingsRequest(true, "  ")))
+            .isInstanceOf(BadRequestException.class)
+            .hasMessageContaining("Gemini API key");
+
+        when(settingsRepository.save(any(YoutubeAutoReplySettings.class))).thenAnswer(inv -> inv.getArgument(0));
+        var disabled = service.saveSettings(userId, new UpdateSettingsRequest(false, "   "));
+        assertThat(disabled.enabled()).isFalse();
+        assertThat(disabled.instructions()).isEqualTo(YoutubeAutoReplyService.DEFAULT_INSTRUCTIONS);
+    }
+
+    @Test
+    void handlesSkippedAndFailedReplyAttemptsAndControllerEndpoints() {
+        UUID userId = UUID.randomUUID();
+        YoutubeAutoReplySettings settings = YoutubeAutoReplySettings.builder()
+            .userId(userId)
+            .enabled(true)
+            .instructions("Concise")
+            .build();
+        when(settingsRepository.findAllByEnabledTrue()).thenReturn(List.of(settings));
+        when(youtubePublishService.fetchNewPublicComments(any(), any())).thenReturn(List.of(
+            new YoutubePublishService.YoutubeComment("c-skip", "Skipped comment", Instant.now()),
+            new YoutubePublishService.YoutubeComment("c-fail", "Failed comment", Instant.now())
+        ));
+        when(attemptRepository.existsByUserIdAndCommentId(userId, "c-skip")).thenReturn(false);
+        when(attemptRepository.existsByUserIdAndCommentId(userId, "c-fail")).thenReturn(false);
+        when(aiOrchestratorService.generateYoutubeCommentReply(userId, "Skipped comment", "Concise"))
+            .thenReturn(Optional.empty());
+        when(aiOrchestratorService.generateYoutubeCommentReply(userId, "Failed comment", "Concise"))
+            .thenReturn(Optional.of("Reply"));
+        when(attemptRepository.saveAndFlush(any(YoutubeAutoReplyAttempt.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(attemptRepository.save(any(YoutubeAutoReplyAttempt.class))).thenAnswer(inv -> inv.getArgument(0));
+        doThrow(new RuntimeException("Quota"))
+            .when(youtubePublishService).postYoutubeCommentReply(userId, "c-fail", "Reply");
+
+        YoutubeAutoReplyService service = createService();
+        service.processEnabledChannels();
+
+        YoutubeAutoReplyController controller = new YoutubeAutoReplyController(service, historyService);
+        CustomUserDetails principal = new CustomUserDetails(User.builder()
+            .id(userId)
+            .email("creator@example.com")
+            .fullName("Creator")
+            .passwordHash("hash")
+            .build());
+        when(settingsRepository.findByUserId(userId)).thenReturn(Optional.of(settings));
+        when(settingsRepository.save(any(YoutubeAutoReplySettings.class))).thenAnswer(inv -> inv.getArgument(0));
+        assertThat(controller.getSettings(principal).getBody().enabled()).isTrue();
+        assertThat(controller.updateSettings(new UpdateSettingsRequest(false, "Custom"), principal).getBody().enabled())
+            .isFalse();
+        verify(historyService).record(userId, "SETTINGS", "YOUTUBE_AUTO_REPLY_DISABLED");
     }
 
     private YoutubeAutoReplyService createService() {

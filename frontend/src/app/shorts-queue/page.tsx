@@ -1179,12 +1179,12 @@ export default function ShortsQueuePage() {
                   </p>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2">
-                  <div className="inline-flex rounded-xl border border-studio-border bg-studio-bg p-0.5 text-[11px]">
+                <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+                  <div className="flex flex-wrap sm:inline-flex w-full sm:w-auto rounded-xl border border-studio-border bg-studio-bg p-0.5 text-[11px]">
                     <button
                       type="button"
                       onClick={() => setBatchCutMode("SINGLE")}
-                      className={`rounded-lg px-2.5 py-1 font-medium transition ${
+                      className={`flex-1 sm:flex-none rounded-lg px-2.5 py-1 font-medium transition ${
                         batchCutMode === "SINGLE"
                           ? "bg-studio-accent text-studio-accent-ink"
                           : "text-studio-muted hover:text-studio-ink"
@@ -1195,7 +1195,7 @@ export default function ShortsQueuePage() {
                     <button
                       type="button"
                       onClick={() => setBatchCutMode("MIX")}
-                      className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 font-medium transition ${
+                      className={`flex-1 sm:flex-none inline-flex items-center justify-center gap-1 rounded-lg px-2.5 py-1 font-medium transition ${
                         batchCutMode === "MIX"
                           ? "bg-studio-pulse text-white"
                           : "text-studio-muted hover:text-studio-ink"
@@ -1206,7 +1206,7 @@ export default function ShortsQueuePage() {
                     </button>
                   </div>
 
-                  <div className="relative">
+                  <div className="relative w-full sm:w-auto">
                     <Search className="h-3.5 w-3.5 text-studio-muted absolute left-3 top-1/2 -translate-y-1/2" />
                     <input
                       type="text"
