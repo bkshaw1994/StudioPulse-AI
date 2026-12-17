@@ -22,3 +22,5 @@ app:
   gemini:
     api-key: test-fallback-key
     timeout-ms: 10000
+  supabase:
+    enabled: false

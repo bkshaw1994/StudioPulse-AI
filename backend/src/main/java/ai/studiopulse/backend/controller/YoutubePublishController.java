@@ -1,5 +1,6 @@
 package ai.studiopulse.backend.controller;
 
+import ai.studiopulse.backend.dto.YoutubePublishDtos.ConnectYoutubeOauthTokenRequest;
 import ai.studiopulse.backend.dto.YoutubePublishDtos.LiveYoutubeVideoResponse;
 import ai.studiopulse.backend.dto.YoutubePublishDtos.OauthUrlResponse;
 import ai.studiopulse.backend.dto.YoutubePublishDtos.SaveYoutubeOauthCredentialsRequest;
@@ -84,6 +85,18 @@ public class YoutubePublishController {
         return ResponseEntity.status(HttpStatus.FOUND)
             .location(URI.create(redirectUrl))
             .build();
+    }
+
+    @PostMapping("/oauth/token")
+    @Operation(summary = "Connect YouTube Direct Publish using a Google OAuth access or refresh token")
+    public ResponseEntity<YoutubeConnectionStatusResponse> connectWithToken(
+        @Valid @RequestBody ConnectYoutubeOauthTokenRequest request,
+        @AuthenticationPrincipal CustomUserDetails principal
+    ) {
+        YoutubeConnectionStatusResponse status =
+            youtubePublishService.connectWithOauthToken(principal.getId(), request);
+        historyService.record(principal.getId(), "SETTINGS", "YOUTUBE_OAUTH_TOKEN_CONNECTED");
+        return ResponseEntity.ok(status);
     }
 
     @DeleteMapping("/oauth")

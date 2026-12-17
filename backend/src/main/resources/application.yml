@@ -3,6 +3,8 @@ spring:
     name: studiopulse-backend
   config:
     import:
+      - optional:file:../frontend/.env.local[.properties]
+      - optional:file:frontend/.env.local[.properties]
       - optional:file:.env[.properties]
       - optional:file:backend/.env[.properties]
   threads:
@@ -85,6 +87,10 @@ app:
     user-rate-limit-per-minute: ${USER_RATE_LIMIT_PER_MINUTE:180}
     ai-rate-limit-per-minute: ${AI_RATE_LIMIT_PER_MINUTE:45}
     auth-rate-limit-per-minute: ${AUTH_RATE_LIMIT_PER_MINUTE:30}
+  supabase:
+    enabled: ${SUPABASE_SYNC_ENABLED:true}
+    url: ${SUPABASE_URL:}
+    secret-key: ${SUPABASE_SECRET_KEY:}
 
 springdoc:
   api-docs:

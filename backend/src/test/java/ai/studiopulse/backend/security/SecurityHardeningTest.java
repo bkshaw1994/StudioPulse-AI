@@ -128,6 +128,53 @@ class SecurityHardeningTest {
             .isEmpty();
     }
 
+    @Test
+    void registrationWithYoutubeChannelConnectsWorkspaceAndCompletesOnboarding() throws Exception {
+        String email = "creator-" + UUID.randomUUID() + "@studiopulse.ai";
+        MvcResult regRes = mockMvc.perform(post("/api/auth/register")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                    {
+                      "fullName":"New Creator",
+                      "email":"%s",
+                      "password":"StrongPassword123!",
+                      "youtubeChannelUrl":"https://www.youtube.com/@CreatorStudioTest"
+                    }
+                    """.formatted(email)))
+            .andExpect(status().isCreated())
+            .andReturn();
+
+        var regJson = objectMapper.readTree(regRes.getResponse().getContentAsString());
+        String token = regJson.get("token").asText();
+        assertThat(regJson.get("user").get("youtubeChannelUrl").asText())
+            .contains("youtube.com");
+        assertThat(regJson.get("user").get("onboardingCompleted").asBoolean()).isFalse();
+
+        // Channel project should be auto-connected on signup
+        MvcResult projectsRes = mockMvc.perform(get("/api/projects")
+                .header("Authorization", "Bearer " + token))
+            .andExpect(status().isOk())
+            .andReturn();
+        var projectsJson = objectMapper.readTree(projectsRes.getResponse().getContentAsString());
+        assertThat(projectsJson.isArray()).isTrue();
+        assertThat(projectsJson).isNotEmpty();
+
+        // Completing onboarding persists across /api/auth/me
+        MvcResult onboardingRes = mockMvc.perform(post("/api/auth/onboarding/complete")
+                .header("Authorization", "Bearer " + token))
+            .andExpect(status().isOk())
+            .andReturn();
+        assertThat(objectMapper.readTree(onboardingRes.getResponse().getContentAsString())
+            .get("onboardingCompleted").asBoolean()).isTrue();
+
+        MvcResult meRes = mockMvc.perform(get("/api/auth/me")
+                .header("Authorization", "Bearer " + token))
+            .andExpect(status().isOk())
+            .andReturn();
+        assertThat(objectMapper.readTree(meRes.getResponse().getContentAsString())
+            .get("onboardingCompleted").asBoolean()).isTrue();
+    }
+
     private String registerAndGetToken(String email) throws Exception {
         MvcResult res = mockMvc.perform(post("/api/auth/register")
                 .contentType(MediaType.APPLICATION_JSON)

@@ -37,6 +37,9 @@ public class AccountDeletionService {
     private final YoutubePublishService youtubePublishService;
     private final VideoCutService videoCutService;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private SupabaseSyncService supabaseSyncService;
+
     @Transactional
     public void deleteAccount(UUID userId) {
         User user = userRepository.findById(userId)
@@ -64,6 +67,9 @@ public class AccountDeletionService {
         refreshTokenRepository.deleteAllByUserId(userId);
 
         userRepository.delete(user);
+        if (supabaseSyncService != null) {
+            supabaseSyncService.deleteUserCascade(userId);
+        }
         log.info("Deleted user account and associated workspace/token data");
     }
 }

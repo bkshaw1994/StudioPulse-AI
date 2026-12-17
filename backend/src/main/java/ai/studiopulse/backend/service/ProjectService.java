@@ -19,6 +19,7 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -38,6 +39,9 @@ public class ProjectService {
     private final GenerationRunRepository generationRunRepository;
     private final UserRepository userRepository;
     private final ObjectMapper objectMapper;
+
+    @Autowired(required = false)
+    private SupabaseSyncService supabaseSyncService;
 
     @Transactional(readOnly = true)
     public ProjectResponse getPrimaryChannelWorkspace(UUID userId) {
@@ -79,7 +83,13 @@ public class ProjectService {
             project.setDefaultAudience(request.audience().trim());
         }
 
+        owner.setYoutubeChannelUrl(normalizedChannelUrl);
+        User savedOwner = userRepository.save(owner);
         WorkspaceProject saved = projectRepository.save(project);
+        if (supabaseSyncService != null) {
+            supabaseSyncService.syncUser(savedOwner);
+            supabaseSyncService.syncProject(saved);
+        }
         return toResponse(saved, userId);
     }
 
@@ -112,6 +122,9 @@ public class ProjectService {
             .build();
 
         WorkspaceProject saved = projectRepository.save(project);
+        if (supabaseSyncService != null) {
+            supabaseSyncService.syncProject(saved);
+        }
         return toResponse(saved, userId);
     }
 
@@ -132,6 +145,9 @@ public class ProjectService {
         }
 
         WorkspaceProject saved = projectRepository.save(project);
+        if (supabaseSyncService != null) {
+            supabaseSyncService.syncProject(saved);
+        }
         return toResponse(saved, userId);
     }
 
@@ -139,6 +155,9 @@ public class ProjectService {
     public void deleteProject(UUID projectId, UUID userId) {
         WorkspaceProject project = requireOwnedProject(projectId, userId);
         projectRepository.delete(project);
+        if (supabaseSyncService != null) {
+            supabaseSyncService.deleteRecord("workspace_projects", project.getId());
+        }
     }
 
     @Transactional(readOnly = true)
@@ -181,6 +200,9 @@ public class ProjectService {
     public void deleteRun(UUID runId, UUID userId) {
         GenerationRun run = requireOwnedRun(runId, userId);
         generationRunRepository.delete(run);
+        if (supabaseSyncService != null) {
+            supabaseSyncService.deleteRecord("generation_runs", run.getId());
+        }
     }
 
     @Transactional(readOnly = true)

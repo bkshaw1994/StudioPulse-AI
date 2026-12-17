@@ -68,6 +68,12 @@ public class AuthController {
         return ResponseEntity.ok(authService.getCurrentUser(principal.getId()));
     }
 
+    @PostMapping("/onboarding/complete")
+    @Operation(summary = "Mark the first-time user onboarding tutorial as completed")
+    public ResponseEntity<UserSummary> completeOnboarding(@AuthenticationPrincipal CustomUserDetails principal) {
+        return ResponseEntity.ok(authService.completeOnboarding(principal.getId()));
+    }
+
     @DeleteMapping("/account")
     @Operation(summary = "Permanently delete the signed-in account, tokens, projects, and media artifacts")
     public ResponseEntity<Void> deleteAccount(@AuthenticationPrincipal CustomUserDetails principal) {

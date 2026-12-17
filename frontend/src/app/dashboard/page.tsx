@@ -26,6 +26,7 @@ import {
   Upload,
   Youtube,
 } from "lucide-react";
+import { OnboardingTutorialModal } from "@/components/OnboardingTutorialModal";
 import { PaginationBar } from "@/components/PaginationBar";
 import { StudioShell } from "@/components/StudioShell";
 import { StudioLoadingSkeleton } from "@/components/StudioLoadingSkeleton";
@@ -39,6 +40,7 @@ import { useStudioWorkspace } from "@/store/useStudioWorkspace";
 import {
   connectChannelThunk,
   deleteRunThunk,
+  markOnboardingCompleted,
   refreshProjectRuns,
   upsertRun,
 } from "@/store/workspaceSlice";
@@ -103,8 +105,22 @@ export default function ChannelDashboardPage() {
   const [diffOpen, setDiffOpen] = useState(false);
   const [historyPage, setHistoryPage] = useState(1);
   const [localError, setLocalError] = useState<string | null>(null);
+  const [tutorialOpen, setTutorialOpen] = useState(false);
+  const [savingTutorial, setSavingTutorial] = useState(false);
+  const [tutorialAutoChecked, setTutorialAutoChecked] = useState(false);
   const error = localError ?? workspaceError;
   const setError = setLocalError;
+
+  useEffect(() => {
+    if (loading || !user || tutorialAutoChecked) return;
+    const requestedFromQuery =
+      typeof window !== "undefined" &&
+      new URLSearchParams(window.location.search).get("tutorial") === "1";
+    if (user.onboardingCompleted === false || requestedFromQuery) {
+      setTutorialOpen(true);
+    }
+    setTutorialAutoChecked(true);
+  }, [loading, user, tutorialAutoChecked]);
 
   // Keep Dashboard history focused on Publishing Kits (Channel Audits live in /channel-analytics)
   const packagingRuns = useMemo(
@@ -279,6 +295,19 @@ export default function ChannelDashboardPage() {
     });
   };
 
+  const handleCompleteTutorial = async () => {
+    setSavingTutorial(true);
+    try {
+      await api.completeOnboarding();
+      dispatch(markOnboardingCompleted());
+      setTutorialOpen(false);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to save onboarding state");
+    } finally {
+      setSavingTutorial(false);
+    }
+  };
+
   const handleDeleteRun = async (runId: string) => {
     if (!channel) return;
     await dispatch(deleteRunThunk(runId)).unwrap();
@@ -300,6 +329,7 @@ export default function ChannelDashboardPage() {
         aiConfigured={aiStatus?.configured}
         pageTitle="Connect Your YouTube Channel"
         pageSubtitle="Single-Channel Studio Setup"
+        onOpenTutorial={() => setTutorialOpen(true)}
       >
         <main className="mx-auto flex w-full max-w-2xl flex-1 items-center justify-center p-4">
           <div className="w-full rounded-2xl border border-studio-border bg-studio-surface p-6 sm:p-8 shadow-xl space-y-6">
@@ -363,6 +393,14 @@ export default function ChannelDashboardPage() {
             </form>
           </div>
         </main>
+
+        <OnboardingTutorialModal
+          open={tutorialOpen}
+          youtubeChannelUrl={user?.youtubeChannelUrl}
+          saving={savingTutorial}
+          onComplete={handleCompleteTutorial}
+          onClose={() => setTutorialOpen(false)}
+        />
       </StudioShell>
     );
   }
@@ -373,6 +411,7 @@ export default function ChannelDashboardPage() {
       aiConfigured={aiStatus?.configured}
       pageTitle="Studio Home"
       pageSubtitle={channelSnapshot?.channelTitle || channel.title}
+      onOpenTutorial={() => setTutorialOpen(true)}
       headerActions={
         <>
           {editingChannelUrl ? (
@@ -898,6 +937,15 @@ export default function ChannelDashboardPage() {
           setActiveRun(run);
         }}
         onCherryPickSection={handleCherryPick}
+      />
+
+      <OnboardingTutorialModal
+        open={tutorialOpen}
+        youtubeChannelUrl={user?.youtubeChannelUrl ?? channel.youtubeUrl}
+        channelTitle={channelSnapshot?.channelTitle || channel.title}
+        saving={savingTutorial}
+        onComplete={handleCompleteTutorial}
+        onClose={() => setTutorialOpen(false)}
       />
     </StudioShell>
   );

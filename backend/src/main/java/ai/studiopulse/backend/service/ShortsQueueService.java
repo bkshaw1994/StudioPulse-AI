@@ -85,6 +85,17 @@ public class ShortsQueueService {
     private final Map<UUID, UploadProgress> postProgressByShortId = new ConcurrentHashMap<>();
     private final ExecutorService cutExecutor = Executors.newVirtualThreadPerTaskExecutor();
 
+    @Autowired(required = false)
+    private SupabaseSyncService supabaseSyncService;
+
+    private QueuedShort saveAndSync(QueuedShort entity) {
+        QueuedShort saved = queuedShortRepository.save(entity);
+        if (supabaseSyncService != null) {
+            supabaseSyncService.syncQueuedShort(saved);
+        }
+        return saved;
+    }
+
     private record UploadProgress(String status, int percent, Instant updatedAt) {}
 
     public interface ShortDraftCaller {
@@ -256,7 +267,7 @@ public class ShortsQueueService {
             entity.setCutClipStatus("PENDING");
         }
 
-        QueuedShort saved = queuedShortRepository.save(entity);
+        QueuedShort saved = saveAndSync(entity);
         scheduleAsyncVideoCut(saved);
         return toResponse(saved);
     }
@@ -369,7 +380,7 @@ public class ShortsQueueService {
             }
         }
 
-        return toResponse(queuedShortRepository.save(entity));
+        return toResponse(saveAndSync(entity));
     }
 
     @Transactional
@@ -380,6 +391,9 @@ public class ShortsQueueService {
             videoCutService.deleteClipIfExists(entity.getCutClipPath());
         }
         queuedShortRepository.delete(entity);
+        if (supabaseSyncService != null) {
+            supabaseSyncService.deleteRecord("queued_shorts", entity.getId());
+        }
     }
 
     @Transactional
@@ -392,7 +406,7 @@ public class ShortsQueueService {
 
         entity.setCutClipStatus("CUTTING");
         entity.setCutClipError(null);
-        queuedShortRepository.save(entity);
+        saveAndSync(entity);
 
         try {
             Path cutPath;
@@ -420,11 +434,11 @@ public class ShortsQueueService {
             entity.setCutClipStatus("READY");
             entity.setCutClipPath(cutPath.toString());
             entity.setCutClipError(null);
-            return toResponse(queuedShortRepository.save(entity));
+            return toResponse(saveAndSync(entity));
         } catch (Exception ex) {
             entity.setCutClipStatus("FAILED");
             entity.setCutClipError(truncate(ex.getMessage(), 480));
-            queuedShortRepository.save(entity);
+            saveAndSync(entity);
             throw ex instanceof RuntimeException re ? re : new BadRequestException("Video cut failed: " + ex.getMessage());
         }
     }
@@ -529,7 +543,7 @@ public class ShortsQueueService {
 
         entity.setStatus("POSTED");
         entity.setScheduledFor(Instant.now());
-        return toResponse(queuedShortRepository.save(entity));
+        return toResponse(saveAndSync(entity));
     }
 
     private Path resolveClipPath(String rawPath) {
@@ -563,14 +577,14 @@ public class ShortsQueueService {
                     row.setCutClipStatus("READY");
                     row.setCutClipPath(cutPath.toString());
                     row.setCutClipError(null);
-                    queuedShortRepository.save(row);
+                    saveAndSync(row);
                 });
             } catch (Exception ex) {
                 log.warn("Background Short video cut failed: {}", ex.getClass().getSimpleName());
                 queuedShortRepository.findById(id).ifPresent(row -> {
                     row.setCutClipStatus("FAILED");
                     row.setCutClipError(truncate(ex.getMessage(), 480));
-                    queuedShortRepository.save(row);
+                    saveAndSync(row);
                 });
             }
         }, cutExecutor);

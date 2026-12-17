@@ -3,6 +3,7 @@ package ai.studiopulse.backend.service;
 import ai.studiopulse.backend.config.AppProperties;
 import ai.studiopulse.backend.dto.GenerationDtos.ChannelSnapshotDto;
 import ai.studiopulse.backend.dto.GenerationDtos.ChannelVideoDto;
+import ai.studiopulse.backend.dto.YoutubePublishDtos.ConnectYoutubeOauthTokenRequest;
 import ai.studiopulse.backend.dto.YoutubePublishDtos.LiveYoutubeVideoResponse;
 import ai.studiopulse.backend.dto.YoutubePublishDtos.OauthUrlResponse;
 import ai.studiopulse.backend.dto.YoutubePublishDtos.SaveYoutubeOauthCredentialsRequest;
@@ -621,6 +622,89 @@ class YoutubePublishServiceTest {
             "#Horizon", "horizon", "PS5 Gameplay", "  ", "<invalid>", "Boss Fight Guide"
         ));
         assertThat(tags).containsExactly("Horizon", "PS5 Gameplay", "invalid", "Boss Fight Guide");
+    }
+
+    @Test
+    void connectsViaPastedAccessTokenRefreshTokenOrJsonBundle() {
+        AppProperties props = new AppProperties();
+        HttpTransport transport = req -> {
+            String url = req.uri().toString();
+            if (url.contains("oauth2.googleapis.com/token")) {
+                return new TransportResponse(200, "{\"access_token\":\"ya29.exchanged\",\"expires_in\":3600}");
+            }
+            if (url.contains("youtube/v3/channels")) {
+                String auth = req.headers().firstValue("Authorization").orElse("");
+                if (auth.contains("ya29.bad")) {
+                    return new TransportResponse(401, "{\"error\":{\"message\":\"Invalid Credentials\"}}");
+                }
+                return new TransportResponse(200, """
+                    {
+                      "items": [{
+                        "id": "UC_TEST_999",
+                        "snippet": {"title": "Studio Test Channel", "customUrl": "@studiotest"}
+                      }]
+                    }
+                    """);
+            }
+            if (url.contains("youtube/v3/videos")) {
+                return new TransportResponse(200, """
+                    {
+                      "items": [{
+                        "id": "LvK_GMColPE",
+                        "snippet": {"title": "Live Title", "description": "Desc", "tags": ["tag1"], "categoryId": "20", "defaultLanguage": "en"},
+                        "status": {"privacyStatus": "public"},
+                        "statistics": {"viewCount": "100", "likeCount": "12"}
+                      }]
+                    }
+                    """);
+            }
+            return new TransportResponse(200, "{}");
+        };
+
+        YoutubePublishService service = new YoutubePublishService(
+            userRepository, revisionRepository, youtubeIngestionService, encryptionService,
+            props, objectMapper, null, transport
+        );
+
+        // 1) Direct Bearer access token
+        YoutubePublishService.ConnectedOauthChannel direct = service.connectWithOauthToken(
+            user.getId(), "Bearer ya29.directAccessToken", null, null
+        );
+        assertThat(direct.channelId()).isEqualTo("UC_TEST_999");
+        assertThat(direct.channelTitle()).isEqualTo("Studio Test Channel");
+        assertThat(direct.channelUrl()).isEqualTo("https://www.youtube.com/@studiotest");
+        assertThat(user.getYoutubeChannelUrl()).isEqualTo("https://www.youtube.com/@studiotest");
+
+        YoutubeConnectionStatusResponse status = service.getStatus(user.getId());
+        assertThat(status.connected()).isTrue();
+        assertThat(status.connectedChannelTitle()).isEqualTo("Studio Test Channel");
+
+        // Can read live video with pasted access token even without refresh token
+        LiveYoutubeVideoResponse live = service.fetchLiveVideoSnippet("LvK_GMColPE", user.getId());
+        assertThat(live.title()).isEqualTo("Live Title");
+
+        // 2) Refresh token (1//...) + client credentials
+        YoutubeConnectionStatusResponse viaRefresh = service.connectWithOauthToken(
+            user.getId(),
+            new ConnectYoutubeOauthTokenRequest("1//refreshToken123", "cid-1.apps.googleusercontent.com", "GOCSPX-sec")
+        );
+        assertThat(viaRefresh.connected()).isTrue();
+        assertThat(viaRefresh.hasCustomClientCredentials()).isTrue();
+
+        // 3) JSON token payload
+        YoutubePublishService.ConnectedOauthChannel viaJson = service.connectWithOauthToken(
+            user.getId(),
+            "{\"access_token\":\"ya29.jsonToken\",\"refresh_token\":\"1//jsonRefresh\"}",
+            null,
+            null
+        );
+        assertThat(viaJson.channelTitle()).isEqualTo("Studio Test Channel");
+
+        // 4) Validation errors
+        assertThatThrownBy(() -> service.connectWithOauthToken(user.getId(), "   ", null, null))
+            .isInstanceOf(BadRequestException.class);
+        assertThatThrownBy(() -> service.connectWithOauthToken(user.getId(), "ya29.bad", null, null))
+            .isInstanceOf(BadRequestException.class);
     }
 
     private static String extractQueryParam(String url, String key) {

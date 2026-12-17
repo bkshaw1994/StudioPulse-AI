@@ -279,7 +279,15 @@ export const api = {
       false
     ),
 
-  register: (payload: { fullName?: string; email: string; password: string }) =>
+  register: (payload: {
+    fullName?: string;
+    email: string;
+    password: string;
+    youtubeChannelUrl?: string;
+    googleOauthToken?: string;
+    googleOauthClientId?: string;
+    googleOauthClientSecret?: string;
+  }) =>
     request<AuthResponse>(
       "/api/auth/register",
       { method: "POST", body: JSON.stringify(payload) },
@@ -314,6 +322,9 @@ export const api = {
   },
 
   me: () => request<UserSummary>("/api/auth/me", { method: "GET" }),
+
+  completeOnboarding: () =>
+    request<UserSummary>("/api/auth/onboarding/complete", { method: "POST" }),
 
   getMyChannel: async (): Promise<ProjectResponse | null> => {
     const response = await fetchWithAuth(`${API_BASE_URL}/api/channel`, { method: "GET" }, true);
@@ -615,6 +626,16 @@ export const api = {
   getYoutubeOauthAuthorizeUrl: () =>
     request<OauthUrlResponse>("/api/youtube/oauth/authorize-url", {
       method: "POST",
+    }),
+
+  connectYoutubeOauthToken: (payload: {
+    oauthToken: string;
+    clientId?: string;
+    clientSecret?: string;
+  }) =>
+    request<YoutubeConnectionStatusResponse>("/api/youtube/oauth/token", {
+      method: "POST",
+      body: JSON.stringify(payload),
     }),
 
   disconnectYoutubeOauth: () =>

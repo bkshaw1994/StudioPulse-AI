@@ -195,6 +195,11 @@ const workspaceSlice = createSlice({
     clearWorkspaceError(state) {
       state.error = null;
     },
+    markOnboardingCompleted(state) {
+      if (state.user) {
+        state.user = { ...state.user, onboardingCompleted: true };
+      }
+    },
     clearWorkspaceState() {
       return initialState;
     },
@@ -264,6 +269,7 @@ export const {
   setSnapshot,
   upsertRun,
   clearWorkspaceError,
+  markOnboardingCompleted,
   clearWorkspaceState,
 } = workspaceSlice.actions;
 

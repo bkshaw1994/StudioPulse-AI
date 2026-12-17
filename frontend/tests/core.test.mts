@@ -252,7 +252,17 @@ test("api client exercises all workspace, AI, thumbnail, YouTube Publish, and SS
 
   try {
     await api.health();
-    await api.register({ fullName: "U", email: "u@e.com", password: "password123" });
+    await api.register({
+      fullName: "U",
+      email: "u@e.com",
+      password: "password123",
+      youtubeChannelUrl: "https://www.youtube.com/@bkshaw1994",
+      googleOauthToken: "ya29.test",
+    });
+    await api.connectYoutubeOauthToken({ oauthToken: "ya29.test", clientId: "cid", clientSecret: "sec" });
+    assert.ok(calledUrls.some((u) => u.endsWith("/api/youtube/oauth/token")));
+    await api.completeOnboarding();
+    assert.ok(calledUrls.some((u) => u.endsWith("/api/auth/onboarding/complete")));
     await api.login({ email: "u@e.com", password: "password123" });
     assert.equal(await api.refreshSession(), true);
     await api.connectMyChannel({ channelUrl: "@bkshaw1994", notes: "n", tone: "Hype", audience: "Gamers" });

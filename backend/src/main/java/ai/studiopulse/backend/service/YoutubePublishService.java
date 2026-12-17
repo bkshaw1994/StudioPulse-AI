@@ -3,6 +3,7 @@ package ai.studiopulse.backend.service;
 import ai.studiopulse.backend.config.AppProperties;
 import ai.studiopulse.backend.dto.GenerationDtos.ChannelSnapshotDto;
 import ai.studiopulse.backend.dto.GenerationDtos.ChannelVideoDto;
+import ai.studiopulse.backend.dto.YoutubePublishDtos.ConnectYoutubeOauthTokenRequest;
 import ai.studiopulse.backend.dto.YoutubePublishDtos.LiveYoutubeVideoResponse;
 import ai.studiopulse.backend.dto.YoutubePublishDtos.OauthUrlResponse;
 import ai.studiopulse.backend.dto.YoutubePublishDtos.SaveYoutubeOauthCredentialsRequest;
@@ -95,6 +96,25 @@ public class YoutubePublishService {
 
     private final Map<String, LocalStateEntry> localStateFallback = new ConcurrentHashMap<>();
 
+    @Autowired(required = false)
+    private SupabaseSyncService supabaseSyncService;
+
+    private User saveUserAndSync(User user) {
+        User saved = userRepository.save(user);
+        if (supabaseSyncService != null) {
+            supabaseSyncService.syncUser(saved);
+        }
+        return saved;
+    }
+
+    private VideoPublishRevision saveRevisionAndSync(VideoPublishRevision rev) {
+        VideoPublishRevision saved = revisionRepository.save(rev);
+        if (supabaseSyncService != null) {
+            supabaseSyncService.syncRevision(saved);
+        }
+        return saved;
+    }
+
     public interface HttpTransport {
         TransportResponse execute(HttpRequest request);
     }
@@ -102,6 +122,7 @@ public class YoutubePublishService {
     public record TransportResponse(int statusCode, String body) {}
     public record UploadedYoutubeVideoResult(String videoId, String shortsUrl, String studioUrl) {}
     public record YoutubeComment(String id, String text, Instant publishedAt) {}
+    public record ConnectedOauthChannel(String channelId, String channelTitle, String channelUrl) {}
 
     record StoredYoutubeOauth(
         String clientId,
@@ -167,7 +188,10 @@ public class YoutubePublishService {
         StoredYoutubeOauth stored = decryptOauth(user);
         boolean hasCustomClient = stored != null && hasText(stored.clientId()) && hasText(stored.clientSecret());
         boolean oauthConfigured = hasCustomClient || hasServerOauthCredentials();
-        boolean connected = stored != null && hasText(stored.refreshToken());
+        boolean hasActiveAccessToken = stored != null
+            && hasText(stored.accessToken())
+            && (stored.expiresAt() == null || stored.expiresAt().isAfter(Instant.now()));
+        boolean connected = stored != null && (hasText(stored.refreshToken()) || hasActiveAccessToken);
 
         String maskedClientId = hasCustomClient ? maskClientId(stored.clientId()) : null;
         return new YoutubeConnectionStatusResponse(
@@ -198,9 +222,138 @@ public class YoutubePublishService {
             existing != null ? existing.channelTitle() : user.getYoutubeOauthChannelTitle()
         );
         saveEncryptedOauth(user, updated);
-        userRepository.save(user);
+        saveUserAndSync(user);
         log.info("Saved encrypted custom YouTube OAuth client credentials");
         return getStatus(userId);
+    }
+
+    @Transactional
+    public YoutubeConnectionStatusResponse connectWithOauthToken(
+        UUID userId,
+        ConnectYoutubeOauthTokenRequest request
+    ) {
+        connectWithOauthToken(
+            userId,
+            request.oauthToken(),
+            request.clientId(),
+            request.clientSecret()
+        );
+        return getStatus(userId);
+    }
+
+    @Transactional
+    public ConnectedOauthChannel connectWithOauthToken(
+        UUID userId,
+        String rawToken,
+        String clientId,
+        String clientSecret
+    ) {
+        if (!hasText(rawToken)) {
+            throw new BadRequestException("Google OAuth token is required.");
+        }
+
+        User user = findUser(userId);
+        StoredYoutubeOauth existing = decryptOauth(user);
+
+        String trimmed = rawToken.trim();
+        if (trimmed.regionMatches(true, 0, "Bearer ", 0, 7)) {
+            trimmed = trimmed.substring(7).trim();
+        }
+
+        String accessToken = null;
+        String refreshToken = null;
+        String effectiveClientId = hasText(clientId)
+            ? clientId.trim()
+            : (existing != null ? existing.clientId() : null);
+        String effectiveClientSecret = hasText(clientSecret)
+            ? clientSecret.trim()
+            : (existing != null ? existing.clientSecret() : null);
+
+        if (trimmed.startsWith("{")) {
+            JsonNode json = parseJson(trimmed, "Google OAuth token JSON");
+            if (hasText(json.path("access_token").asText(null))) {
+                accessToken = json.path("access_token").asText().trim();
+            }
+            if (hasText(json.path("refresh_token").asText(null))) {
+                refreshToken = json.path("refresh_token").asText().trim();
+            }
+            if (hasText(json.path("client_id").asText(null))) {
+                effectiveClientId = json.path("client_id").asText().trim();
+            }
+            if (hasText(json.path("client_secret").asText(null))) {
+                effectiveClientSecret = json.path("client_secret").asText().trim();
+            }
+        } else if (trimmed.startsWith("1//")) {
+            refreshToken = trimmed;
+        } else {
+            accessToken = trimmed;
+        }
+
+        if (!hasText(accessToken) && !hasText(refreshToken)) {
+            throw new BadRequestException("Google OAuth token could not be parsed. Paste an access token (ya29...) or refresh token (1//...).");
+        }
+
+        Instant expiresAt = Instant.now().plusSeconds(3300);
+        if (hasText(refreshToken) && !hasText(accessToken)) {
+            StoredYoutubeOauth clientHolder = new StoredYoutubeOauth(
+                effectiveClientId,
+                effectiveClientSecret,
+                refreshToken,
+                null,
+                null,
+                null,
+                null
+            );
+            OauthClientPair clientPair = resolveOauthClient(clientHolder);
+            String formBody = "client_id=" + urlEncode(clientPair.clientId())
+                + "&client_secret=" + urlEncode(clientPair.clientSecret())
+                + "&refresh_token=" + urlEncode(refreshToken)
+                + "&grant_type=refresh_token";
+
+            HttpRequest tokenRequest = HttpRequest.newBuilder()
+                .uri(URI.create(GOOGLE_TOKEN_ENDPOINT))
+                .header("Content-Type", "application/x-www-form-urlencoded")
+                .timeout(Duration.ofSeconds(12))
+                .POST(HttpRequest.BodyPublishers.ofString(formBody))
+                .build();
+            TransportResponse tokenRes = httpTransport.execute(tokenRequest);
+            if (tokenRes.statusCode() < 200 || tokenRes.statusCode() >= 300) {
+                throw new BadRequestException(
+                    "Google OAuth refresh token was rejected (" + extractGoogleError(tokenRes.body()) + ")."
+                );
+            }
+            JsonNode tokenJson = parseJson(tokenRes.body(), "Google OAuth token exchange");
+            accessToken = tokenJson.path("access_token").asText("");
+            long expiresIn = tokenJson.path("expires_in").asLong(3500L);
+            if (!hasText(accessToken)) {
+                throw new BadRequestException("Google did not return a valid access token for your refresh token.");
+            }
+            expiresAt = Instant.now().plusSeconds(Math.max(60L, expiresIn - 60L));
+        }
+
+        ChannelIdentity identity = fetchMineChannelIdentityStrict(accessToken);
+        String resolvedChannelUrl = resolveCanonicalChannelUrl(identity);
+        String storedRefreshToken = hasText(refreshToken)
+            ? refreshToken
+            : (existing != null ? existing.refreshToken() : null);
+
+        StoredYoutubeOauth updated = new StoredYoutubeOauth(
+            effectiveClientId,
+            effectiveClientSecret,
+            storedRefreshToken,
+            accessToken,
+            expiresAt,
+            identity.channelId(),
+            identity.channelTitle()
+        );
+        user.setYoutubeOauthChannelTitle(identity.channelTitle());
+        if (!hasText(user.getYoutubeChannelUrl()) && hasText(resolvedChannelUrl)) {
+            user.setYoutubeChannelUrl(resolvedChannelUrl);
+        }
+        saveEncryptedOauth(user, updated);
+        saveUserAndSync(user);
+        log.info("Connected YouTube OAuth account via pasted token");
+        return new ConnectedOauthChannel(identity.channelId(), identity.channelTitle(), resolvedChannelUrl);
     }
 
     @Transactional
@@ -216,7 +369,7 @@ public class YoutubePublishService {
         user.setEncryptedYoutubeOauth(null);
         user.setYoutubeOauthIv(null);
         user.setYoutubeOauthChannelTitle(null);
-        userRepository.save(user);
+        saveUserAndSync(user);
         log.info("Disconnected YouTube OAuth credentials");
         return getStatus(userId);
     }
@@ -328,7 +481,7 @@ public class YoutubePublishService {
             );
             user.setYoutubeOauthChannelTitle(identity.channelTitle());
             saveEncryptedOauth(user, updated);
-            userRepository.save(user);
+            saveUserAndSync(user);
 
             log.info("Connected YouTube OAuth channel");
             return frontendBase + "/youtube-publish?connected=1";
@@ -353,7 +506,7 @@ public class YoutubePublishService {
             return publicSnapshot;
         }
         StoredYoutubeOauth stored = decryptOauth(user);
-        if (stored == null || !hasText(stored.refreshToken())) {
+        if (stored == null || (!hasText(stored.refreshToken()) && !hasText(stored.accessToken()))) {
             return publicSnapshot;
         }
 
@@ -914,7 +1067,7 @@ public class YoutubePublishService {
             );
         }
 
-        VideoPublishRevision rev = revisionRepository.save(VideoPublishRevision.builder()
+        VideoPublishRevision rev = saveRevisionAndSync(VideoPublishRevision.builder()
             .userId(userId)
             .videoId(cleanVideoId)
             .actionType("THUMBNAIL_UPDATE")
@@ -1134,7 +1287,7 @@ public class YoutubePublishService {
         rev.setViewsLatest(live.views());
         rev.setLikesLatest(live.likes());
         rev.setMetricsUpdatedAt(Instant.now());
-        revisionRepository.save(rev);
+        saveRevisionAndSync(rev);
 
         return toRevisionResponse(rev);
     }
@@ -1197,7 +1350,7 @@ public class YoutubePublishService {
         List<String> returnedTags = readStringArray(snippet.path("tags"));
         List<String> finalTags = returnedTags.isEmpty() ? sanitizedTags : returnedTags;
 
-        VideoPublishRevision rev = revisionRepository.save(VideoPublishRevision.builder()
+        VideoPublishRevision rev = saveRevisionAndSync(VideoPublishRevision.builder()
             .userId(userId)
             .videoId(cleanVideoId)
             .actionType(actionType)
@@ -1387,16 +1540,23 @@ public class YoutubePublishService {
 
     private StoredYoutubeOauth ensureValidAccessToken(User user) {
         StoredYoutubeOauth stored = decryptOauth(user);
-        if (stored == null || !hasText(stored.refreshToken())) {
+        if (stored == null || (!hasText(stored.refreshToken()) && !hasText(stored.accessToken()))) {
             throw new BadRequestException(
                 "YouTube account is not connected yet. Connect your YouTube channel via OAuth in the Direct Publish (Beta) tab first."
             );
         }
 
         if (hasText(stored.accessToken())
-            && stored.expiresAt() != null
-            && stored.expiresAt().isAfter(Instant.now().plusSeconds(30))) {
+            && (stored.expiresAt() == null || stored.expiresAt().isAfter(Instant.now().plusSeconds(30)))) {
             return stored;
+        }
+
+        if (!hasText(stored.refreshToken())) {
+            throw new AiServiceException(
+                HttpStatus.BAD_GATEWAY,
+                "YouTube Session Expired",
+                "Your Google OAuth access token has expired. Connect via OAuth or paste a fresh token in Direct Publish (Beta)."
+            );
         }
 
         OauthClientPair clientPair = resolveOauthClient(stored);
@@ -1446,7 +1606,50 @@ public class YoutubePublishService {
         return refreshed;
     }
 
-    private record ChannelIdentity(String channelId, String channelTitle) {}
+    private record ChannelIdentity(String channelId, String channelTitle, String customUrl) {}
+
+    private ChannelIdentity fetchMineChannelIdentityStrict(String accessToken) {
+        HttpRequest request = HttpRequest.newBuilder()
+            .uri(URI.create(YOUTUBE_CHANNELS_ENDPOINT + "?part=snippet&mine=true"))
+            .header("Authorization", "Bearer " + accessToken)
+            .timeout(Duration.ofSeconds(10))
+            .GET()
+            .build();
+
+        TransportResponse response = httpTransport.execute(request);
+        if (response.statusCode() < 200 || response.statusCode() >= 300) {
+            throw new BadRequestException(
+                "Google OAuth token could not verify your YouTube channel ("
+                    + extractGoogleError(response.body())
+                    + "). Ensure the token includes youtube.force-ssl scope."
+            );
+        }
+
+        JsonNode root = parseJson(response.body(), "YouTube channels.list response");
+        JsonNode items = root.path("items");
+        if (!items.isArray() || items.isEmpty()) {
+            throw new BadRequestException("No YouTube channel is associated with this Google OAuth token.");
+        }
+
+        JsonNode first = items.get(0);
+        return new ChannelIdentity(
+            first.path("id").asText(null),
+            first.path("snippet").path("title").asText("Connected YouTube Channel"),
+            first.path("snippet").path("customUrl").asText(null)
+        );
+    }
+
+    private String resolveCanonicalChannelUrl(ChannelIdentity identity) {
+        if (identity == null) return null;
+        if (hasText(identity.customUrl())) {
+            String handle = identity.customUrl().trim();
+            return "https://www.youtube.com/" + (handle.startsWith("@") ? handle : "@" + handle);
+        }
+        if (hasText(identity.channelId())) {
+            return "https://www.youtube.com/channel/" + identity.channelId().trim();
+        }
+        return null;
+    }
 
     private ChannelIdentity fetchMineChannelIdentity(String accessToken) {
         try {
@@ -1465,14 +1668,15 @@ public class YoutubePublishService {
                     JsonNode first = items.get(0);
                     return new ChannelIdentity(
                         first.path("id").asText(null),
-                        first.path("snippet").path("title").asText("Connected YouTube Channel")
+                        first.path("snippet").path("title").asText("Connected YouTube Channel"),
+                        first.path("snippet").path("customUrl").asText(null)
                     );
                 }
             }
         } catch (Exception ex) {
             log.debug("Unable to resolve YouTube channel title on callback: {}", ex.getClass().getSimpleName());
         }
-        return new ChannelIdentity(null, "Connected YouTube Channel");
+        return new ChannelIdentity(null, "Connected YouTube Channel", null);
     }
 
     private OauthClientPair resolveOauthClient(StoredYoutubeOauth stored) {

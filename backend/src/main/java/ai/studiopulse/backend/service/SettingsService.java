@@ -10,6 +10,7 @@ import ai.studiopulse.backend.repository.UserRepository;
 import ai.studiopulse.backend.service.ApiKeyEncryptionService.EncryptedPayload;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -27,6 +28,9 @@ public class SettingsService {
     private final ApiKeyEncryptionService encryptionService;
     private final AppProperties appProperties;
 
+    @Autowired(required = false)
+    private SupabaseSyncService supabaseSyncService;
+
     public record ResolvedApiKey(String apiKey, boolean usingByok) {}
 
     @Transactional(readOnly = true)
@@ -43,6 +47,9 @@ public class SettingsService {
         user.setKeyIv(encrypted.iv());
         user.setKeyLast4(encrypted.last4());
         User saved = userRepository.save(user);
+        if (supabaseSyncService != null) {
+            supabaseSyncService.syncUser(saved);
+        }
         log.info("Stored encrypted BYOK Gemini key");
         return buildStatus(saved);
     }
@@ -54,6 +61,9 @@ public class SettingsService {
         user.setKeyIv(null);
         user.setKeyLast4(null);
         User saved = userRepository.save(user);
+        if (supabaseSyncService != null) {
+            supabaseSyncService.syncUser(saved);
+        }
         log.info("Removed BYOK Gemini key");
         return buildStatus(saved);
     }
@@ -85,7 +95,10 @@ public class SettingsService {
 
         if (consumeFreeQuota) {
             user.setDailyFreeRunsUsed(used + 1);
-            userRepository.save(user);
+            User savedQuota = userRepository.save(user);
+            if (supabaseSyncService != null) {
+                supabaseSyncService.syncUser(savedQuota);
+            }
         }
 
         return new ResolvedApiKey(serverKey, false);

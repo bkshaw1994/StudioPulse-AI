@@ -51,6 +51,9 @@ export function YoutubePublishBetaPanel({
 
   // Custom OAuth Client ID + Secret (optional alternative to server env vars)
   const [showCredForm, setShowCredForm] = useState(false);
+  const [showTokenForm, setShowTokenForm] = useState(false);
+  const [pastedOauthToken, setPastedOauthToken] = useState("");
+  const [connectingToken, setConnectingToken] = useState(false);
   const [clientId, setClientId] = useState("");
   const [clientSecret, setClientSecret] = useState("");
   const [savingCreds, setSavingCreds] = useState(false);
@@ -192,6 +195,32 @@ export function YoutubePublishBetaPanel({
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to start YouTube OAuth flow");
       setConnectingOauth(false);
+    }
+  };
+
+  const handleConnectWithToken = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!pastedOauthToken.trim()) {
+      setError("Paste a Google OAuth access token (ya29...) or refresh token (1//...).");
+      return;
+    }
+    setError(null);
+    setBannerNotice(null);
+    setConnectingToken(true);
+    try {
+      const updated = await api.connectYoutubeOauthToken({
+        oauthToken: pastedOauthToken.trim(),
+        clientId: clientId.trim() || undefined,
+        clientSecret: clientSecret.trim() || undefined,
+      });
+      setStatus(updated);
+      setPastedOauthToken("");
+      setShowTokenForm(false);
+      setBannerNotice("Connected YouTube via Google OAuth token. Direct posting & live editing are now ready.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to connect with Google OAuth token");
+    } finally {
+      setConnectingToken(false);
     }
   };
 
@@ -390,6 +419,15 @@ export function YoutubePublishBetaPanel({
 
           <button
             type="button"
+            onClick={() => setShowTokenForm((prev) => !prev)}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-studio-border bg-studio-bg px-3 py-2 text-xs font-medium text-studio-ink hover:border-studio-accent"
+          >
+            <KeyRound className="h-3.5 w-3.5 text-studio-amber" />
+            <span>{showTokenForm ? "Hide Token Paste" : "Paste Google OAuth Token"}</span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => setShowCredForm((prev) => !prev)}
             className="inline-flex items-center gap-1.5 rounded-xl border border-studio-border bg-studio-bg px-3 py-2 text-xs font-medium text-studio-ink hover:border-studio-accent"
           >
@@ -473,6 +511,37 @@ export function YoutubePublishBetaPanel({
               </div>
             </form>
           </div>
+        )}
+
+        {showTokenForm && (
+          <form onSubmit={handleConnectWithToken} className="rounded-xl border border-studio-border bg-studio-bg p-4 space-y-3">
+            <div>
+              <label className="block text-[11px] font-medium uppercase tracking-wider text-studio-muted mb-1">
+                Google OAuth Access Token (ya29...) or Refresh Token (1//...)
+              </label>
+              <textarea
+                rows={2}
+                required
+                value={pastedOauthToken}
+                onChange={(e) => setPastedOauthToken(e.target.value)}
+                placeholder="ya29.a0... or 1//0g..."
+                className="w-full rounded-xl border border-studio-border bg-studio-surface px-3 py-2 text-xs font-mono text-studio-ink focus:border-studio-accent focus:outline-none"
+              />
+              <p className="mt-1 text-[11px] text-studio-muted">
+                Requires YouTube Data API v3 write scope (<code className="font-mono">youtube.force-ssl</code>). Tokens are encrypted with AES-256-GCM at rest.
+              </p>
+            </div>
+            <div className="flex justify-end">
+              <button
+                type="submit"
+                disabled={connectingToken}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-studio-amber px-4 py-2 text-xs font-semibold text-studio-accent-ink hover:opacity-90 disabled:opacity-50"
+              >
+                {connectingToken && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                Connect Using Token
+              </button>
+            </div>
+          </form>
         )}
       </section>
 

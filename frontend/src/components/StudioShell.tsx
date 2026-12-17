@@ -12,6 +12,7 @@ import {
   Cpu,
   Film,
   GitCompare,
+  HelpCircle,
   History as HistoryIcon,
   Image as ImageIcon,
   LayoutDashboard,
@@ -50,6 +51,7 @@ interface StudioShellProps {
   backHref?: string;
   backLabel?: string;
   headerActions?: ReactNode;
+  onOpenTutorial?: () => void;
   splitScroll?: boolean;
   children: ReactNode;
 }
@@ -187,6 +189,7 @@ export function StudioShell({
   backHref,
   backLabel,
   headerActions,
+  onOpenTutorial,
   splitScroll = false,
   children,
 }: StudioShellProps) {
@@ -493,6 +496,22 @@ export function StudioShell({
 
             <div className="flex flex-wrap items-center justify-end gap-2 w-full sm:w-auto">
               {headerActions}
+
+              <button
+                type="button"
+                onClick={() => {
+                  if (onOpenTutorial) {
+                    onOpenTutorial();
+                  } else {
+                    router.push("/dashboard?tutorial=1");
+                  }
+                }}
+                title="Open creator walkthrough tutorial"
+                className="inline-flex items-center gap-1.5 rounded-xl border border-studio-border bg-studio-bg px-2.5 py-1.5 text-xs font-medium text-studio-muted transition hover:border-studio-accent/50 hover:text-studio-ink"
+              >
+                <HelpCircle className="h-3.5 w-3.5 text-studio-accent" />
+                <span className="hidden sm:inline">Tutorial</span>
+              </button>
 
               <button
                 type="button"

@@ -6,6 +6,7 @@ import ai.studiopulse.backend.dto.AuthDtos.LoginRequest;
 import ai.studiopulse.backend.dto.AuthDtos.RefreshTokenRequest;
 import ai.studiopulse.backend.dto.AuthDtos.RegisterRequest;
 import ai.studiopulse.backend.dto.AuthDtos.UserSummary;
+import ai.studiopulse.backend.dto.ProjectDtos.ConnectChannelRequest;
 import ai.studiopulse.backend.entity.RefreshToken;
 import ai.studiopulse.backend.entity.User;
 import ai.studiopulse.backend.exception.ApiException;
@@ -17,6 +18,7 @@ import ai.studiopulse.backend.security.CustomUserDetails;
 import ai.studiopulse.backend.security.JwtService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
@@ -34,6 +36,8 @@ import java.util.Base64;
 import java.util.HexFormat;
 import java.util.Locale;
 import java.util.UUID;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 @Slf4j
 @Service
@@ -41,6 +45,7 @@ import java.util.UUID;
 public class AuthService {
 
     private static final SecureRandom SECURE_RANDOM = new SecureRandom();
+    private static final Pattern HANDLE_PATTERN = Pattern.compile("(@[A-Za-z0-9_.-]+)");
 
     private final UserRepository userRepository;
     private final RefreshTokenRepository refreshTokenRepository;
@@ -48,6 +53,15 @@ public class AuthService {
     private final JwtService jwtService;
     private final AuthenticationManager authenticationManager;
     private final AppProperties appProperties;
+
+    @Autowired(required = false)
+    private YoutubeIngestionService youtubeIngestionService;
+    @Autowired(required = false)
+    private YoutubePublishService youtubePublishService;
+    @Autowired(required = false)
+    private ProjectService projectService;
+    @Autowired(required = false)
+    private SupabaseSyncService supabaseSyncService;
 
     @Transactional
     public AuthResponse register(RegisterRequest request) {
@@ -60,13 +74,54 @@ public class AuthService {
             ? request.fullName().trim()
             : normalizedEmail.substring(0, normalizedEmail.indexOf('@'));
 
+        String normalizedChannelUrl = null;
+        if (request.youtubeChannelUrl() != null && !request.youtubeChannelUrl().isBlank()) {
+            normalizedChannelUrl = youtubeIngestionService != null
+                ? youtubeIngestionService.normalizeChannelUrl(request.youtubeChannelUrl())
+                : request.youtubeChannelUrl().trim();
+        }
+
         User user = User.builder()
             .email(normalizedEmail)
             .fullName(displayName)
             .passwordHash(passwordEncoder.encode(request.password()))
+            .youtubeChannelUrl(normalizedChannelUrl)
+            .onboardingCompleted(false)
             .build();
 
         User saved = userRepository.save(user);
+        syncUser(saved);
+
+        String projectChannelUrl = normalizedChannelUrl;
+        String projectChannelTitle = normalizedChannelUrl != null ? deriveChannelTitle(normalizedChannelUrl) : null;
+
+        if (request.googleOauthToken() != null && !request.googleOauthToken().isBlank() && youtubePublishService != null) {
+            YoutubePublishService.ConnectedOauthChannel connected = youtubePublishService.connectWithOauthToken(
+                saved.getId(),
+                request.googleOauthToken(),
+                request.googleOauthClientId(),
+                request.googleOauthClientSecret()
+            );
+            if (projectChannelUrl == null && connected.channelUrl() != null && !connected.channelUrl().isBlank()) {
+                projectChannelUrl = connected.channelUrl();
+                saved.setYoutubeChannelUrl(projectChannelUrl);
+                saved = userRepository.save(saved);
+                syncUser(saved);
+            }
+            if (connected.channelTitle() != null && !connected.channelTitle().isBlank()) {
+                projectChannelTitle = connected.channelTitle();
+            }
+        }
+
+        if (projectChannelUrl != null && projectService != null) {
+            projectService.connectOrUpdatePrimaryChannel(
+                new ConnectChannelRequest(projectChannelUrl, null, null, null),
+                projectChannelUrl,
+                projectChannelTitle != null ? projectChannelTitle : deriveChannelTitle(projectChannelUrl),
+                saved.getId()
+            );
+        }
+
         return issueAuthTokens(saved);
     }
 
@@ -123,6 +178,7 @@ public class AuthService {
 
         existing.setRevokedAt(now);
         refreshTokenRepository.save(existing);
+        syncRefreshToken(existing);
 
         return issueAuthTokens(existing.getUser());
     }
@@ -137,6 +193,7 @@ public class AuthService {
             if (!token.isRevoked()) {
                 token.setRevokedAt(Instant.now());
                 refreshTokenRepository.save(token);
+                syncRefreshToken(token);
             }
         });
     }
@@ -145,6 +202,18 @@ public class AuthService {
     public UserSummary getCurrentUser(UUID userId) {
         User user = userRepository.findById(userId)
             .orElseThrow(() -> new ResourceNotFoundException("User account not found"));
+        return toSummary(user);
+    }
+
+    @Transactional
+    public UserSummary completeOnboarding(UUID userId) {
+        User user = userRepository.findById(userId)
+            .orElseThrow(() -> new ResourceNotFoundException("User account not found"));
+        if (!Boolean.TRUE.equals(user.getOnboardingCompleted())) {
+            user.setOnboardingCompleted(true);
+            user = userRepository.save(user);
+            syncUser(user);
+        }
         return toSummary(user);
     }
 
@@ -161,7 +230,8 @@ public class AuthService {
             .tokenHash(sha256Hex(rawRefreshToken))
             .expiresAt(now.plusMillis(refreshTtlMs))
             .build();
-        refreshTokenRepository.save(refreshEntity);
+        RefreshToken savedRefresh = refreshTokenRepository.save(refreshEntity);
+        syncRefreshToken(savedRefresh);
 
         return new AuthResponse(
             accessToken,
@@ -188,11 +258,37 @@ public class AuthService {
         }
     }
 
+    private void syncUser(User user) {
+        if (supabaseSyncService != null) {
+            supabaseSyncService.syncUser(user);
+        }
+    }
+
+    private void syncRefreshToken(RefreshToken token) {
+        if (supabaseSyncService != null) {
+            supabaseSyncService.syncRefreshToken(token);
+        }
+    }
+
+    private static String deriveChannelTitle(String normalizedUrl) {
+        Matcher m = HANDLE_PATTERN.matcher(normalizedUrl);
+        if (m.find()) {
+            return m.group(1);
+        }
+        int lastSlash = normalizedUrl.lastIndexOf('/');
+        if (lastSlash >= 0 && lastSlash < normalizedUrl.length() - 1) {
+            return normalizedUrl.substring(lastSlash + 1);
+        }
+        return "My YouTube Channel";
+    }
+
     private UserSummary toSummary(User user) {
         return new UserSummary(
             user.getId(),
             user.getEmail(),
             user.getFullName(),
+            user.getYoutubeChannelUrl(),
+            Boolean.TRUE.equals(user.getOnboardingCompleted()),
             user.getCreatedAt()
         );
     }

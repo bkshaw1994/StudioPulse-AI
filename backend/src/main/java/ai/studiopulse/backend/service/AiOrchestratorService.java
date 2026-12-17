@@ -76,6 +76,9 @@ import java.util.function.Consumer;
 public class AiOrchestratorService {
 
     public static final String MODEL_PRIMARY = "gemini-4-hydrogen";
+
+    @Autowired(required = false)
+    private SupabaseSyncService supabaseSyncService;
     public static final String MODEL_FAST = "gemini-3.5-flash-lite";
     public static final String MODEL_FLASH_31_LITE = "gemini-3.1-flash-lite";
 
@@ -1032,7 +1035,11 @@ public class AiOrchestratorService {
             .cacheHit(cacheHit)
             .build();
 
-        return generationRunRepository.save(run);
+        GenerationRun saved = generationRunRepository.save(run);
+        if (supabaseSyncService != null) {
+            supabaseSyncService.syncGenerationRun(saved);
+        }
+        return saved;
     }
 
     private BigDecimal estimateCostUsd(String model, TokenUsage usage) {

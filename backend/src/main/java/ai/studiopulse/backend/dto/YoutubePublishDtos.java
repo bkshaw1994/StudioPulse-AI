@@ -32,6 +32,18 @@ public final class YoutubePublishDtos {
 
     public record OauthUrlResponse(String authorizeUrl) {}
 
+    public record ConnectYoutubeOauthTokenRequest(
+        @NotBlank(message = "Google OAuth token is required")
+        @Size(max = 4096, message = "Google OAuth token is too long")
+        String oauthToken,
+
+        @Size(max = 255, message = "Client ID must not exceed 255 characters")
+        String clientId,
+
+        @Size(max = 255, message = "Client Secret must not exceed 255 characters")
+        String clientSecret
+    ) {}
+
     public record LiveYoutubeVideoResponse(
         String videoId,
         String title,

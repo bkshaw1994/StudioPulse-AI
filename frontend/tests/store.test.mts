@@ -15,6 +15,7 @@ import workspaceReducer, {
   clearWorkspaceState,
   connectChannelThunk,
   deleteRunThunk,
+  markOnboardingCompleted,
   refreshChannelSnapshot,
   refreshProjectRuns,
   setSnapshot,
@@ -203,10 +204,15 @@ test("workspaceSlice thunks bootstrap, cache snapshot, connect, upsert, delete, 
   await store.dispatch(connectChannelThunk({ channelUrl: "https://www.youtube.com/@next" }));
   assert.equal(store.getState().workspace.channel?.youtubeUrl, "https://www.youtube.com/@next");
 
+  store.dispatch(markOnboardingCompleted());
+  assert.equal(store.getState().workspace.user?.onboardingCompleted, true);
+
   store.dispatch(setSnapshot(null));
   assert.equal(store.getState().workspace.snapshot, null);
   store.dispatch(clearWorkspaceError());
   store.dispatch(clearWorkspaceState());
   assert.equal(store.getState().workspace.bootstrapped, false);
+  assert.equal(store.getState().workspace.user, null);
+  store.dispatch(markOnboardingCompleted());
   assert.equal(store.getState().workspace.user, null);
 });

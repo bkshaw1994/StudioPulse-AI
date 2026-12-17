@@ -14,6 +14,8 @@ export interface UserSummary {
   id: string;
   email: string;
   fullName: string;
+  youtubeChannelUrl?: string | null;
+  onboardingCompleted?: boolean;
   createdAt: string;
 }
 

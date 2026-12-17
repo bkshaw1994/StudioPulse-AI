@@ -39,6 +39,9 @@ public class YoutubeAutoReplyService {
     private final HistoryService historyService;
     private final Set<UUID> usersBeingProcessed = ConcurrentHashMap.newKeySet();
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private SupabaseSyncService supabaseSyncService;
+
     @Transactional(readOnly = true)
     public SettingsResponse getSettings(UUID userId) {
         return toResponse(settingsRepository.findByUserId(userId).orElse(null), userId);
@@ -64,7 +67,11 @@ public class YoutubeAutoReplyService {
         if (isBeingEnabled || (settings.isEnabled() && settings.getLastCheckedAt() == null)) {
             settings.setLastCheckedAt(Instant.now().minusSeconds(2).truncatedTo(ChronoUnit.SECONDS));
         }
-        return toResponse(settingsRepository.save(settings), userId);
+        YoutubeAutoReplySettings saved = settingsRepository.save(settings);
+        if (supabaseSyncService != null) {
+            supabaseSyncService.syncAutoReplySettings(saved);
+        }
+        return toResponse(saved, userId);
     }
 
     @Scheduled(fixedDelay = 60_000L)
@@ -124,18 +131,27 @@ public class YoutubeAutoReplyService {
                 );
             } catch (RuntimeException ex) {
                 attempt.setStatus(YoutubeAutoReplyAttempt.FAILED);
-                attemptRepository.save(attempt);
+                YoutubeAutoReplyAttempt failedAttempt = attemptRepository.save(attempt);
+                if (supabaseSyncService != null) {
+                    supabaseSyncService.syncAutoReplyAttempt(failedAttempt);
+                }
                 log.warn("YouTube automatic comment reply failed: {}", ex.getClass().getSimpleName());
                 continue;
             }
             attempt.setStatus(YoutubeAutoReplyAttempt.REPLIED);
-            attemptRepository.save(attempt);
+            YoutubeAutoReplyAttempt repliedAttempt = attemptRepository.save(attempt);
+            if (supabaseSyncService != null) {
+                supabaseSyncService.syncAutoReplyAttempt(repliedAttempt);
+            }
             historyService.record(settings.getUserId(), "YOUTUBE", "COMMENT_AUTO_REPLIED");
             log.info("Posted an automatic YouTube comment reply");
         }
 
         settings.setLastCheckedAt(Instant.now().minusSeconds(2).truncatedTo(ChronoUnit.SECONDS));
-        settingsRepository.save(settings);
+        YoutubeAutoReplySettings updatedSettings = settingsRepository.save(settings);
+        if (supabaseSyncService != null) {
+            supabaseSyncService.syncAutoReplySettings(updatedSettings);
+        }
     }
 
     private YoutubeAutoReplyAttempt claimAttempt(UUID userId, String commentId, String status) {
@@ -145,7 +161,11 @@ public class YoutubeAutoReplyService {
             .status(status)
             .build();
         try {
-            return attemptRepository.saveAndFlush(attempt);
+            YoutubeAutoReplyAttempt savedAttempt = attemptRepository.saveAndFlush(attempt);
+            if (supabaseSyncService != null) {
+                supabaseSyncService.syncAutoReplyAttempt(savedAttempt);
+            }
+            return savedAttempt;
         } catch (DataIntegrityViolationException ex) {
             return null;
         }
