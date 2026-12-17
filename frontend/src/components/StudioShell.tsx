@@ -236,12 +236,15 @@ export function StudioShell({
     dispatch(toggleThemeAction());
     document.documentElement.setAttribute("data-theme", next);
     window.localStorage.setItem(THEME_KEY, next);
+    document.cookie = `${THEME_KEY}=${next}; Path=/; SameSite=Lax; Max-Age=31536000`;
   };
 
   const toggleCollapsed = () => {
     const next = !collapsed;
     dispatch(toggleSidebarCollapsedAction());
-    window.localStorage.setItem(SIDEBAR_COLLAPSED_KEY, next ? "1" : "0");
+    const serialized = next ? "1" : "0";
+    window.localStorage.setItem(SIDEBAR_COLLAPSED_KEY, serialized);
+    document.cookie = `${SIDEBAR_COLLAPSED_KEY}=${serialized}; Path=/; SameSite=Lax; Max-Age=31536000`;
   };
 
   const handleLogout = async () => {
