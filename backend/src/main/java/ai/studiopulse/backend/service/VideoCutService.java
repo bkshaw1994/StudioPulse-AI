@@ -29,6 +29,7 @@ public class VideoCutService {
     );
     private static final int MAX_CUT_DURATION_SECONDS = 58;
     private static final int MAX_MIX_SEGMENTS = 4;
+    private static final double MIX_FADE_SECONDS = 0.12;
 
     public interface CommandRunner {
         CommandResult run(List<String> command, Duration timeout) throws IOException, InterruptedException;
@@ -99,7 +100,16 @@ public class VideoCutService {
                     clipsDirectory.resolve(runToken + "_src.%(ext)s"),
                     tempSource
                 );
-                encodeVerticalShort(ffmpeg, tempSource, stagedOutput, -1, single.durationSeconds(), onScreenText);
+                encodeVerticalShort(
+                    ffmpeg,
+                    tempSource,
+                    stagedOutput,
+                    -1,
+                    single.durationSeconds(),
+                    onScreenText,
+                    false,
+                    false
+                );
                 Files.move(stagedOutput, outputClip, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
                 return outputClip;
             }
@@ -120,7 +130,16 @@ public class VideoCutService {
                     rawPart
                 );
                 String partOverlay = i == 0 ? onScreenText : "";
-                encodeVerticalShort(ffmpeg, rawPart, encodedPart, -1, partWindow.durationSeconds(), partOverlay);
+                encodeVerticalShort(
+                    ffmpeg,
+                    rawPart,
+                    encodedPart,
+                    -1,
+                    partWindow.durationSeconds(),
+                    partOverlay,
+                    i > 0,
+                    i < windows.size() - 1
+                );
                 partOutputs.add(encodedPart);
             }
             concatenateNormalizedParts(ffmpeg, runToken, partOutputs, stagedOutput, tempFiles);
@@ -168,7 +187,9 @@ public class VideoCutService {
                     stagedOutput,
                     window.startSeconds(),
                     window.durationSeconds(),
-                    onScreenText
+                    onScreenText,
+                    false,
+                    false
                 );
                 Files.move(stagedOutput, outputClip, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
                 return outputClip;
@@ -186,7 +207,9 @@ public class VideoCutService {
                     encodedPart,
                     window.startSeconds(),
                     window.durationSeconds(),
-                    partOverlay
+                    partOverlay,
+                    i > 0,
+                    i < windows.size() - 1
                 );
                 partOutputs.add(encodedPart);
             }
@@ -274,10 +297,12 @@ public class VideoCutService {
         Path output,
         int startSeconds,
         int maxDurationSec,
-        String onScreenText
+        String onScreenText,
+        boolean fadeIn,
+        boolean fadeOut
     ) throws IOException, InterruptedException {
         List<String> withTextCmd = buildFfmpegTrimAndCropCommand(
-            ffmpeg, input, output, startSeconds, maxDurationSec, onScreenText, true
+            ffmpeg, input, output, startSeconds, maxDurationSec, onScreenText, true, fadeIn, fadeOut
         );
         CommandResult res = commandRunner.run(withTextCmd, Duration.ofSeconds(120));
         if (res.exitCode() == 0 && Files.exists(output)) {
@@ -285,7 +310,7 @@ public class VideoCutService {
         }
         // Fallback cleanly without drawtext if font rendering is unavailable on host
         List<String> cleanCmd = buildFfmpegTrimAndCropCommand(
-            ffmpeg, input, output, startSeconds, maxDurationSec, onScreenText, false
+            ffmpeg, input, output, startSeconds, maxDurationSec, onScreenText, false, fadeIn, fadeOut
         );
         CommandResult fallbackRes = commandRunner.run(cleanCmd, Duration.ofSeconds(120));
         if (fallbackRes.exitCode() != 0 || !Files.exists(output)) {
@@ -315,10 +340,7 @@ public class VideoCutService {
             "-f", "concat",
             "-safe", "0",
             "-i", concatManifest.toString(),
-            "-c:v", "libx264",
-            "-preset", "veryfast",
-            "-crf", "22",
-            "-pix_fmt", "yuv420p",
+            "-c:v", "copy",
             "-c:a", "aac",
             "-b:a", "128k",
             "-movflags", "+faststart",
@@ -337,7 +359,9 @@ public class VideoCutService {
         int startSeconds,
         int durationSeconds,
         String onScreenText,
-        boolean includeOverlayText
+        boolean includeOverlayText,
+        boolean fadeIn,
+        boolean fadeOut
     ) {
         StringBuilder filter = new StringBuilder(
             "crop=ih*9/16:ih:(iw-ih*9/16)/2:0,scale=1080:1920:flags=lanczos,setsar=1,fps=30"
@@ -345,12 +369,23 @@ public class VideoCutService {
         Optional<Path> fontPath = includeOverlayText ? resolveOverlayFont() : Optional.empty();
         if (fontPath.isPresent() && onScreenText != null && !onScreenText.isBlank()) {
             String escapedText = escapeDrawtext(onScreenText.trim().toUpperCase(Locale.ROOT));
-            filter.append(",drawbox=x=70:y=165:w=940:h=105:color=black@0.65:t=fill");
             filter.append(",drawtext=fontfile='")
                 .append(escapeFilterPath(fontPath.get().toString()))
                 .append("':text='")
                 .append(escapedText)
-                .append("':fontcolor=white:fontsize=48:x=(w-text_w)/2:y=192");
+                .append("':fontcolor=white:fontsize=48:box=1:boxcolor=black@0.62:boxborderw=22")
+                .append(":borderw=2:bordercolor=white@0.9:shadowcolor=black@0.8:shadowy=4")
+                .append(":x=(w-text_w)/2:y=220:fix_bounds=1");
+        }
+        if (fadeIn) {
+            filter.append(",fade=t=in:st=0:d=")
+                .append(String.format(Locale.ROOT, "%.2f", MIX_FADE_SECONDS));
+        }
+        if (fadeOut) {
+            filter.append(",fade=t=out:st=")
+                .append(String.format(Locale.ROOT, "%.2f", Math.max(0, durationSeconds - MIX_FADE_SECONDS)))
+                .append(":d=")
+                .append(String.format(Locale.ROOT, "%.2f", MIX_FADE_SECONDS));
         }
 
         List<String> cmd = new ArrayList<>();

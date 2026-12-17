@@ -7,6 +7,8 @@ import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -186,6 +188,44 @@ class VideoCutServiceTest {
                 assertThat(error.getMessage()).doesNotContain("temporary-secret", "cdn.example");
             });
         assertThat(deniedAttempts).hasValue(2);
+    }
+
+    @Test
+    void remuxesMixSegmentsAndAddsBriefBoundaryFades() throws Exception {
+        List<List<String>> commands = new ArrayList<>();
+        VideoCutService service = new VideoCutService(
+            tempDir,
+            (cmd, timeout) -> {
+                commands.add(List.copyOf(cmd));
+                Files.write(Path.of(cmd.getLast()), new byte[] {1, 2, 3});
+                return new CommandResult(0, "ok");
+            },
+            "/usr/bin/ffmpeg",
+            "/usr/bin/yt-dlp"
+        );
+
+        service.cutUploadedSourceToShort(
+            UUID.randomUUID(),
+            new byte[] {1, 2, 3},
+            "00:05 - 00:12, 00:20 - 00:27",
+            "A STRONG HOOK"
+        );
+
+        List<String> concatCommand = commands.stream()
+            .filter(command -> command.contains("concat"))
+            .findFirst()
+            .orElseThrow();
+        assertThat(concatCommand).contains("-c:v", "copy", "-c:a", "aac");
+        assertThat(concatCommand).doesNotContain("libx264");
+
+        List<List<String>> encodeCommands = commands.stream()
+            .filter(command -> command.contains("-vf"))
+            .toList();
+        assertThat(encodeCommands).hasSize(2);
+        String firstFilter = encodeCommands.getFirst().get(encodeCommands.getFirst().indexOf("-vf") + 1);
+        String secondFilter = encodeCommands.getLast().get(encodeCommands.getLast().indexOf("-vf") + 1);
+        assertThat(firstFilter).contains("fade=t=out").doesNotContain("fade=t=in");
+        assertThat(secondFilter).contains("fade=t=in").doesNotContain("fade=t=out");
     }
 
     @Test
