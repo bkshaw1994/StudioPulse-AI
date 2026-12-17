@@ -14,6 +14,7 @@ import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
 import java.util.Arrays;
 import java.util.Comparator;
+import java.util.stream.Collectors;
 
 /**
  * Lightweight versioned SQL migration runner tracking applied scripts in studiopulse_schema_migrations.
@@ -66,9 +67,9 @@ public class SchemaMigrationService implements ApplicationRunner {
 
                 String sql = new String(res.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
                 for (String stmt : sql.split(";")) {
-                    String trimmed = stmt.trim();
-                    if (!trimmed.isEmpty() && !trimmed.startsWith("--")) {
-                        jdbcTemplate.execute(trimmed);
+                    String cleaned = stripLineComments(stmt);
+                    if (!cleaned.isEmpty()) {
+                        jdbcTemplate.execute(cleaned);
                     }
                 }
                 jdbcTemplate.update(
@@ -80,5 +81,15 @@ public class SchemaMigrationService implements ApplicationRunner {
         } catch (Exception ex) {
             log.warn("Schema migration pass skipped/warning: {}", ex.getMessage());
         }
+    }
+
+    static String stripLineComments(String sqlStatement) {
+        if (sqlStatement == null) {
+            return "";
+        }
+        return Arrays.stream(sqlStatement.split("\\R"))
+            .filter(line -> !line.trim().startsWith("--"))
+            .collect(Collectors.joining("\n"))
+            .trim();
     }
 }

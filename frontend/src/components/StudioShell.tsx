@@ -5,6 +5,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { ReactNode, useEffect, useState } from "react";
 import {
   ArrowLeft,
+  Award,
   BarChart3,
   Calendar,
   Clock,
@@ -18,6 +19,8 @@ import {
   Moon,
   PanelLeftClose,
   PanelLeftOpen,
+  Radio,
+  Scissors,
   Send,
   Settings,
   Sparkles,
@@ -26,6 +29,7 @@ import {
   X,
 } from "lucide-react";
 import { api } from "@/lib/api";
+import { computeCreatorRankSummary } from "@/lib/creatorRank";
 import { SessionIdleGuard } from "@/components/SessionIdleGuard";
 import { useAppDispatch, useAppSelector } from "@/store/hooks";
 import {
@@ -87,6 +91,12 @@ const NAV_GROUPS: NavGroup[] = [
         isActive: (p) => p === "/channel-analytics",
       },
       {
+        label: "Live Stats",
+        href: "/live-stats",
+        icon: <Radio className="h-4 w-4 shrink-0 text-studio-emerald" />,
+        isActive: (p) => p === "/live-stats",
+      },
+      {
         label: "Content Analytics",
         href: "/video-analytics",
         icon: <Film className="h-4 w-4 shrink-0 text-studio-accent" />,
@@ -116,6 +126,12 @@ const NAV_GROUPS: NavGroup[] = [
     heading: "Creative & Publishing",
     items: [
       {
+        label: "Shorts Queue",
+        href: "/shorts-queue",
+        icon: <Scissors className="h-4 w-4 shrink-0 text-studio-rose" />,
+        isActive: (p) => p === "/shorts-queue",
+      },
+      {
         label: "Thumbnail Studio",
         href: "/thumbnail-studio",
         icon: <ImageIcon className="h-4 w-4 shrink-0 text-studio-pulse" />,
@@ -133,6 +149,12 @@ const NAV_GROUPS: NavGroup[] = [
   {
     heading: "System",
     items: [
+      {
+        label: "Profile & Ranks",
+        href: "/profile",
+        icon: <Award className="h-4 w-4 shrink-0 text-studio-amber" />,
+        isActive: (p) => p === "/profile",
+      },
       {
         label: "BYOK & Quota",
         href: "/settings",
@@ -163,9 +185,11 @@ export function StudioShell({
   const uiHydrated = useAppSelector((s) => s.ui.hydrated);
   const reduxUser = useAppSelector((s) => s.workspace.user);
   const reduxAiStatus = useAppSelector((s) => s.workspace.aiStatus);
+  const reduxSnapshot = useAppSelector((s) => s.workspace.snapshot);
 
   const effectiveUser = user ?? reduxUser;
   const effectiveAiConfigured = aiConfigured ?? reduxAiStatus?.configured;
+  const rankSummary = computeCreatorRankSummary(reduxSnapshot);
   const [mobileOpen, setMobileOpen] = useState(false);
 
   useEffect(() => {
@@ -325,19 +349,34 @@ export function StudioShell({
                 compact ? "flex-col justify-center" : ""
               }`}
             >
-              <div className="flex items-center gap-2 min-w-0">
+              <Link
+                href="/profile"
+                title={
+                  rankSummary.currentRank
+                    ? `${effectiveUser.fullName} • ${rankSummary.currentRank.rankTitle}`
+                    : `${effectiveUser.fullName} • Profile & Ranks`
+                }
+                className="flex items-center gap-2 min-w-0 flex-1 rounded-lg p-0.5 hover:bg-studio-elevated/60 transition"
+              >
                 <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-studio-elevated text-studio-accent">
                   <UserIcon className="h-3.5 w-3.5" />
                 </div>
                 {!compact && (
                   <div className="min-w-0">
-                    <p className="truncate text-xs font-semibold text-studio-ink">
-                      {effectiveUser.fullName}
-                    </p>
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <p className="truncate text-xs font-semibold text-studio-ink">
+                        {effectiveUser.fullName}
+                      </p>
+                      {rankSummary.currentRank && (
+                        <span className="shrink-0 rounded border border-studio-amber/40 bg-studio-amber/10 px-1 py-0.5 text-[9px] font-bold uppercase tracking-wider text-studio-amber">
+                          {rankSummary.currentRank.stampLabel}
+                        </span>
+                      )}
+                    </div>
                     <p className="truncate text-[10px] text-studio-muted">{effectiveUser.email}</p>
                   </div>
                 )}
-              </div>
+              </Link>
 
               <button
                 type="button"

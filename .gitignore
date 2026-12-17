@@ -8,3 +8,5 @@ frontend/tsconfig.tsbuildinfo
 *.tsbuildinfo
 *.log
 .DS_Store
+.tools/
+backend/data/

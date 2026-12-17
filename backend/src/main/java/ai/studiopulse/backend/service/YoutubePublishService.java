@@ -31,6 +31,8 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.net.URI;
 import java.net.URLEncoder;
 import java.net.http.HttpClient;
@@ -66,12 +68,14 @@ public class YoutubePublishService {
     private static final String YOUTUBE_CHANNELS_ENDPOINT = "https://www.googleapis.com/youtube/v3/channels";
     private static final String YOUTUBE_PLAYLIST_ITEMS_ENDPOINT = "https://www.googleapis.com/youtube/v3/playlistItems";
     private static final String YOUTUBE_VIDEOS_ENDPOINT = "https://www.googleapis.com/youtube/v3/videos";
+    private static final String YOUTUBE_VIDEO_UPLOAD_ENDPOINT = "https://www.googleapis.com/upload/youtube/v3/videos";
     private static final String YOUTUBE_THUMBNAIL_UPLOAD_ENDPOINT = "https://www.googleapis.com/upload/youtube/v3/thumbnails/set";
     private static final String YOUTUBE_ANALYTICS_ENDPOINT = "https://youtubeanalytics.googleapis.com/v2/reports";
     private static final String YOUTUBE_OAUTH_SCOPES =
-        "https://www.googleapis.com/auth/youtube.force-ssl https://www.googleapis.com/auth/yt-analytics.readonly";
+        "https://www.googleapis.com/auth/youtube.force-ssl https://www.googleapis.com/auth/yt-analytics.readonly https://www.googleapis.com/auth/yt-analytics-monetary.readonly";
 
     private static final int MAX_THUMBNAIL_BYTES = 2 * 1024 * 1024;
+    private static final int MAX_SHORT_VIDEO_BYTES = 100 * 1024 * 1024;
 
     private final UserRepository userRepository;
     private final VideoPublishRevisionRepository revisionRepository;
@@ -89,6 +93,7 @@ public class YoutubePublishService {
     }
 
     public record TransportResponse(int statusCode, String body) {}
+    public record UploadedYoutubeVideoResult(String videoId, String shortsUrl, String studioUrl) {}
 
     record StoredYoutubeOauth(
         String clientId,
@@ -103,6 +108,7 @@ public class YoutubePublishService {
     private record OauthClientPair(String clientId, String clientSecret) {}
     private record LocalStateEntry(UUID userId, Instant expiresAt) {}
     private record VideoAnalyticsMetrics(double watchTimeMinutes, double avgViewDurationSeconds, long subscribersGained) {}
+    private record RevenueMetrics(double estimatedRevenueUsd, boolean synced) {}
 
     @Autowired
     public YoutubePublishService(
@@ -447,16 +453,19 @@ public class YoutubePublishService {
                 Comparator.reverseOrder()
             ));
 
+            boolean hiddenSubscribers = mine.path("statistics").path("hiddenSubscriberCount").asBoolean(false);
             String subCountRaw = mine.path("statistics").path("subscriberCount").asText("");
-            String subscriberText = hasText(subCountRaw)
-                ? subCountRaw + " subscribers"
-                : publicSnapshot.subscriberText();
+            long channelLifetimeViews = mine.path("statistics").path("viewCount").asLong(0L);
+            String subscriberText = hiddenSubscribers
+                ? null
+                : (hasText(subCountRaw) ? subCountRaw + " subscribers" : publicSnapshot.subscriberText());
             String avatarUrl = mine.path("snippet").path("thumbnails").path("high").path("url")
                 .asText(publicSnapshot.avatarUrl());
             String channelDesc = mine.path("snippet").path("description")
                 .asText(publicSnapshot.channelDescription());
             String channelTitle = mine.path("snippet").path("title")
                 .asText(publicSnapshot.channelTitle());
+            RevenueMetrics revenue = fetchEstimatedRevenue(oauth.accessToken());
 
             return youtubeIngestionService.buildSnapshotStats(
                 mineChannelId != null ? mineChannelId : publicSnapshot.channelId(),
@@ -466,7 +475,10 @@ public class YoutubePublishService {
                 subscriberText,
                 channelDesc,
                 enrichedVideos,
-                analyticsLoaded || !enrichedVideos.isEmpty()
+                analyticsLoaded || !enrichedVideos.isEmpty(),
+                channelLifetimeViews,
+                revenue.estimatedRevenueUsd(),
+                revenue.synced()
             );
         } catch (Exception ex) {
             log.debug("OAuth channel snapshot enrichment skipped: {}", ex.getMessage());
@@ -503,7 +515,7 @@ public class YoutubePublishService {
         Map<String, VideoAnalyticsMetrics> metrics = new HashMap<>();
         try {
             LocalDate end = LocalDate.now(ZoneOffset.UTC);
-            LocalDate start = end.minusDays(90);
+            LocalDate start = LocalDate.of(2015, 1, 1);
             String url = YOUTUBE_ANALYTICS_ENDPOINT
                 + "?ids=channel==MINE"
                 + "&startDate=" + start
@@ -540,6 +552,49 @@ public class YoutubePublishService {
             log.debug("YouTube Analytics API reports skipped: {}", ex.getMessage());
         }
         return metrics;
+    }
+
+    private RevenueMetrics fetchEstimatedRevenue(String accessToken) {
+        try {
+            LocalDate end = LocalDate.now(ZoneOffset.UTC);
+            LocalDate start = LocalDate.of(2015, 1, 1);
+            String url = YOUTUBE_ANALYTICS_ENDPOINT
+                + "?ids=channel==MINE"
+                + "&startDate=" + start
+                + "&endDate=" + end
+                + "&metrics=estimatedRevenue";
+            HttpRequest req = HttpRequest.newBuilder()
+                .uri(URI.create(url))
+                .header("Authorization", "Bearer " + accessToken)
+                .timeout(Duration.ofSeconds(8))
+                .GET()
+                .build();
+            TransportResponse res = httpTransport.execute(req);
+            if (res.statusCode() >= 200 && res.statusCode() < 300) {
+                JsonNode root = parseJson(res.body(), "YouTube Revenue reports");
+                JsonNode headers = root.path("columnHeaders");
+                int revIdx = 0;
+                if (headers.isArray() && !headers.isEmpty()) {
+                    revIdx = -1;
+                    for (int i = 0; i < headers.size(); i++) {
+                        if ("estimatedRevenue".equals(headers.get(i).path("name").asText(""))) {
+                            revIdx = i;
+                            break;
+                        }
+                    }
+                }
+                JsonNode rows = root.path("rows");
+                if (revIdx >= 0 && rows.isArray() && !rows.isEmpty()) {
+                    JsonNode firstRow = rows.get(0);
+                    if (firstRow.isArray() && firstRow.size() > revIdx && firstRow.get(revIdx).isNumber()) {
+                        return new RevenueMetrics(firstRow.get(revIdx).asDouble(0.0), true);
+                    }
+                }
+            }
+        } catch (Exception ex) {
+            log.debug("YouTube Analytics estimatedRevenue skipped: {}", ex.getMessage());
+        }
+        return new RevenueMetrics(0.0, false);
     }
 
     @Transactional
@@ -664,6 +719,131 @@ public class YoutubePublishService {
             "https://studio.youtube.com/video/" + cleanVideoId + "/edit",
             rev.getId()
         );
+    }
+
+    @Transactional
+    public UploadedYoutubeVideoResult uploadShortVideo(
+        UUID userId,
+        String title,
+        String description,
+        List<String> tags,
+        String privacyStatus,
+        byte[] videoBytes,
+        String contentType
+    ) {
+        if (videoBytes == null || videoBytes.length == 0) {
+            throw new BadRequestException("Short video file is empty");
+        }
+        if (videoBytes.length > MAX_SHORT_VIDEO_BYTES) {
+            throw new BadRequestException("Short video exceeds 100MB upload limit");
+        }
+        String normalizedPrivacy = switch (privacyStatus != null ? privacyStatus.trim().toLowerCase(Locale.ROOT) : "public") {
+            case "public", "unlisted", "private" -> privacyStatus.trim().toLowerCase(Locale.ROOT);
+            default -> throw new BadRequestException("Invalid privacy status. Use public, unlisted, or private");
+        };
+        String safeMime = (hasText(contentType) && contentType.startsWith("video/")) ? contentType.trim() : "video/mp4";
+
+        User user = findUser(userId);
+        StoredYoutubeOauth oauth = ensureValidAccessToken(user);
+
+        String safeTitle = hasText(title) ? title.trim() : "New YouTube Short";
+        if (safeTitle.length() > 100) {
+            safeTitle = safeTitle.substring(0, 100);
+        }
+        String safeDesc = hasText(description) ? description.trim() : safeTitle + " #shorts";
+        if (!safeDesc.toLowerCase(Locale.ROOT).contains("#short")) {
+            safeDesc = safeDesc + " #shorts";
+        }
+        List<String> cleanTags = tags == null ? List.of("shorts") : tags.stream()
+            .filter(YoutubePublishService::hasText)
+            .map(String::trim)
+            .distinct()
+            .limit(15)
+            .toList();
+
+        Map<String, Object> snippet = new LinkedHashMap<>();
+        snippet.put("title", safeTitle);
+        snippet.put("description", safeDesc);
+        snippet.put("tags", cleanTags);
+        snippet.put("categoryId", "20");
+
+        Map<String, Object> status = new LinkedHashMap<>();
+        status.put("privacyStatus", normalizedPrivacy);
+        status.put("selfDeclaredMadeForKids", false);
+
+        Map<String, Object> metadata = new LinkedHashMap<>();
+        metadata.put("snippet", snippet);
+        metadata.put("status", status);
+
+        String metadataJson = writeJson(metadata);
+        String boundary = "studiopulse_short_" + UUID.randomUUID().toString().replace("-", "");
+        byte[] multipartBody = buildMultipartRelatedBody(boundary, metadataJson, videoBytes, safeMime);
+
+        HttpRequest uploadReq = HttpRequest.newBuilder()
+            .uri(URI.create(YOUTUBE_VIDEO_UPLOAD_ENDPOINT + "?uploadType=multipart&part=snippet,status"))
+            .header("Authorization", "Bearer " + oauth.accessToken())
+            .header("Content-Type", "multipart/related; boundary=" + boundary)
+            .timeout(Duration.ofSeconds(90))
+            .POST(HttpRequest.BodyPublishers.ofByteArray(multipartBody))
+            .build();
+
+        TransportResponse res = httpTransport.execute(uploadReq);
+        if (res.statusCode() < 200 || res.statusCode() >= 300) {
+            throw new AiServiceException(
+                HttpStatus.BAD_GATEWAY,
+                "YouTube Short Upload Failed",
+                "YouTube API rejected the Short upload (" + res.statusCode() + "): " + extractGoogleError(res.body())
+            );
+        }
+
+        JsonNode root = parseJson(res.body(), "YouTube videos.insert response");
+        String uploadedId = root.path("id").asText("");
+        if (!hasText(uploadedId)) {
+            throw new AiServiceException(
+                HttpStatus.BAD_GATEWAY,
+                "YouTube Short Upload Incomplete",
+                "YouTube API did not return a video ID for the uploaded Short."
+            );
+        }
+
+        revisionRepository.save(VideoPublishRevision.builder()
+            .userId(userId)
+            .videoId(uploadedId)
+            .actionType("SHORT_UPLOAD")
+            .newTitle(safeTitle)
+            .newDescription(safeDesc)
+            .newCategoryId("20")
+            .build());
+
+        log.info("Uploaded new YouTube Short {} directly for user {} ({})", uploadedId, userId, normalizedPrivacy);
+        return new UploadedYoutubeVideoResult(
+            uploadedId,
+            "https://www.youtube.com/shorts/" + uploadedId,
+            "https://studio.youtube.com/video/" + uploadedId + "/edit"
+        );
+    }
+
+    private static byte[] buildMultipartRelatedBody(
+        String boundary,
+        String metadataJson,
+        byte[] videoBytes,
+        String videoMimeType
+    ) {
+        try {
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            String header = "--" + boundary + "\r\n"
+                + "Content-Type: application/json; charset=UTF-8\r\n\r\n"
+                + metadataJson + "\r\n"
+                + "--" + boundary + "\r\n"
+                + "Content-Type: " + videoMimeType + "\r\n"
+                + "Content-Transfer-Encoding: binary\r\n\r\n";
+            out.write(header.getBytes(StandardCharsets.UTF_8));
+            out.write(videoBytes);
+            out.write(("\r\n--" + boundary + "--\r\n").getBytes(StandardCharsets.UTF_8));
+            return out.toByteArray();
+        } catch (IOException ex) {
+            throw new IllegalStateException("Failed to build YouTube multipart upload payload", ex);
+        }
     }
 
     @Transactional(readOnly = true)

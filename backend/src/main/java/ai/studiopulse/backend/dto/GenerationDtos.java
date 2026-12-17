@@ -193,7 +193,11 @@ public final class GenerationDtos {
         boolean oauthAnalyticsSynced,
         double totalWatchTimeHours,
         double avgViewDurationSeconds,
-        long totalSubscribersGained
+        long totalSubscribersGained,
+        long channelTotalViews,
+        long totalComments,
+        double estimatedRevenueUsd,
+        boolean revenueSynced
     ) {
         public ChannelSnapshotDto(
             String channelId,
@@ -217,7 +221,41 @@ public final class GenerationDtos {
                 channelId, channelTitle, channelUrl, avatarUrl, subscriberText, channelDescription,
                 videoCount, totalViews, averageViews, medianViews, maxViews, topVideoTitle,
                 averageDaysBetweenUploads, shortsCount, longFormCount, videos,
-                false, 0.0, 0.0, 0L
+                false, 0.0, 0.0, 0L, totalViews, 0L, 0.0, false
+            );
+        }
+
+        public ChannelSnapshotDto(
+            String channelId,
+            String channelTitle,
+            String channelUrl,
+            String avatarUrl,
+            String subscriberText,
+            String channelDescription,
+            int videoCount,
+            long totalViews,
+            double averageViews,
+            long medianViews,
+            long maxViews,
+            String topVideoTitle,
+            double averageDaysBetweenUploads,
+            int shortsCount,
+            int longFormCount,
+            List<ChannelVideoDto> videos,
+            boolean oauthAnalyticsSynced,
+            double totalWatchTimeHours,
+            double avgViewDurationSeconds,
+            long totalSubscribersGained
+        ) {
+            this(
+                channelId, channelTitle, channelUrl, avatarUrl, subscriberText, channelDescription,
+                videoCount, totalViews, averageViews, medianViews, maxViews, topVideoTitle,
+                averageDaysBetweenUploads, shortsCount, longFormCount, videos,
+                oauthAnalyticsSynced, totalWatchTimeHours, avgViewDurationSeconds, totalSubscribersGained,
+                totalViews,
+                videos != null ? videos.stream().mapToLong(ChannelVideoDto::commentsCount).sum() : 0L,
+                0.0,
+                false
             );
         }
     }

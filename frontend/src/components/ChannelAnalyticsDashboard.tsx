@@ -45,6 +45,7 @@ export function ChannelAnalyticsDashboard({
   showVideoList = true,
 }: ChannelAnalyticsDashboardProps) {
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
+  const [hoveredCumIdx, setHoveredCumIdx] = useState<number | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [sortBy, setSortBy] = useState<SortKey>("newest");
   const [formatFilter, setFormatFilter] = useState<FormatFilter>("all");
@@ -58,12 +59,24 @@ export function ChannelAnalyticsDashboard({
     );
   }, [snapshot.videos]);
 
-  // Cumulative views series
+  // Cumulative views series (Total + Long-Form + Shorts)
   const cumulativeSeries = useMemo(() => {
     let running = 0;
+    let runningLong = 0;
+    let runningShort = 0;
     return chronologicalVideos.map((v) => {
       running += v.views;
-      return { video: v, cumulative: running };
+      if (v.shortVideo) {
+        runningShort += v.views;
+      } else {
+        runningLong += v.views;
+      }
+      return {
+        video: v,
+        cumulative: running,
+        cumulativeLong: runningLong,
+        cumulativeShort: runningShort,
+      };
     });
   }, [chronologicalVideos]);
 
@@ -279,18 +292,32 @@ export function ChannelAnalyticsDashboard({
                     Hover or tap any bar to compare against its own format average (Long vs Shorts)
                   </p>
                 </div>
-                <div className="flex flex-wrap items-center gap-1.5">
-                  {longMetrics.count > 0 && (
-                    <span className="rounded-full border border-studio-accent/35 bg-studio-bg px-2.5 py-0.5 font-mono text-[11px] text-studio-accent">
-                      Long Avg: {formatCompact(Math.round(longMetrics.avgViews))}
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="inline-flex items-center gap-1.5 rounded-full border border-studio-border bg-studio-bg px-2.5 py-0.5 text-[11px] text-studio-ink">
+                      <span className="h-2.5 w-2.5 rounded-sm bg-studio-accent" />
+                      Long Video
                     </span>
-                  )}
-                  {shortMetrics.count > 0 && (
-                    <span className="rounded-full border border-studio-rose/35 bg-studio-bg px-2.5 py-0.5 font-mono text-[11px] text-studio-rose">
-                      Short Avg: {formatCompact(Math.round(shortMetrics.avgViews))}
+                    <span className="inline-flex items-center gap-1.5 rounded-full border border-studio-border bg-studio-bg px-2.5 py-0.5 text-[11px] text-studio-ink">
+                      <span className="h-2.5 w-2.5 rounded-sm bg-studio-rose" />
+                      Short Video
                     </span>
-                  )}
-                </div>
+                    <span className="inline-flex items-center gap-1.5 rounded-full border border-studio-amber/40 bg-studio-bg px-2.5 py-0.5 font-mono text-[11px] text-studio-amber">
+                      <span className="w-3 border-t-2 border-dashed border-studio-amber" />
+                      Overall Avg: {formatCompact(Math.round(snapshot.averageViews))}
+                    </span>
+                    {longMetrics.count > 0 && (
+                      <span className="inline-flex items-center gap-1.5 rounded-full border border-studio-accent/40 bg-studio-bg px-2.5 py-0.5 font-mono text-[11px] text-studio-accent">
+                        <span className="w-3 border-t-2 border-dashed border-studio-accent" />
+                        Long Avg: {formatCompact(Math.round(longMetrics.avgViews))}
+                      </span>
+                    )}
+                    {shortMetrics.count > 0 && (
+                      <span className="inline-flex items-center gap-1.5 rounded-full border border-studio-rose/40 bg-studio-bg px-2.5 py-0.5 font-mono text-[11px] text-studio-rose">
+                        <span className="w-3 border-t-2 border-dotted border-studio-rose" />
+                        Short Avg: {formatCompact(Math.round(shortMetrics.avgViews))}
+                      </span>
+                    )}
+                  </div>
               </div>
 
               <div className="relative h-52 w-full pt-2">
@@ -322,21 +349,68 @@ export function ChannelAnalyticsDashboard({
                     );
                   })}
 
-                  {/* Average benchmark line */}
-                  {(() => {
-                    const avgY = 160 - (snapshot.averageViews / maxViews) * 140;
-                    return (
-                      <line
-                        x1={36}
-                        y1={avgY}
-                        x2={590}
-                        y2={avgY}
-                        stroke="rgb(var(--studio-amber))"
-                        strokeDasharray="5 4"
-                        strokeWidth={1.5}
-                      />
-                    );
-                  })()}
+                  {/* Average benchmark lines (Overall, Long-Form, Shorts) */}
+                  {[
+                    {
+                      key: "overall",
+                      label: "Overall",
+                      value: snapshot.averageViews,
+                      color: "rgb(var(--studio-amber))",
+                      dash: "5 4",
+                      anchorX: 40,
+                      anchor: "start" as const,
+                      show: snapshot.videoCount > 0,
+                    },
+                    {
+                      key: "long",
+                      label: "Long Avg",
+                      value: longMetrics.avgViews,
+                      color: "rgb(var(--studio-accent))",
+                      dash: "7 3",
+                      anchorX: 315,
+                      anchor: "middle" as const,
+                      show: longMetrics.count > 0,
+                    },
+                    {
+                      key: "short",
+                      label: "Short Avg",
+                      value: shortMetrics.avgViews,
+                      color: "rgb(var(--studio-rose))",
+                      dash: "2 3",
+                      anchorX: 588,
+                      anchor: "end" as const,
+                      show: shortMetrics.count > 0,
+                    },
+                  ]
+                    .filter((ref) => ref.show)
+                    .map((ref) => {
+                      const rawY = 160 - (ref.value / maxViews) * 140;
+                      const y = Math.max(18, Math.min(158, rawY));
+                      return (
+                        <g key={ref.key}>
+                          <line
+                            x1={36}
+                            y1={y}
+                            x2={590}
+                            y2={y}
+                            stroke={ref.color}
+                            strokeDasharray={ref.dash}
+                            strokeWidth={1.6}
+                          />
+                          <text
+                            x={ref.anchorX}
+                            y={Math.max(13, y - 4)}
+                            textAnchor={ref.anchor}
+                            fill={ref.color}
+                            fontSize="9"
+                            fontWeight="700"
+                            fontFamily="monospace"
+                          >
+                            {ref.label} ({formatCompact(Math.round(ref.value))})
+                          </text>
+                        </g>
+                      );
+                    })}
 
                   {/* Bars */}
                   {chronologicalVideos.map((v, idx) => {
@@ -345,7 +419,8 @@ export function ChannelAnalyticsDashboard({
                     const x = 40 + idx * slotWidth + (slotWidth - barW) / 2;
                     const barH = Math.max(4, (v.views / maxViews) * 140);
                     const y = 160 - barH;
-                    const aboveAvg = v.views >= snapshot.averageViews;
+                    const fmtAvg = v.shortVideo ? shortMetrics.avgViews : longMetrics.avgViews;
+                    const aboveFmtAvg = v.views >= fmtAvg;
                     const isHovered = hoveredIdx === idx;
 
                     return (
@@ -362,11 +437,11 @@ export function ChannelAnalyticsDashboard({
                           height={barH}
                           rx={4}
                           fill={
-                            aboveAvg
-                              ? "rgb(var(--studio-accent))"
-                              : "rgb(var(--studio-pulse))"
+                            v.shortVideo
+                              ? "rgb(var(--studio-rose))"
+                              : "rgb(var(--studio-accent))"
                           }
-                          opacity={hoveredIdx === null || isHovered ? 0.92 : 0.4}
+                          opacity={hoveredIdx === null ? (aboveFmtAvg ? 0.95 : 0.65) : isHovered ? 1 : 0.35}
                         />
                         <text
                           x={x + barW / 2}
@@ -415,25 +490,40 @@ export function ChannelAnalyticsDashboard({
 
             {/* Graph 2: Cumulative View Momentum Area Chart */}
             <section className="rounded-2xl border border-studio-border bg-studio-surface p-5 space-y-3">
-              <div className="flex items-center justify-between">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <h3 className="text-sm font-semibold text-studio-ink">
                     Cumulative View Trajectory
                   </h3>
                   <p className="text-[11px] text-studio-muted">
-                    Total catalog growth curve from oldest to latest upload
+                    Total, Long-Form, and Shorts catalog growth curves from oldest to latest upload
                   </p>
                 </div>
-                <span className="rounded-full border border-studio-emerald/35 bg-studio-emerald/10 px-2.5 py-0.5 font-mono text-[11px] text-studio-emerald">
-                  {snapshot.totalViews.toLocaleString()} total
-                </span>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="inline-flex items-center gap-1.5 rounded-full border border-studio-emerald/35 bg-studio-emerald/10 px-2.5 py-0.5 font-mono text-[11px] text-studio-emerald">
+                    <span className="w-3 border-t-2 border-studio-emerald" />
+                    Total: {snapshot.totalViews.toLocaleString()}
+                  </span>
+                  {longMetrics.count > 0 && (
+                    <span className="inline-flex items-center gap-1.5 rounded-full border border-studio-accent/35 bg-studio-bg px-2.5 py-0.5 font-mono text-[11px] text-studio-accent">
+                      <span className="w-3 border-t-2 border-studio-accent" />
+                      Long: {longMetrics.totalViews.toLocaleString()}
+                    </span>
+                  )}
+                  {shortMetrics.count > 0 && (
+                    <span className="inline-flex items-center gap-1.5 rounded-full border border-studio-rose/35 bg-studio-bg px-2.5 py-0.5 font-mono text-[11px] text-studio-rose">
+                      <span className="w-3 border-t-2 border-dashed border-studio-rose" />
+                      Shorts: {shortMetrics.totalViews.toLocaleString()}
+                    </span>
+                  )}
+                </div>
               </div>
 
-              <div className="h-52 w-full pt-2">
-                <svg viewBox="0 0 600 190" className="h-full w-full">
+              <div className="relative h-52 w-full pt-2">
+                <svg viewBox="0 0 600 190" className="h-full w-full overflow-visible">
                   <defs>
                     <linearGradient id="cumulGrad" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="0%" stopColor="rgb(var(--studio-emerald))" stopOpacity="0.35" />
+                      <stop offset="0%" stopColor="rgb(var(--studio-emerald))" stopOpacity="0.28" />
                       <stop offset="100%" stopColor="rgb(var(--studio-emerald))" stopOpacity="0.02" />
                     </linearGradient>
                   </defs>
@@ -466,11 +556,18 @@ export function ChannelAnalyticsDashboard({
                   {cumulativeSeries.length > 1 && (() => {
                     const pts = cumulativeSeries.map((item, idx) => {
                       const x = 46 + (idx / (cumulativeSeries.length - 1)) * 538;
-                      const y = 160 - (item.cumulative / maxCumulative) * 140;
-                      return { x, y, item };
+                      return {
+                        x,
+                        yTotal: 160 - (item.cumulative / maxCumulative) * 140,
+                        yLong: 160 - (item.cumulativeLong / maxCumulative) * 140,
+                        yShort: 160 - (item.cumulativeShort / maxCumulative) * 140,
+                        item,
+                      };
                     });
-                    const linePoints = pts.map((p) => `${p.x},${p.y}`).join(" ");
-                    const areaPoints = `46,160 ${linePoints} ${pts[pts.length - 1].x},160`;
+                    const totalPoints = pts.map((p) => `${p.x},${p.yTotal}`).join(" ");
+                    const longPoints = pts.map((p) => `${p.x},${p.yLong}`).join(" ");
+                    const shortPoints = pts.map((p) => `${p.x},${p.yShort}`).join(" ");
+                    const areaPoints = `46,160 ${totalPoints} ${pts[pts.length - 1].x},160`;
 
                     return (
                       <>
@@ -480,23 +577,94 @@ export function ChannelAnalyticsDashboard({
                           stroke="rgb(var(--studio-emerald))"
                           strokeWidth={2.5}
                           strokeLinejoin="round"
-                          points={linePoints}
+                          points={totalPoints}
                         />
-                        {pts.map((p, i) => (
-                          <circle
-                            key={i}
-                            cx={p.x}
-                            cy={p.y}
-                            r={3.5}
-                            fill="rgb(var(--studio-surface))"
-                            stroke="rgb(var(--studio-emerald))"
+                        {longMetrics.count > 0 && (
+                          <polyline
+                            fill="none"
+                            stroke="rgb(var(--studio-accent))"
                             strokeWidth={2}
+                            strokeLinejoin="round"
+                            points={longPoints}
                           />
-                        ))}
+                        )}
+                        {shortMetrics.count > 0 && (
+                          <polyline
+                            fill="none"
+                            stroke="rgb(var(--studio-rose))"
+                            strokeWidth={2}
+                            strokeDasharray="5 3"
+                            strokeLinejoin="round"
+                            points={shortPoints}
+                          />
+                        )}
+                        {pts.map((p, i) => {
+                          const active = hoveredCumIdx === i;
+                          return (
+                            <g
+                              key={i}
+                              onMouseEnter={() => setHoveredCumIdx(i)}
+                              onMouseLeave={() => setHoveredCumIdx(null)}
+                              className="cursor-pointer"
+                            >
+                              <circle
+                                cx={p.x}
+                                cy={p.yTotal}
+                                r={active ? 4.5 : 3}
+                                fill="rgb(var(--studio-surface))"
+                                stroke="rgb(var(--studio-emerald))"
+                                strokeWidth={2}
+                              />
+                              {longMetrics.count > 0 && (
+                                <circle
+                                  cx={p.x}
+                                  cy={p.yLong}
+                                  r={active ? 4 : 2.5}
+                                  fill="rgb(var(--studio-surface))"
+                                  stroke="rgb(var(--studio-accent))"
+                                  strokeWidth={1.8}
+                                />
+                              )}
+                              {shortMetrics.count > 0 && (
+                                <circle
+                                  cx={p.x}
+                                  cy={p.yShort}
+                                  r={active ? 4 : 2.5}
+                                  fill="rgb(var(--studio-surface))"
+                                  stroke="rgb(var(--studio-rose))"
+                                  strokeWidth={1.8}
+                                />
+                              )}
+                            </g>
+                          );
+                        })}
                       </>
                     );
                   })()}
                 </svg>
+
+                {hoveredCumIdx !== null && cumulativeSeries[hoveredCumIdx] && (
+                  <div className="mt-1 rounded-xl border border-studio-border bg-studio-bg px-3 py-2 text-xs flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-medium text-studio-ink truncate max-w-[300px]">
+                      {cumulativeSeries[hoveredCumIdx].video.title}
+                    </span>
+                    <div className="flex flex-wrap items-center gap-3 font-mono text-[11px]">
+                      <span className="text-studio-emerald">
+                        Total: {cumulativeSeries[hoveredCumIdx].cumulative.toLocaleString()}
+                      </span>
+                      {longMetrics.count > 0 && (
+                        <span className="text-studio-accent">
+                          Long: {cumulativeSeries[hoveredCumIdx].cumulativeLong.toLocaleString()}
+                        </span>
+                      )}
+                      {shortMetrics.count > 0 && (
+                        <span className="text-studio-rose">
+                          Shorts: {cumulativeSeries[hoveredCumIdx].cumulativeShort.toLocaleString()}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                )}
               </div>
             </section>
 

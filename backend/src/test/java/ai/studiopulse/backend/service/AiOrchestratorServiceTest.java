@@ -570,4 +570,79 @@ class AiOrchestratorServiceTest {
         );
         assertThat(flash31.cacheHit()).isTrue();
     }
+
+    @Test
+    void omitsChaptersAndClipTimestampsForYoutubeShorts() {
+        UUID userId = UUID.randomUUID();
+        UUID projectId = UUID.randomUUID();
+        WorkspaceProject project = WorkspaceProject.builder()
+            .id(projectId)
+            .title("Gaming Shorts")
+            .sourceType(SourceType.YOUTUBE_URL)
+            .defaultTone("Hype")
+            .defaultAudience("Gamers")
+            .build();
+
+        when(projectService.requireOwnedProject(projectId, userId)).thenReturn(project);
+        when(youtubeIngestionService.isChannelInput("https://www.youtube.com/shorts/4OB80xxHKO0")).thenReturn(false);
+        when(youtubeIngestionService.buildIngestionPayload("https://www.youtube.com/shorts/4OB80xxHKO0", "Format: YouTube Short"))
+            .thenReturn("YouTube Video URL: https://www.youtube.com/shorts/4OB80xxHKO0\nFormat: YouTube Short");
+        when(aiCacheService.computeHash(anyString(), anyString(), anyString(), anyString())).thenReturn("sha256-short");
+        when(aiCacheService.getCachedResponse("sha256-short")).thenReturn(Optional.empty());
+        when(settingsService.resolveKeyForExecution(userId, true)).thenReturn(new ResolvedApiKey("byok-key", true));
+        when(generationRunRepository.save(any(GenerationRun.class))).thenAnswer(inv -> {
+            GenerationRun r = inv.getArgument(0);
+            r.setId(UUID.randomUUID());
+            return r;
+        });
+        when(projectService.toRunResponse(any(GenerationRun.class))).thenAnswer(inv -> {
+            GenerationRun r = inv.getArgument(0);
+            var payload = objectMapper.readValue(r.getOutputJson(), ai.studiopulse.backend.dto.GenerationDtos.StoredRunPayload.class);
+            return new GenerationRunResponse(
+                r.getId(), projectId, r.getParentRunId(), r.getRunType(),
+                r.getInputPayload(), r.getModelUsed(), r.getTone(),
+                payload.extractedContext(), payload.publishingKit(), payload.channelAudit(), payload.channelSnapshot(),
+                r.getPromptTokens(), r.getOutputTokens(), r.getPromptTokens() + r.getOutputTokens(),
+                r.getLatencyMs(), r.getEstimatedCostUsd(), Boolean.TRUE.equals(r.getCacheHit()), null
+            );
+        });
+
+        List<String> calls = new ArrayList<>();
+        GenAiCaller shortCaller = (apiKey, model, content, config) -> {
+            calls.add(model);
+            if (calls.size() == 1) {
+                return new GenAiResult("""
+                    {"coreTopic":"Boss Clutch","keyFacts":["Quick parry"],"entities":["PS5"],"rawTimestamps":[]}
+                    """, new TokenUsage(80, 40));
+            }
+            return new GenAiResult("""
+                {
+                  "seoTitles":[{"title":"Insane Last Second Boss Parry!","retentionScore":93,"rationale":"Fast hook"}],
+                  "seoDescription":"Last second parry #shorts #gaming",
+                  "chapters":[{"timestamp":"00:00","title":"Should Be Stripped","summary":"Ignore"}],
+                  "shortsClips":[{"timeRange":"00:00 - 00:15","title":"Nested Short","hookLine":"Skip","verticalCropNotes":"9:16","onScreenText":"SKIP"}],
+                  "tags":["shorts","gaming"],
+                  "socialHooks":[{"platform":"YouTube Community","hook":"Drop a like if you survived this!","cta":"Subscribe"}],
+                  "primaryCategory":"Gaming",
+                  "targetKeywords":["boss parry"],
+                  "criticSummary":"Tightened 50ch Short hook."
+                }
+                """, new TokenUsage(120, 80));
+        };
+
+        AiOrchestratorService service = new AiOrchestratorService(
+            appProperties, projectService, settingsService, aiCacheService,
+            youtubeIngestionService, chapterValidator, generationRunRepository,
+            objectMapper, directExecutor, shortCaller
+        );
+
+        GenerationOutcome outcome = service.generatePublishingKit(
+            new GenerateRequest(projectId, SourceType.YOUTUBE_URL, "Format: YouTube Short", "https://www.youtube.com/shorts/4OB80xxHKO0", null, null, null),
+            userId
+        );
+
+        assertThat(outcome.run().publishingKit().chapters()).isEmpty();
+        assertThat(outcome.run().publishingKit().shortsClips()).isEmpty();
+        assertThat(outcome.run().publishingKit().seoTitles()).hasSize(1);
+    }
 }

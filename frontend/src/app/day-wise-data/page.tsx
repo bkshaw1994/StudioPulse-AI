@@ -118,6 +118,24 @@ export default function DayWiseDataPage() {
     [chartDays]
   );
 
+  const chartDayAverages = useMemo(() => {
+    if (chartDays.length === 0) {
+      return { overallAvg: 0, longAvg: 0, shortAvg: 0, hasLong: false, hasShort: false };
+    }
+    const overallAvg = chartDays.reduce((s, d) => s + d.totalViews, 0) / chartDays.length;
+    const longDays = chartDays.filter((d) => d.longCount > 0);
+    const shortDays = chartDays.filter((d) => d.shortCount > 0);
+    const longAvg = longDays.length > 0 ? longDays.reduce((s, d) => s + d.longViews, 0) / longDays.length : 0;
+    const shortAvg = shortDays.length > 0 ? shortDays.reduce((s, d) => s + d.shortViews, 0) / shortDays.length : 0;
+    return {
+      overallAvg,
+      longAvg,
+      shortAvg,
+      hasLong: longDays.length > 0,
+      hasShort: shortDays.length > 0,
+    };
+  }, [chartDays]);
+
   const hoveredDay = useMemo(
     () => chartDays.find((d) => d.dateKey === hoveredDateKey) ?? null,
     [chartDays, hoveredDateKey]
@@ -268,7 +286,7 @@ export default function DayWiseDataPage() {
                       Hover or tap any day bar to inspect exact Long-Form vs. Shorts performance on that date
                     </p>
                   </div>
-                  <div className="flex items-center gap-3 text-[11px]">
+                  <div className="flex flex-wrap items-center gap-3 text-[11px]">
                     <span className="inline-flex items-center gap-1.5 text-studio-ink">
                       <span className="h-2.5 w-2.5 rounded-sm bg-studio-accent" />
                       Long Views
@@ -277,6 +295,22 @@ export default function DayWiseDataPage() {
                       <span className="h-2.5 w-2.5 rounded-sm bg-studio-rose" />
                       Shorts Views
                     </span>
+                    <span className="inline-flex items-center gap-1 font-mono text-studio-amber">
+                      <span className="w-3 border-t-2 border-dashed border-studio-amber" />
+                      Overall Avg: {formatCompact(Math.round(chartDayAverages.overallAvg))}
+                    </span>
+                    {chartDayAverages.hasLong && (
+                      <span className="inline-flex items-center gap-1 font-mono text-studio-accent">
+                        <span className="w-3 border-t-2 border-dashed border-studio-accent" />
+                        Long Avg: {formatCompact(Math.round(chartDayAverages.longAvg))}
+                      </span>
+                    )}
+                    {chartDayAverages.hasShort && (
+                      <span className="inline-flex items-center gap-1 font-mono text-studio-rose">
+                        <span className="w-3 border-t-2 border-dotted border-studio-rose" />
+                        Short Avg: {formatCompact(Math.round(chartDayAverages.shortAvg))}
+                      </span>
+                    )}
                   </div>
                 </div>
 
@@ -306,6 +340,47 @@ export default function DayWiseDataPage() {
                         </g>
                       );
                     })}
+
+                    {/* Average benchmark lines: Overall, Long Avg, Short Avg */}
+                    {[
+                      {
+                        key: "day-overall",
+                        value: chartDayAverages.overallAvg,
+                        color: "rgb(var(--studio-amber))",
+                        dash: "5 4",
+                        show: chartDays.length > 0,
+                      },
+                      {
+                        key: "day-long",
+                        value: chartDayAverages.longAvg,
+                        color: "rgb(var(--studio-accent))",
+                        dash: "7 3",
+                        show: chartDayAverages.hasLong,
+                      },
+                      {
+                        key: "day-short",
+                        value: chartDayAverages.shortAvg,
+                        color: "rgb(var(--studio-rose))",
+                        dash: "2 3",
+                        show: chartDayAverages.hasShort,
+                      },
+                    ]
+                      .filter((ref) => ref.show)
+                      .map((ref) => {
+                        const y = Math.max(16, Math.min(153, 155 - (ref.value / maxChartDayViews) * 135));
+                        return (
+                          <line
+                            key={ref.key}
+                            x1={42}
+                            y1={y}
+                            x2={590}
+                            y2={y}
+                            stroke={ref.color}
+                            strokeDasharray={ref.dash}
+                            strokeWidth={1.6}
+                          />
+                        );
+                      })}
 
                     {chartDays.map((day, idx) => {
                       const slotW = 542 / chartDays.length;

@@ -56,6 +56,7 @@ import java.security.MessageDigest;
 import java.util.Base64;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -382,7 +383,7 @@ public class AiOrchestratorService {
         long latencyMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAt);
 
         PublishingKitDto rawKit = parseJson(result.text(), PublishingKitDto.class);
-        PublishingKitDto validatedKit = withValidatedChapters(rawKit);
+        PublishingKitDto validatedKit = withValidatedChapters(rawKit, false);
         ExtractedContextDto context = new ExtractedContextDto(
             "Thumbnail & Title Packaging Critique",
             cleanTitles,
@@ -465,7 +466,11 @@ public class AiOrchestratorService {
         );
         long latencyMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAt);
 
-        PublishingKitDto updatedKit = mergeRegeneratedSection(baseKit, request.section(), result.text());
+        boolean isShortParent = isShortFormatInput(parent.getInputPayload(), null);
+        PublishingKitDto updatedKit = withValidatedChapters(
+            mergeRegeneratedSection(baseKit, request.section(), result.text()),
+            isShortParent
+        );
         StoredRunPayload childPayload = new StoredRunPayload(parentPayload.extractedContext(), updatedKit);
 
         GenerationRun childRun = persistRun(
@@ -511,6 +516,9 @@ public class AiOrchestratorService {
             runType = GenerationRunType.PUBLISHING_KIT;
         }
 
+        boolean isShortFormat = isShortFormatInput(candidateChannelOrUrl, request.rawContent())
+            || isShortFormatInput(normalizedInput, null);
+
         String tone = hasText(request.tone()) ? request.tone().trim() : project.getDefaultTone();
         String fastModel = getFastModel();
         String reasoningModel = resolveModel(request.model(), getReasoningModel());
@@ -525,10 +533,14 @@ public class AiOrchestratorService {
             stageConsumer.accept("STAGE:SCORING");
 
             StoredRunPayload payload = parseJson(cachedJson.get(), StoredRunPayload.class);
+            PublishingKitDto normalizedKit = isShortFormat && payload.publishingKit() != null
+                ? withValidatedChapters(payload.publishingKit(), true)
+                : payload.publishingKit();
+            StoredRunPayload effectivePayload = new StoredRunPayload(payload.extractedContext(), normalizedKit);
             long latencyMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAt);
             GenerationRun saved = persistRun(
                 project, userId, null, runType, normalizedInput,
-                reasoningModel, tone, payload, TokenUsage.ZERO, latencyMs, true
+                reasoningModel, tone, effectivePayload, TokenUsage.ZERO, latencyMs, true
             );
             return new GenerationOutcome(projectService.toRunResponse(saved), true);
         }
@@ -538,23 +550,27 @@ public class AiOrchestratorService {
 
         // STEP 1 — Extractor Agent (Fast Model)
         stageConsumer.accept("STAGE:EXTRACTING");
-        GenAiResult extractorResult = runExtractorAgent(resolvedKey.apiKey(), fastModel, normalizedInput, mediaClip);
+        GenAiResult extractorResult = runExtractorAgent(resolvedKey.apiKey(), fastModel, normalizedInput, mediaClip, isShortFormat);
         cumulativeUsage = cumulativeUsage.plus(extractorResult.usage());
         ExtractedContextDto extractedContext = parseJson(extractorResult.text(), ExtractedContextDto.class);
 
         // STEP 2 — Strategist Agent (Reasoning Model)
         stageConsumer.accept("STAGE:DRAFTING");
         GenAiResult strategistResult = runStrategistAgent(
-            resolvedKey.apiKey(), reasoningModel, extractedContext, normalizedInput, tone, project.getDefaultAudience()
+            resolvedKey.apiKey(), reasoningModel, extractedContext, normalizedInput, tone, project.getDefaultAudience(), isShortFormat
         );
         cumulativeUsage = cumulativeUsage.plus(strategistResult.usage());
-        PublishingKitDto draftedKit = withValidatedChapters(parseJson(strategistResult.text(), PublishingKitDto.class));
+        PublishingKitDto draftedKit = withValidatedChapters(
+            parseJson(strategistResult.text(), PublishingKitDto.class), isShortFormat
+        );
 
         // STEP 3 — Critic Agent (Reasoning Model)
         stageConsumer.accept("STAGE:SCORING");
-        GenAiResult criticResult = runCriticAgent(resolvedKey.apiKey(), reasoningModel, extractedContext, draftedKit, tone);
+        GenAiResult criticResult = runCriticAgent(resolvedKey.apiKey(), reasoningModel, extractedContext, draftedKit, tone, isShortFormat);
         cumulativeUsage = cumulativeUsage.plus(criticResult.usage());
-        PublishingKitDto finalKit = withValidatedChapters(parseJson(criticResult.text(), PublishingKitDto.class));
+        PublishingKitDto finalKit = withValidatedChapters(
+            parseJson(criticResult.text(), PublishingKitDto.class), isShortFormat
+        );
 
         long latencyMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAt);
         StoredRunPayload payload = new StoredRunPayload(extractedContext, finalKit);
@@ -603,7 +619,7 @@ public class AiOrchestratorService {
 
         // STEP 1 — Channel Signal Extractor (Fast Model)
         stageConsumer.accept("STAGE:EXTRACTING");
-        GenAiResult extractorResult = runExtractorAgent(resolvedKey.apiKey(), fastModel, normalizedInput, null);
+        GenAiResult extractorResult = runExtractorAgent(resolvedKey.apiKey(), fastModel, normalizedInput, null, false);
         cumulativeUsage = cumulativeUsage.plus(extractorResult.usage());
         ExtractedContextDto extractedContext = parseJson(extractorResult.text(), ExtractedContextDto.class);
 
@@ -690,17 +706,21 @@ public class AiOrchestratorService {
         String apiKey,
         String model,
         String inputPayload,
-        MultipartFile mediaClip
+        MultipartFile mediaClip,
+        boolean isShortFormat
     ) {
+        String timestampRule = isShortFormat
+            ? "- rawTimestamps: return [] (YouTube Shorts do NOT use chapter timestamps)"
+            : "- rawTimestamps: any timestamps found or inferred in MM:SS format";
         String systemPrompt = """
             You are Agent 1 (Extractor) in StudioPulse AI's 3-step pipeline.
             Extract structured factual context from the creator's raw transcript, notes, or YouTube metadata:
             - coreTopic: crisp 1-sentence thesis
             - keyFacts: 4 to 8 concrete takeaways or moments
             - entities: tools, frameworks, people, or concepts mentioned
-            - rawTimestamps: any timestamps found or inferred in MM:SS format
+            %s
             Return ONLY valid JSON conforming to the schema.
-            """;
+            """.formatted(timestampRule);
 
         Content content = (mediaClip != null && !mediaClip.isEmpty())
             ? buildMediaContent(mediaClip, inputPayload)
@@ -722,20 +742,31 @@ public class AiOrchestratorService {
         ExtractedContextDto context,
         String inputPayload,
         String tone,
-        String audience
+        String audience,
+        boolean isShortFormat
     ) {
+        String formatSpecificRules = isShortFormat
+            ? """
+              - seoTitles: 5 punchy vertical Shorts hook titles <= 50 characters with retentionScore (1-100) and concise rationale
+              - seoDescription: crisp 1-2 line Shorts caption including #shorts and relevant topic hashtags (NO chapter timestamps)
+              - chapters: return [] (YouTube Shorts do NOT follow chapter timestamps)
+              - shortsClips: return [] (this is already a YouTube Short)
+              """
+            : """
+              - seoTitles: 5 ranked title candidates with retentionScore (1-100) and concise rationale
+              - seoDescription: compelling 2-3 paragraph YouTube SEO description
+              - chapters: at least 3 chronological chapters starting at 00:00 with >= 10s spacing
+              - shortsClips: 2 to 4 vertical clip ranges (MM:SS - MM:SS) with hookLine, verticalCropNotes, and onScreenText
+              """;
         String systemPrompt = """
             You are Agent 2 (Strategist) in StudioPulse AI's 3-step pipeline.
             Using the extracted context, draft a complete creator publishing kit tailored to the tone and audience:
-            - seoTitles: 5 ranked title candidates with retentionScore (1-100) and concise rationale
-            - seoDescription: compelling 2-3 paragraph YouTube SEO description
-            - chapters: at least 3 chronological chapters starting at 00:00 with >= 10s spacing
-            - shortsClips: 2 to 4 vertical clip ranges (MM:SS - MM:SS) with hookLine, verticalCropNotes, and onScreenText
+            %s
             - tags: 10 to 15 discoverable SEO tags
             - socialHooks: 3 platform-specific hooks (YouTube Community, X/Twitter, LinkedIn)
             - primaryCategory & targetKeywords
             Return ONLY valid JSON conforming to the schema.
-            """;
+            """.formatted(formatSpecificRules);
 
         String prompt = """
             Target Tone: %s
@@ -765,17 +796,26 @@ public class AiOrchestratorService {
         String model,
         ExtractedContextDto context,
         PublishingKitDto draftKit,
-        String tone
+        String tone,
+        boolean isShortFormat
     ) {
+        String chapterAndShortsRule = isShortFormat
+            ? """
+              2. Keep chapters strictly empty ([]) and shortsClips strictly empty ([]) because Shorts do NOT use chapter timestamps.
+              3. Keep all 5 seoTitles <= 50 characters and ensure #shorts appears in seoDescription.
+              """
+            : """
+              2. Ensure chapters strictly start at 00:00, are chronological, and have >= 10s spacing.
+              3. Tighten social hooks and Shorts clip hooks for immediate 3-second scroll-stop power.
+              """;
         String systemPrompt = """
             You are Agent 3 (Critic) in StudioPulse AI's 3-step pipeline.
             Audit the Strategist draft against viewer retention, curiosity gap, and mobile-readability rules:
             1. Strengthen weak or generic titles; rank all 5 seoTitles descending by retentionScore (1-100) with crisp rationale.
-            2. Ensure chapters strictly start at 00:00, are chronological, and have >= 10s spacing.
-            3. Tighten social hooks and Shorts clip hooks for immediate 3-second scroll-stop power.
+            %s
             4. Write a concise criticSummary explaining what was improved.
             Return ONLY valid JSON matching the schema.
-            """;
+            """.formatted(chapterAndShortsRule);
 
         String prompt = """
             Target Tone: %s
@@ -847,13 +887,18 @@ public class AiOrchestratorService {
         }
     }
 
-    private PublishingKitDto withValidatedChapters(PublishingKitDto kit) {
-        List<ChapterItemDto> normalizedChapters = chapterValidator.enforceAndNormalize(kit.chapters());
+    private PublishingKitDto withValidatedChapters(PublishingKitDto kit, boolean isShortFormat) {
+        List<ChapterItemDto> normalizedChapters = isShortFormat
+            ? List.of()
+            : chapterValidator.enforceAndNormalize(kit.chapters());
+        List<ShortsClipDto> normalizedShorts = isShortFormat
+            ? List.of()
+            : (kit.shortsClips() != null ? kit.shortsClips() : List.of());
         return new PublishingKitDto(
             kit.seoTitles() != null ? kit.seoTitles() : List.of(),
             kit.seoDescription() != null ? kit.seoDescription() : "",
             normalizedChapters,
-            kit.shortsClips() != null ? kit.shortsClips() : List.of(),
+            normalizedShorts,
             kit.tags() != null ? kit.tags() : List.of(),
             kit.socialHooks() != null ? kit.socialHooks() : List.of(),
             kit.primaryCategory() != null ? kit.primaryCategory() : "Creator Content",
@@ -861,6 +906,12 @@ public class AiOrchestratorService {
             kit.criticSummary() != null ? kit.criticSummary() : "",
             kit.thumbnailCritique()
         );
+    }
+
+    private boolean isShortFormatInput(String urlOrPayload, String rawContent) {
+        String combined = ((urlOrPayload != null ? urlOrPayload : "") + "\n" + (rawContent != null ? rawContent : ""))
+            .toLowerCase(Locale.ROOT);
+        return combined.contains("/shorts/") || combined.contains("format: youtube short");
     }
 
     private GenerationRun persistRun(

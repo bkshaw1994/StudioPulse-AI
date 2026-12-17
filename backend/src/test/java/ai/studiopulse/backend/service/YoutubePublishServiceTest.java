@@ -116,7 +116,7 @@ class YoutubePublishServiceTest {
             }
             if (url.contains("youtube/v3/channels")) {
                 return new TransportResponse(200, """
-                    {"items":[{"id":"UC_TEST_123","snippet":{"title":"BK Gaming","description":"Gaming Channel","thumbnails":{"high":{"url":"https://img/a.jpg"}}},"statistics":{"subscriberCount":"1500"},"contentDetails":{"relatedPlaylists":{"uploads":"UU_TEST_123"}}}]}
+                    {"items":[{"id":"UC_TEST_123","snippet":{"title":"BK Gaming","description":"Gaming Channel","thumbnails":{"high":{"url":"https://img/a.jpg"}}},"statistics":{"subscriberCount":"1500","viewCount":"12500"},"contentDetails":{"relatedPlaylists":{"uploads":"UU_TEST_123"}}}]}
                     """);
             }
             if (url.contains("youtube/v3/playlistItems")) {
@@ -130,6 +130,11 @@ class YoutubePublishServiceTest {
                     """);
             }
             if (url.contains("youtubeanalytics.googleapis.com/v2/reports")) {
+                if (url.contains("metrics=estimatedRevenue")) {
+                    return new TransportResponse(200, """
+                        {"columnHeaders":[{"name":"estimatedRevenue"}],"rows":[[142.85]]}
+                        """);
+                }
                 return new TransportResponse(200, """
                     {"rows":[["LvK_GMColPE",2500,320.5,185.0,42],["SHORT_12345",1900,45.0,32.0,15],["SHORT_84SEC",900,25.0,20.0,8]]}
                     """);
@@ -154,6 +159,11 @@ class YoutubePublishServiceTest {
             if (url.contains("youtube/v3/videos") && "PUT".equals(method)) {
                 return new TransportResponse(200, """
                     {"id":"LvK_GMColPE","snippet":{"title":"Upgraded Boss Guide","description":"New SEO Desc\\n00:00 Intro","categoryId":"20","tags":["horizon","ps5","boss guide"]}}
+                    """);
+            }
+            if (url.contains("upload/youtube/v3/videos") && "POST".equals(method)) {
+                return new TransportResponse(200, """
+                    {"id":"UPLOADED_SHORT_1"}
                     """);
             }
             if (url.contains("upload/youtube/v3/thumbnails/set") && "POST".equals(method)) {
@@ -233,9 +243,25 @@ class YoutubePublishServiceTest {
         assertThat(enriched.shortsCount()).isEqualTo(2);
         assertThat(enriched.longFormCount()).isEqualTo(1);
         assertThat(enriched.totalSubscribersGained()).isEqualTo(65L);
+        assertThat(enriched.channelTotalViews()).isEqualTo(12500L);
+        assertThat(enriched.totalComments()).isEqualTo(31L);
+        assertThat(enriched.estimatedRevenueUsd()).isEqualTo(142.85);
+        assertThat(enriched.revenueSynced()).isTrue();
 
         LiveYoutubeVideoResponse live = service.fetchLiveVideoSnippet("LvK_GMColPE", user.getId());
         assertThat(live.videoId()).isEqualTo("LvK_GMColPE");
+
+        var uploadedShort = service.uploadShortVideo(
+            user.getId(),
+            "Crisp Clutch Short",
+            "Clean parry!",
+            List.of("shorts", "gaming"),
+            "public",
+            new byte[] {10, 20, 30},
+            "video/mp4"
+        );
+        assertThat(uploadedShort.videoId()).isEqualTo("UPLOADED_SHORT_1");
+        assertThat(uploadedShort.shortsUrl()).isEqualTo("https://www.youtube.com/shorts/UPLOADED_SHORT_1");
         assertThat(service.listRevisions(user.getId())).isNotEmpty();
         assertThat(service.getStatus(user.getId()).connected()).isTrue();
 
