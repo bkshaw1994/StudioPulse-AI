@@ -19,6 +19,7 @@ import {
   TrendingUp,
 } from "lucide-react";
 import { CopyButton } from "@/components/CopyButton";
+import { HydrationSafeDateTime } from "@/components/HydrationSafeDateTime";
 import { api } from "@/lib/api";
 import {
   ChannelVideoDto,
@@ -800,7 +801,7 @@ export function YoutubePublishBetaPanel({
           <div className="rounded-xl border border-studio-emerald/40 bg-studio-emerald/10 p-4 space-y-2">
             <p className="text-xs font-semibold text-studio-emerald flex items-center gap-1.5">
               <CheckCircle2 className="h-4 w-4" />
-              Published live to YouTube at {new Date(publishedResult.updatedAt).toLocaleTimeString()}
+              Published live to YouTube at <HydrationSafeDateTime value={publishedResult.updatedAt} display="time" />
             </p>
             <div className="flex flex-wrap gap-2">
               <a
@@ -857,7 +858,7 @@ export function YoutubePublishBetaPanel({
                       {rev.actionType}
                     </span>
                     <span className="font-mono text-[11px] text-studio-muted break-all">
-                      {rev.videoId} &bull; {new Date(rev.createdAt).toLocaleString()}
+                      {rev.videoId} &bull; <HydrationSafeDateTime value={rev.createdAt} />
                     </span>
                   </div>
                   {rev.previousTitle && (

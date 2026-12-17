@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { StudioShell } from "@/components/StudioShell";
-import { StudioLoadingSkeleton } from "@/components/StudioLoadingSkeleton";
+import { StudioLoadingState } from "@/components/LoadingState";
 import { YoutubePublishBetaPanel } from "@/components/YoutubePublishBetaPanel";
 import { useStudioWorkspace } from "@/store/useStudioWorkspace";
 import { PublishingKitDto } from "@/types/api";
@@ -49,7 +49,7 @@ export default function YoutubePublishBetaPage() {
     : availableVideos[0] ?? null;
 
   if (loading) {
-    return <StudioLoadingSkeleton />;
+    return <StudioLoadingState />;
   }
 
   return (

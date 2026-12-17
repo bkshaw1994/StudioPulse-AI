@@ -4,7 +4,7 @@ import { useRouter } from "next/navigation";
 import { FormEvent, useCallback, useEffect, useState } from "react";
 import { CheckCircle2, KeyRound, Loader2, ShieldCheck, Trash2 } from "lucide-react";
 import { StudioShell } from "@/components/StudioShell";
-import { StudioLoadingSkeleton } from "@/components/StudioLoadingSkeleton";
+import { StudioLoadingState } from "@/components/LoadingState";
 import { api, getStoredToken } from "@/lib/api";
 import { ApiKeyStatusResponse, UserSummary } from "@/types/api";
 
@@ -67,7 +67,7 @@ export default function SettingsPage() {
   };
 
   if (loading) {
-    return <StudioLoadingSkeleton />;
+    return <StudioLoadingState />;
   }
 
   const quotaPct = status

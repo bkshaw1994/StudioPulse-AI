@@ -18,7 +18,7 @@ import {
   Users,
 } from "lucide-react";
 import { StudioShell } from "@/components/StudioShell";
-import { StudioLoadingSkeleton } from "@/components/StudioLoadingSkeleton";
+import { StudioLoadingState } from "@/components/LoadingState";
 import {
   computeCreatorRankSummary,
   type MilestoneStamp,
@@ -168,7 +168,7 @@ export default function ProfilePage() {
   }, [rankSummary.stamps]);
 
   if (loading) {
-    return <StudioLoadingSkeleton />;
+    return <StudioLoadingState />;
   }
 
   const activeTone = TONE_STYLES[rankSummary.currentRank?.tone ?? "muted"];

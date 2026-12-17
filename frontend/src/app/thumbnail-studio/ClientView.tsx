@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { StudioShell } from "@/components/StudioShell";
-import { StudioLoadingSkeleton } from "@/components/StudioLoadingSkeleton";
+import { StudioLoadingState } from "@/components/LoadingState";
 import { ThumbnailStudioPanel } from "@/components/ThumbnailStudioPanel";
 import { useStudioWorkspace } from "@/store/useStudioWorkspace";
 
@@ -25,7 +25,7 @@ export default function ThumbnailStudioPage() {
     : availableVideos[0] ?? null;
 
   if (loading) {
-    return <StudioLoadingSkeleton />;
+    return <StudioLoadingState />;
   }
 
   return (

@@ -21,10 +21,11 @@ import {
 import { ChannelAnalyticsDashboard } from "@/components/ChannelAnalyticsDashboard";
 import { ChannelAuditCard } from "@/components/ChannelAuditCard";
 import { StudioShell } from "@/components/StudioShell";
+import { HydrationSafeDateTime } from "@/components/HydrationSafeDateTime";
 import {
-  DataLoadingSkeleton,
-  StudioLoadingSkeleton,
-} from "@/components/StudioLoadingSkeleton";
+  DataLoadingState,
+  StudioLoadingState,
+} from "@/components/LoadingState";
 import { StudioOutputCards } from "@/components/StudioOutputCards";
 import { VersionDiffDrawer } from "@/components/VersionDiffDrawer";
 import { api, getStoredToken } from "@/lib/api";
@@ -381,7 +382,7 @@ export default function ProjectStudioPage() {
   };
 
   if (loading) {
-    return <StudioLoadingSkeleton />;
+    return <StudioLoadingState />;
   }
 
   return (
@@ -772,7 +773,7 @@ export default function ProjectStudioPage() {
                         )}
                       </div>
                       <p className="mt-0.5 truncate text-[11px] text-studio-muted">
-                        {new Date(run.createdAt).toLocaleString()} &bull; {run.totalTokens} tok
+                        <HydrationSafeDateTime value={run.createdAt} /> &bull; {run.totalTokens} tok
                       </p>
                     </button>
                     <button
@@ -850,7 +851,7 @@ export default function ProjectStudioPage() {
           )}
 
           {rightView === "analytics" && loadingSnapshot && !channelSnapshot && (
-            <DataLoadingSkeleton variant="cards" count={3} />
+            <DataLoadingState label="Loading channel analytics..." />
           )}
 
           {rightView === "analytics" && channelSnapshot && (

@@ -740,6 +740,7 @@ export const api = {
     customFocus?: string;
     tone?: string;
     model?: string;
+    videoContext?: Pick<ChannelVideoDto, "title" | "views" | "descriptionSnippet" | "shortVideo">;
   }) =>
     request<ThumbnailRecommendationResponse>("/api/thumbnails/recommend", {
       method: "POST",

@@ -11,7 +11,7 @@ import {
   Users,
 } from "lucide-react";
 import { StudioShell } from "@/components/StudioShell";
-import { StudioLoadingSkeleton } from "@/components/StudioLoadingSkeleton";
+import { StudioLoadingState } from "@/components/LoadingState";
 import { computeLiveStatsSummary } from "@/lib/liveStats";
 import { useStudioWorkspace } from "@/store/useStudioWorkspace";
 
@@ -56,7 +56,7 @@ export default function LiveStatsPage() {
   const summary = useMemo(() => computeLiveStatsSummary(snapshot), [snapshot]);
 
   if (loading) {
-    return <StudioLoadingSkeleton />;
+    return <StudioLoadingState />;
   }
 
   const blocks = [

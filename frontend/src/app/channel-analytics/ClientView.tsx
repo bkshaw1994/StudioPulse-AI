@@ -18,9 +18,9 @@ import { ChannelAnalyticsDashboard } from "@/components/ChannelAnalyticsDashboar
 import { ChannelAuditCard } from "@/components/ChannelAuditCard";
 import { StudioShell } from "@/components/StudioShell";
 import {
-  DataLoadingSkeleton,
-  StudioLoadingSkeleton,
-} from "@/components/StudioLoadingSkeleton";
+  DataLoadingState,
+  StudioLoadingState,
+} from "@/components/LoadingState";
 import { api } from "@/lib/api";
 import { computeFormatMetrics, getTitleLimitForVideo } from "@/lib/formatMetrics";
 import { useAppDispatch } from "@/store/hooks";
@@ -193,7 +193,7 @@ export default function ChannelAnalyticsPage() {
   }, [snapshot]);
 
   if (loading) {
-    return <StudioLoadingSkeleton />;
+    return <StudioLoadingState />;
   }
 
   return (
@@ -306,7 +306,7 @@ export default function ChannelAnalyticsPage() {
             {activeTab === "overview" && (
               <>
                 {loadingSnapshot && !snapshot ? (
-                  <DataLoadingSkeleton variant="cards" count={3} />
+                  <DataLoadingState label="Loading channel analytics..." />
                 ) : snapshot ? (
                   <ChannelAnalyticsDashboard
                     snapshot={snapshot}

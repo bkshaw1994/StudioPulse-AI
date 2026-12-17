@@ -31,9 +31,9 @@ import { CopyButton } from "@/components/CopyButton";
 import { PaginationBar } from "@/components/PaginationBar";
 import { StudioShell } from "@/components/StudioShell";
 import {
-  DataLoadingSkeleton,
-  StudioLoadingSkeleton,
-} from "@/components/StudioLoadingSkeleton";
+  DataLoadingState,
+  StudioLoadingState,
+} from "@/components/LoadingState";
 import { api } from "@/lib/api";
 import { formatVideoDuration } from "@/lib/formatMetrics";
 import { paginateItems } from "@/lib/pagination";
@@ -544,7 +544,7 @@ export default function ShortsQueuePage() {
   );
 
   if (loading) {
-    return <StudioLoadingSkeleton />;
+    return <StudioLoadingState />;
   }
 
   return (
@@ -739,7 +739,7 @@ export default function ShortsQueuePage() {
               </div>
 
               {loadingQueue ? (
-                <DataLoadingSkeleton count={3} />
+                <DataLoadingState label="Loading your Shorts queue..." />
               ) : filteredQueue.length === 0 ? (
                 <div className="rounded-xl border border-dashed border-studio-border bg-studio-bg p-8 text-center text-xs text-studio-muted">
                   No Shorts in this filter yet. Pick any Long Video below to generate a crisp future Short!
@@ -1202,7 +1202,7 @@ export default function ShortsQueuePage() {
                       }`}
                     >
                       <Layers className="h-3 w-3" />
-                      Mix Short (Summary)
+                      Mix Highlights (1–1.5m)
                     </button>
                   </div>
 
@@ -1323,7 +1323,7 @@ export default function ShortsQueuePage() {
                             type="button"
                             disabled={creatingSingle || creatingMix}
                             onClick={() => void handleCreateForVideo(video, Boolean(existingMix), "MIX")}
-                            title="Summarize the full video by stitching 3-4 small parts into one clear Mix Short"
+                            title="Cut and stitch only the top highlight areas (1 to 1.5 mins total, skipping intro/filler) into one Mix Short"
                             className="inline-flex items-center gap-1.5 rounded-lg border border-studio-pulse/45 bg-studio-pulse/15 px-3 py-1.5 text-xs font-semibold text-studio-pulse hover:bg-studio-pulse/25 disabled:opacity-50"
                           >
                             {creatingMix ? (
@@ -1331,7 +1331,7 @@ export default function ShortsQueuePage() {
                             ) : (
                               <Layers className="h-3.5 w-3.5" />
                             )}
-                            {existingMix ? "Regenerate Mix Short" : "Mix Short (Summary)"}
+                            {existingMix ? "Regenerate Mix Short" : "Mix Highlights (1–1.5m)"}
                           </button>
                         </div>
                       </div>

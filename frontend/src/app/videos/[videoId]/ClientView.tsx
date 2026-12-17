@@ -20,7 +20,7 @@ import {
 } from "lucide-react";
 import { CopyButton } from "@/components/CopyButton";
 import { StudioShell } from "@/components/StudioShell";
-import { StudioLoadingSkeleton } from "@/components/StudioLoadingSkeleton";
+import { StudioLoadingState } from "@/components/LoadingState";
 import { StudioOutputCards } from "@/components/StudioOutputCards";
 import { ThumbnailStudioPanel } from "@/components/ThumbnailStudioPanel";
 import { YoutubePublishBetaPanel } from "@/components/YoutubePublishBetaPanel";
@@ -286,7 +286,7 @@ export default function VideoOptimizerPage() {
   };
 
   if (loading) {
-    return <StudioLoadingSkeleton />;
+    return <StudioLoadingState />;
   }
 
   return (

@@ -11,7 +11,7 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import { StudioShell } from "@/components/StudioShell";
-import { DataLoadingSkeleton } from "@/components/StudioLoadingSkeleton";
+import { DataLoadingState } from "@/components/LoadingState";
 import { api } from "@/lib/api";
 import { useStudioWorkspace } from "@/store/useStudioWorkspace";
 import type { YoutubeAutoReplySettingsResponse } from "@/types/api";
@@ -139,8 +139,7 @@ export default function CommentAutoReplyPage() {
 
         {loading ? (
           <div className="space-y-5">
-            <DataLoadingSkeleton variant="cards" count={3} />
-            <DataLoadingSkeleton count={2} />
+            <DataLoadingState label="Loading comment reply settings..." />
           </div>
         ) : (
           <>

@@ -29,8 +29,9 @@ import {
 import { OnboardingTutorialModal } from "@/components/OnboardingTutorialModal";
 import { PaginationBar } from "@/components/PaginationBar";
 import { StudioShell } from "@/components/StudioShell";
-import { StudioLoadingSkeleton } from "@/components/StudioLoadingSkeleton";
+import { StudioLoadingState } from "@/components/LoadingState";
 import { StudioOutputCards } from "@/components/StudioOutputCards";
+import { HydrationSafeDateTime } from "@/components/HydrationSafeDateTime";
 import { VersionDiffDrawer } from "@/components/VersionDiffDrawer";
 import { api } from "@/lib/api";
 import { computeFormatMetrics } from "@/lib/formatMetrics";
@@ -318,7 +319,7 @@ export default function ChannelDashboardPage() {
   };
 
   if (loading) {
-    return <StudioLoadingSkeleton />;
+    return <StudioLoadingState />;
   }
 
   // Onboarding: User hasn't connected their YouTube channel yet
@@ -853,7 +854,7 @@ export default function ChannelDashboardPage() {
                             )}
                           </div>
                           <p className="mt-0.5 truncate text-[11px] text-studio-muted">
-                            {new Date(run.createdAt).toLocaleString()} &bull; {run.totalTokens} tok
+                            <HydrationSafeDateTime value={run.createdAt} /> &bull; {run.totalTokens} tok
                           </p>
                         </button>
                         <button

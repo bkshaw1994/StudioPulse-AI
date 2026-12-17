@@ -3,7 +3,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { AlertCircle, History, Loader2, RefreshCw } from "lucide-react";
 import { StudioShell } from "@/components/StudioShell";
-import { DataLoadingSkeleton } from "@/components/StudioLoadingSkeleton";
+import { DataLoadingState } from "@/components/LoadingState";
+import { HydrationSafeDateTime } from "@/components/HydrationSafeDateTime";
 import { api } from "@/lib/api";
 import { useStudioWorkspace } from "@/store/useStudioWorkspace";
 import type { HistoryEventResponse } from "@/types/api";
@@ -35,15 +36,6 @@ const EVENT_LABELS: Record<string, string> = {
   "YOUTUBE:REVISION_ROLLED_BACK": "Restored a previous video version",
   "YOUTUBE:COMMENT_AUTO_REPLIED": "Automatically replied to a YouTube comment",
 };
-
-function formatEventDate(value: string): string {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return "Unknown date";
-  return new Intl.DateTimeFormat(undefined, {
-    dateStyle: "medium",
-    timeStyle: "short",
-  }).format(date);
-}
 
 function getEventLabel(event: HistoryEventResponse): string {
   return EVENT_LABELS[`${event.category}:${event.action}`] ?? "Completed an application action";
@@ -113,7 +105,7 @@ export default function HistoryPage() {
         )}
 
         {loading && events.length === 0 ? (
-          <DataLoadingSkeleton count={5} />
+          <DataLoadingState label="Loading recent activity..." />
         ) : events.length === 0 ? (
           <div className="rounded-2xl border border-dashed border-studio-border bg-studio-surface/60 p-12 text-center">
             <History className="mx-auto h-8 w-8 text-studio-muted/70" />
@@ -138,12 +130,10 @@ export default function HistoryPage() {
                       {getEventLabel(event)}
                     </p>
                   </div>
-                  <time
-                    dateTime={event.createdAt}
+                  <HydrationSafeDateTime
+                    value={event.createdAt}
                     className="shrink-0 text-[11px] text-studio-muted sm:pt-1"
-                  >
-                    {formatEventDate(event.createdAt)}
-                  </time>
+                  />
                 </div>
               </li>
             ))}
