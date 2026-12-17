@@ -60,7 +60,7 @@ public class AppProperties {
         private String apiKey;
         private String primaryModel = "gemini-4-hydrogen";
         private String fastModel = "gemini-3.5-flash-lite";
-        private int timeoutMs = 90_000;
+        private int timeoutMs = 180_000;
         private int maxInputChars = 60_000;
     }
 
