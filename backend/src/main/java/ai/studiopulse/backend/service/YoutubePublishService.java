@@ -123,7 +123,19 @@ public class YoutubePublishService {
 
     public record TransportResponse(int statusCode, String body) {}
     public record UploadedYoutubeVideoResult(String videoId, String shortsUrl, String studioUrl) {}
-    public record YoutubeComment(String id, String text, Instant publishedAt) {}
+    public record YoutubeComment(
+        String id,
+        String videoId,
+        String videoTitle,
+        String authorDisplayName,
+        String text,
+        Instant publishedAt,
+        boolean alreadyRepliedByOwner
+    ) {
+        public YoutubeComment(String id, String text, Instant publishedAt) {
+            this(id, "", "", "", text, publishedAt, false);
+        }
+    }
     public record ConnectedOauthChannel(String channelId, String channelTitle, String channelUrl) {}
 
     record StoredYoutubeOauth(
@@ -140,7 +152,13 @@ public class YoutubePublishService {
     private record LocalStateEntry(UUID userId, Instant expiresAt) {}
     private record VideoAnalyticsMetrics(double watchTimeMinutes, double avgViewDurationSeconds, long subscribersGained) {}
     private record RevenueMetrics(double estimatedRevenueUsd, boolean synced) {}
-    private record CommentThreadCandidate(String commentId, String videoId, Instant publishedAt, JsonNode topLevelComment) {}
+    private record CommentThreadCandidate(
+        String commentId,
+        String videoId,
+        Instant publishedAt,
+        JsonNode topLevelComment,
+        boolean alreadyRepliedByOwner
+    ) {}
 
     @Autowired
     public YoutubePublishService(
@@ -839,6 +857,26 @@ public class YoutubePublishService {
     }
 
     public List<YoutubeComment> fetchNewPublicComments(UUID userId, Instant after) {
+        Instant cutoff = after != null ? after : Instant.now();
+        return fetchPublicComments(userId, cutoff, 500, true).stream()
+            .sorted(Comparator.comparing(YoutubeComment::publishedAt))
+            .toList();
+    }
+
+    public List<YoutubeComment> fetchRecentPublicComments(UUID userId, int limit) {
+        int clampedLimit = Math.max(1, Math.min(limit, 50));
+        return fetchPublicComments(userId, null, clampedLimit * 3, false).stream()
+            .sorted(Comparator.comparing(YoutubeComment::publishedAt).reversed())
+            .limit(clampedLimit)
+            .toList();
+    }
+
+    private List<YoutubeComment> fetchPublicComments(
+        UUID userId,
+        Instant cutoff,
+        int maxCandidates,
+        boolean skipOwnerReplied
+    ) {
         User user = findUser(userId);
         StoredYoutubeOauth oauth = ensureValidAccessToken(user);
         String channelId = oauth.channelId();
@@ -852,16 +890,15 @@ public class YoutubePublishService {
                 "Could not identify the connected YouTube channel for comment monitoring."
             );
         }
-        Instant cutoff = after != null ? after : Instant.now();
 
         List<CommentThreadCandidate> candidates = new ArrayList<>();
         String pageToken = null;
-        boolean foundOlderComment = false;
+        boolean stopPaging = false;
         do {
             String pageParam = hasText(pageToken) ? "&pageToken=" + urlEncode(pageToken) : "";
             String url = YOUTUBE_COMMENT_THREADS_ENDPOINT
                 + "?allThreadsRelatedToChannelId=" + urlEncode(channelId)
-                + "&part=snippet&order=time&moderationStatus=published&maxResults=100&textFormat=plainText"
+                + "&part=snippet,replies&order=time&moderationStatus=published&maxResults=100&textFormat=plainText"
                 + pageParam;
             HttpRequest request = HttpRequest.newBuilder()
                 .uri(URI.create(url))
@@ -894,8 +931,8 @@ public class YoutubePublishService {
                         continue;
                     }
 
-                    if (publishedAt.isBefore(cutoff)) {
-                        foundOlderComment = true;
+                    if (cutoff != null && publishedAt.isBefore(cutoff)) {
+                        stopPaging = true;
                         continue;
                     }
                     if (!hasText(commentId)
@@ -904,12 +941,30 @@ public class YoutubePublishService {
                         || channelId.equals(authorChannelId)) {
                         continue;
                     }
-                    candidates.add(new CommentThreadCandidate(commentId, videoId, publishedAt, topLevelComment));
+
+                    boolean alreadyRepliedByOwner = hasOwnerReply(thread.path("replies").path("comments"), channelId);
+                    if (skipOwnerReplied && alreadyRepliedByOwner) {
+                        continue;
+                    }
+                    candidates.add(new CommentThreadCandidate(
+                        commentId,
+                        videoId,
+                        publishedAt,
+                        topLevelComment,
+                        alreadyRepliedByOwner
+                    ));
+                    if (maxCandidates > 0 && candidates.size() >= maxCandidates) {
+                        stopPaging = true;
+                        break;
+                    }
                 }
             }
 
+            if (cutoff == null && candidates.size() >= maxCandidates) {
+                stopPaging = true;
+            }
             pageToken = root.path("nextPageToken").asText(null);
-        } while (!foundOlderComment && hasText(pageToken));
+        } while (!stopPaging && hasText(pageToken));
 
         if (candidates.isEmpty()) {
             return List.of();
@@ -919,10 +974,11 @@ public class YoutubePublishService {
         candidates.forEach(candidate -> candidateVideoIds.add(candidate.videoId()));
         List<String> videoIds = new ArrayList<>(candidateVideoIds);
         Set<String> publicVideoIds = new HashSet<>();
+        Map<String, String> publicVideoTitles = new HashMap<>();
         for (int startIdx = 0; startIdx < videoIds.size(); startIdx += 50) {
             List<String> batch = videoIds.subList(startIdx, Math.min(startIdx + 50, videoIds.size()));
             HttpRequest request = HttpRequest.newBuilder()
-                .uri(URI.create(YOUTUBE_VIDEOS_ENDPOINT + "?part=status&id=" + urlEncode(String.join(",", batch))))
+                .uri(URI.create(YOUTUBE_VIDEOS_ENDPOINT + "?part=status,snippet&id=" + urlEncode(String.join(",", batch))))
                 .header("Authorization", "Bearer " + oauth.accessToken())
                 .timeout(Duration.ofSeconds(12))
                 .GET()
@@ -940,20 +996,43 @@ public class YoutubePublishService {
                 if (candidateVideoIds.contains(videoId)
                     && "public".equalsIgnoreCase(video.path("status").path("privacyStatus").asText(""))) {
                     publicVideoIds.add(videoId);
+                    String title = video.path("snippet").path("title").asText("").trim();
+                    if (hasText(title)) {
+                        publicVideoTitles.put(videoId, title);
+                    }
                 }
             }
         }
 
         return candidates.stream()
             .filter(candidate -> publicVideoIds.contains(candidate.videoId()))
-            .map(candidate -> new YoutubeComment(
-                candidate.commentId(),
-                candidate.topLevelComment().path("snippet").path("textOriginal").asText("").trim(),
-                candidate.publishedAt()
-            ))
+            .map(candidate -> {
+                JsonNode commentSnippet = candidate.topLevelComment().path("snippet");
+                return new YoutubeComment(
+                    candidate.commentId(),
+                    candidate.videoId(),
+                    publicVideoTitles.getOrDefault(candidate.videoId(), ""),
+                    commentSnippet.path("authorDisplayName").asText("").trim(),
+                    commentSnippet.path("textOriginal").asText("").trim(),
+                    candidate.publishedAt(),
+                    candidate.alreadyRepliedByOwner()
+                );
+            })
             .filter(comment -> hasText(comment.text()))
-            .sorted(Comparator.comparing(YoutubeComment::publishedAt))
             .toList();
+    }
+
+    private static boolean hasOwnerReply(JsonNode repliesNode, String channelId) {
+        if (repliesNode == null || !repliesNode.isArray() || !hasText(channelId)) {
+            return false;
+        }
+        for (JsonNode reply : repliesNode) {
+            String replyAuthorChannelId = reply.path("snippet").path("authorChannelId").path("value").asText("");
+            if (channelId.equals(replyAuthorChannelId)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     public void postYoutubeCommentReply(UUID userId, String commentId, String replyText) {

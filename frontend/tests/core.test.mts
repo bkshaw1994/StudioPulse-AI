@@ -366,6 +366,12 @@ test("api client exercises all workspace, AI, thumbnail, YouTube Publish, and SS
     await api.getAsyncJobStatus("job-1");
     await api.recommendThumbnails({ videoId: "4OB80xxHKO0", customFocus: "boss" });
     await api.generateThumbnailImage({ videoId: "4OB80xxHKO0", prompt: "glowing eye" });
+    await api.getYoutubeAutoReplySettings();
+    await api.saveYoutubeAutoReplySettings({ enabled: true, instructions: "Friendly" });
+    await api.listYoutubeAutoReplyComments();
+    await api.scanYoutubeAutoReplyNow();
+    await api.previewYoutubeAutoReply({ commentText: "Nice guide", videoTitle: "Boss Guide" });
+    await api.postYoutubeAutoReplyManual({ commentId: "c1", replyText: "Thanks!" });
 
     assert.ok(calledUrls.length >= 30);
   } finally {

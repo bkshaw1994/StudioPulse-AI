@@ -24,8 +24,11 @@ import type {
   UpdateYoutubeVideoResponse,
   UserSummary,
   VideoRevisionResponse,
+  YoutubeAutoReplyPreviewResponse,
+  YoutubeAutoReplyScanResultResponse,
   YoutubeAutoReplySettingsResponse,
   YoutubeConnectionStatusResponse,
+  YoutubeRecentCommentItem,
 } from "../types/api";
 
 const API_BASE_URL =
@@ -650,6 +653,32 @@ export const api = {
   saveYoutubeAutoReplySettings: (payload: { enabled: boolean; instructions: string }) =>
     request<YoutubeAutoReplySettingsResponse>("/api/youtube/auto-reply", {
       method: "PUT",
+      body: JSON.stringify(payload),
+    }),
+
+  listYoutubeAutoReplyComments: () =>
+    request<YoutubeRecentCommentItem[]>("/api/youtube/auto-reply/comments", {
+      method: "GET",
+    }),
+
+  scanYoutubeAutoReplyNow: () =>
+    request<YoutubeAutoReplyScanResultResponse>("/api/youtube/auto-reply/scan", {
+      method: "POST",
+    }),
+
+  previewYoutubeAutoReply: (payload: {
+    commentText: string;
+    videoTitle?: string;
+    instructions?: string;
+  }) =>
+    request<YoutubeAutoReplyPreviewResponse>("/api/youtube/auto-reply/preview", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
+  postYoutubeAutoReplyManual: (payload: { commentId: string; replyText: string }) =>
+    request<void>("/api/youtube/auto-reply/reply", {
+      method: "POST",
       body: JSON.stringify(payload),
     }),
 

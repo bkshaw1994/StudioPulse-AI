@@ -172,7 +172,8 @@ class YoutubePublishServiceTest {
             if (url.contains("/youtube/v3/commentThreads")) {
                 return new TransportResponse(200, """
                     {"items":[
-                      {"snippet":{"videoId":"LvK_GMColPE","canReply":true,"topLevelComment":{"id":"COMMENT_PUBLIC_01","snippet":{"publishedAt":"2026-12-12T10:00:00Z","authorChannelId":{"value":"UC_VIEWER"},"textOriginal":"Loved this video!"}}}},
+                      {"snippet":{"videoId":"LvK_GMColPE","canReply":true,"topLevelComment":{"id":"COMMENT_PUBLIC_01","snippet":{"publishedAt":"2026-12-12T10:00:00Z","authorDisplayName":"Alex Viewer","authorChannelId":{"value":"UC_VIEWER"},"textOriginal":"Loved this video!"}}}},
+                      {"snippet":{"videoId":"LvK_GMColPE","canReply":true,"topLevelComment":{"id":"COMMENT_OWNER_REPLIED_01","snippet":{"publishedAt":"2026-12-12T09:30:00Z","authorDisplayName":"Sam Fan","authorChannelId":{"value":"UC_VIEWER_2"},"textOriginal":"Great guide!"}}},"replies":{"comments":[{"id":"REP_1","snippet":{"authorChannelId":{"value":"UC_TEST_123"}}}]}},
                       {"snippet":{"videoId":"PRIVATE_VID01","canReply":true,"topLevelComment":{"id":"COMMENT_PRIVATE_01","snippet":{"publishedAt":"2026-12-12T09:00:00Z","authorChannelId":{"value":"UC_VIEWER"},"textOriginal":"Private video comment"}}}},
                       {"snippet":{"videoId":"LvK_GMColPE","canReply":true,"topLevelComment":{"id":"COMMENT_SELF_01","snippet":{"publishedAt":"2026-12-12T08:00:00Z","authorChannelId":{"value":"UC_TEST_123"},"textOriginal":"Creator's own comment"}}}},
                       {"snippet":{"videoId":"LvK_GMColPE","canReply":true,"topLevelComment":{"id":"COMMENT_OLD_01","snippet":{"publishedAt":"2026-12-10T08:00:00Z","authorChannelId":{"value":"UC_VIEWER"},"textOriginal":"Old comment"}}}}
@@ -184,13 +185,13 @@ class YoutubePublishServiceTest {
                 return new TransportResponse(200, "{\"id\":\"REPLY_ID_01\"}");
             }
             if (url.contains("youtube/v3/videos") && "GET".equals(method)) {
-                if (url.contains("part=status&id=")) {
+                if (url.contains("part=status") && url.contains("&id=")) {
                     requestedPrivacyCheck.set(url);
                     return new TransportResponse(200, """
                         {"items":[
-                          {"id":"LvK_GMColPE","status":{"privacyStatus":"public"}},
-                          {"id":"SHORT_12345","status":{"privacyStatus":"public"}},
-                          {"id":"SHORT_84SEC","status":{"privacyStatus":"public"}},
+                          {"id":"LvK_GMColPE","snippet":{"title":"Boss Guide 2026"},"status":{"privacyStatus":"public"}},
+                          {"id":"SHORT_12345","snippet":{"title":"Quick Clutch"},"status":{"privacyStatus":"public"}},
+                          {"id":"SHORT_84SEC","snippet":{"title":"Rockbreaker Takedown"},"status":{"privacyStatus":"public"}},
                           {"id":"STALE_PRIV001","status":{"privacyStatus":"private"}},
                           {"id":"STALE_UNLST01","status":{"privacyStatus":"unlisted"}},
                           {"id":"PRIVATE_VID01","status":{"privacyStatus":"private"}}
@@ -264,6 +265,13 @@ class YoutubePublishServiceTest {
             .containsExactly("COMMENT_PUBLIC_01");
         assertThat(comments).extracting(YoutubePublishService.YoutubeComment::text)
             .containsExactly("Loved this video!");
+        assertThat(comments).extracting(YoutubePublishService.YoutubeComment::videoTitle)
+            .containsExactly("Boss Guide 2026");
+        List<YoutubePublishService.YoutubeComment> recentComments =
+            service.fetchRecentPublicComments(user.getId(), 10);
+        assertThat(recentComments).extracting(YoutubePublishService.YoutubeComment::id)
+            .containsExactly("COMMENT_PUBLIC_01", "COMMENT_OWNER_REPLIED_01", "COMMENT_OLD_01");
+        assertThat(recentComments.get(1).alreadyRepliedByOwner()).isTrue();
         service.postYoutubeCommentReply(user.getId(), comments.getFirst().id(), "Thanks for watching!");
         assertThat(postedCommentReply.get()).isNotNull();
         assertThat(postedCommentReply.get().method()).isEqualTo("POST");

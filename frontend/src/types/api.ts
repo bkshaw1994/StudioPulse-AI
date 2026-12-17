@@ -274,6 +274,31 @@ export interface YoutubeAutoReplySettingsResponse {
   failedReplies: number;
 }
 
+export interface YoutubeAutoReplyScanResultResponse {
+  checkedComments: number;
+  repliedCount: number;
+  skippedCount: number;
+  failedCount: number;
+  lastCheckedAt: string | null;
+}
+
+export interface YoutubeRecentCommentItem {
+  commentId: string;
+  videoId: string;
+  videoTitle: string;
+  authorDisplayName: string;
+  text: string;
+  publishedAt: string;
+  alreadyRepliedByOwner: boolean;
+  attemptStatus: "NONE" | "REPLIED" | "SKIPPED" | "FAILED" | "PROCESSING";
+}
+
+export interface YoutubeAutoReplyPreviewResponse {
+  replyText: string;
+  skipped: boolean;
+  reason: string | null;
+}
+
 export interface OauthUrlResponse {
   authorizeUrl: string;
 }
