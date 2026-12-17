@@ -33,10 +33,10 @@ test("auto-refresh prefs normalize intervals, format countdowns, persist, and br
   assert.equal(normalizeAutoRefreshSeconds(99999), MAX_AUTO_REFRESH_SECONDS);
   assert.equal(normalizeAutoRefreshSeconds("120"), 120);
 
-  assert.equal(formatAutoRefreshCountdown(0), "0s");
-  assert.equal(formatAutoRefreshCountdown(29), "29s");
-  assert.equal(formatAutoRefreshCountdown(60), "1m 00s");
-  assert.equal(formatAutoRefreshCountdown(125), "2m 05s");
+  assert.equal(formatAutoRefreshCountdown(0), "00:00");
+  assert.equal(formatAutoRefreshCountdown(29), "00:29");
+  assert.equal(formatAutoRefreshCountdown(60), "01:00");
+  assert.equal(formatAutoRefreshCountdown(125), "02:05");
 
   const backing = new Map<string, string>();
   const storage = {

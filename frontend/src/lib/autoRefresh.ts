@@ -48,12 +48,9 @@ export function normalizeAutoRefreshSeconds(raw: unknown): number {
 
 export function formatAutoRefreshCountdown(totalSeconds: number): string {
   const safeSeconds = Math.max(0, Math.floor(Number.isFinite(totalSeconds) ? totalSeconds : 0));
-  if (safeSeconds < 60) {
-    return `${safeSeconds}s`;
-  }
   const mins = Math.floor(safeSeconds / 60);
   const secs = safeSeconds % 60;
-  return `${mins}m ${String(secs).padStart(2, "0")}s`;
+  return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
 }
 
 export function readAutoRefreshPrefs(storage?: Pick<Storage, "getItem"> | null): AutoRefreshPrefs {
