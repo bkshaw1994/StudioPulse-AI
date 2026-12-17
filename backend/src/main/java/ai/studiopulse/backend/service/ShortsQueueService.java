@@ -250,7 +250,8 @@ public class ShortsQueueService {
         entity.setProjectId(channel.id());
         entity.setSourceVideoId(videoId);
         entity.setSourceVideoTitle(truncate(videoDetails.title(), 240));
-        entity.setSourceVideoUrl("https://www.youtube.com/watch?v=" + videoId);
+        String sourceVideoUrl = "https://www.youtube.com/watch?v=" + videoId;
+        entity.setSourceVideoUrl(sourceVideoUrl);
         entity.setSourceThumbnailUrl(hasText(videoDetails.thumbnailUrl())
             ? videoDetails.thumbnailUrl()
             : "https://i.ytimg.com/vi/" + videoId + "/hqdefault.jpg");
@@ -265,7 +266,7 @@ public class ShortsQueueService {
             ensureNonBlank(draft.verticalCropNotes(), "9:16 center-subject punch-in with dynamic top caption zone"),
             260
         ));
-        entity.setShortsCaption(ensureShortsCaption(draft.shortsCaption(), videoDetails.title()));
+        entity.setShortsCaption(ensureShortsCaption(draft.shortsCaption(), videoDetails.title(), sourceVideoUrl));
         entity.setHashtagsCsv(joinHashtags(draft.hashtags()));
         entity.setCrispScore(Math.max(70, Math.min(100, draft.crispScore() > 0 ? draft.crispScore() : 91)));
         entity.setScriptBeats(ensureNonBlank(
@@ -373,7 +374,8 @@ public class ShortsQueueService {
             entity.setVerticalCropNotes(truncate(request.verticalCropNotes().trim(), 260));
         }
         if (hasText(request.shortsCaption())) {
-            entity.setShortsCaption(ensureShortsCaption(request.shortsCaption(), entity.getSourceVideoTitle()));
+            String sourceUrl = resolveSourceVideoUrl(entity.getSourceVideoUrl(), entity.getSourceVideoId());
+            entity.setShortsCaption(ensureShortsCaption(request.shortsCaption(), entity.getSourceVideoTitle(), sourceUrl));
         }
         if (request.hashtagsCsv() != null) {
             entity.setHashtagsCsv(truncate(request.hashtagsCsv().trim(), 400));
@@ -533,13 +535,17 @@ public class ShortsQueueService {
                 ? Arrays.stream(entity.getHashtagsCsv().split(",")).map(String::trim).filter(s -> !s.isBlank()).toList()
                 : List.of("shorts");
 
+            String sourceUrl = resolveSourceVideoUrl(entity.getSourceVideoUrl(), entity.getSourceVideoId());
+            String publishDescription = ensureShortsCaption(entity.getShortsCaption(), entity.getShortTitle(), sourceUrl);
+            entity.setShortsCaption(publishDescription);
+
             updatePostProgress(shortId, "UPLOADING", 0);
             UploadedYoutubeVideoResult uploaded;
             try {
                 uploaded = youtubePublishService.uploadShortVideo(
                     userId,
                     entity.getShortTitle(),
-                    entity.getShortsCaption(),
+                    publishDescription,
                     hashtags,
                     privacyStatus,
                     clipBytes,
@@ -1195,12 +1201,43 @@ public class ShortsQueueService {
         return String.join(" ", Arrays.copyOfRange(words, 0, maxWords));
     }
 
-    private static String ensureShortsCaption(String caption, String fallbackTitle) {
+    private static String resolveSourceVideoUrl(String existingUrl, String sourceVideoId) {
+        if (hasText(existingUrl)) {
+            return existingUrl.trim();
+        }
+        return hasText(sourceVideoId) ? "https://www.youtube.com/watch?v=" + sourceVideoId.trim() : "";
+    }
+
+    private static String ensureShortsCaption(String caption, String fallbackTitle, String sourceVideoUrl) {
         String base = hasText(caption)
             ? caption.trim()
-            : clampTitle50(fallbackTitle, "Crisp Highlight") + " #shorts";
+            : clampTitle50(fallbackTitle, "Crisp Highlight");
+
+        if (hasText(sourceVideoUrl)) {
+            String trimmedUrl = sourceVideoUrl.trim();
+            String vid = "";
+            int vIdx = trimmedUrl.indexOf("v=");
+            if (vIdx >= 0) {
+                vid = trimmedUrl.substring(vIdx + 2);
+            }
+            boolean alreadyIncludesUrl = base.contains(trimmedUrl)
+                || (hasText(vid) && (base.contains("youtu.be/" + vid) || base.contains("watch?v=" + vid)));
+            if (!alreadyIncludesUrl) {
+                String lower = base.toLowerCase(Locale.ROOT);
+                int shortTagIdx = lower.lastIndexOf("#short");
+                if (shortTagIdx >= 0 && lower.indexOf(' ', shortTagIdx) < 0) {
+                    String beforeTag = base.substring(0, shortTagIdx).trim();
+                    String tagSuffix = base.substring(shortTagIdx).trim();
+                    base = (beforeTag.isEmpty() ? "" : beforeTag + "\n\n")
+                        + "Watch full video: " + trimmedUrl + "\n" + tagSuffix;
+                } else {
+                    base = base + "\n\nWatch full video: " + trimmedUrl;
+                }
+            }
+        }
+
         if (!base.toLowerCase(Locale.ROOT).contains("#short")) {
-            base = base + " #shorts";
+            base = base + "\n#shorts";
         }
         return base;
     }

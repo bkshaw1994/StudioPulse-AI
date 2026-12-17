@@ -398,13 +398,26 @@ class ShortsQueueServiceTest {
         assertThat(postedManual.status()).isEqualTo("POSTED");
         assertThat(postedManual.publishedYoutubeVideoId()).isNull();
 
-        // 2. Direct MP4 upload marks POSTED and saves live YouTube Shorts URL
+        // 2. Direct MP4 upload marks POSTED and saves live YouTube Shorts URL (with source long video URL in description)
         MockMultipartFile mp4 = new MockMultipartFile("videoFile", "short.mp4", "video/mp4", new byte[] {0, 0, 0, 24, 'f', 't', 'y', 'p', 'i', 's', 'o', 'm'});
         QueuedShortResponse postedDirect = controller.postQueuedShortNow(queued.id(), mp4, false, "unlisted", principal).getBody();
         assertThat(postedDirect).isNotNull();
         assertThat(postedDirect.status()).isEqualTo("POSTED");
         assertThat(postedDirect.publishedYoutubeVideoId()).isEqualTo("NEW_SHORT_99");
         assertThat(postedDirect.publishedYoutubeUrl()).isEqualTo("https://www.youtube.com/shorts/NEW_SHORT_99");
+        assertThat(postedDirect.shortsCaption())
+            .contains("https://www.youtube.com/watch?v=LongVid12345")
+            .contains("#shorts");
+        Mockito.verify(publishService).uploadShortVideo(
+            Mockito.eq(userId),
+            any(String.class),
+            Mockito.argThat(desc -> desc.contains("https://www.youtube.com/watch?v=LongVid12345") && desc.contains("#shorts")),
+            any(),
+            Mockito.eq("unlisted"),
+            any(byte[].class),
+            any(String.class),
+            any(IntConsumer.class)
+        );
         assertThat(service.getPostProgress(queued.id(), userId).status()).isEqualTo("COMPLETE");
         assertThat(service.getPostProgress(queued.id(), userId).percent()).isEqualTo(100);
     }
