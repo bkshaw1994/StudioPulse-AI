@@ -34,7 +34,7 @@ fi
 
 if ! java -version >/dev/null 2>&1; then
   if [ -x /usr/libexec/java_home ]; then
-    detected_java_home="$(/usr/libexec/java_home -v 21 2>/dev/null || true)"
+    detected_java_home="$(/usr/libexec/java_home -v 25 2>/dev/null || true)"
     if [ -n "$detected_java_home" ]; then
       JAVA_HOME="$detected_java_home"
       export JAVA_HOME
@@ -54,12 +54,12 @@ if ! java -version >/dev/null 2>&1; then
 fi
 
 if ! java -version >/dev/null 2>&1; then
-  fail "Java 21 is required. Install a JDK 21 or configure JAVA_HOME."
+  fail "Java 25 is required. Install a JDK 25 or configure JAVA_HOME."
 fi
 
 JAVA_MAJOR="$(java -version 2>&1 | sed -n '1s/.*version "\([0-9][0-9]*\).*/\1/p')"
-if [ -z "$JAVA_MAJOR" ] || [ "$JAVA_MAJOR" -lt 21 ]; then
-  fail "Java 21 or newer is required."
+if [ -z "$JAVA_MAJOR" ] || [ "$JAVA_MAJOR" -lt 25 ]; then
+  fail "Java 25 or newer is required."
 fi
 
 if ! command -v node >/dev/null 2>&1 || ! command -v npm >/dev/null 2>&1; then

@@ -28,6 +28,7 @@ import {
 import { StudioOutputCards } from "@/components/StudioOutputCards";
 import { VersionDiffDrawer } from "@/components/VersionDiffDrawer";
 import { api, getStoredToken } from "@/lib/api";
+import { formatDateTime } from "@/lib/dateTime";
 import {
   AiStatusResponse,
   ChannelSnapshotDto,
@@ -772,7 +773,7 @@ export default function ProjectStudioPage() {
                         )}
                       </div>
                       <p className="mt-0.5 truncate text-[11px] text-studio-muted">
-                        {new Date(run.createdAt).toLocaleString()} &bull; {run.totalTokens} tok
+                        {formatDateTime(run.createdAt)} &bull; {run.totalTokens} tok
                       </p>
                     </button>
                     <button

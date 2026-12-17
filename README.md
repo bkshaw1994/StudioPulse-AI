@@ -1,6 +1,6 @@
 # StudioPulse AI v2
 
-Production-ready multimodal Creator Packaging & SEO Workspace built in a monorepo (`/backend` + `/frontend`) with **Java 21 (Virtual Threads) + Spring Boot 3.4**, **PostgreSQL 16**, **Redis 7**, **Bucket4j**, the **official Google GenAI Java SDK (`com.google.genai:google-genai`)**, and **Next.js 15 (App Router, TypeScript, Tailwind CSS)**.
+Production-ready multimodal Creator Packaging & SEO Workspace built in a monorepo (`/backend` + `/frontend`) with **Java 25 (Virtual Threads) + Spring Boot 3.5**, **PostgreSQL 16**, **Redis 7**, **Bucket4j**, the **official Google GenAI Java SDK (`com.google.genai:google-genai`)**, and **Next.js 15 (App Router, TypeScript, Tailwind CSS)**.
 
 ---
 
@@ -39,7 +39,7 @@ Production-ready multimodal Creator Packaging & SEO Workspace built in a monorep
 
 ### One-command startup (macOS/Linux)
 
-Install Java 21, Node.js 20 or newer, and Docker Desktop (or have local PostgreSQL 16 and Redis 7 running). From the repository root, run:
+Install Java 25, Node.js 20 or newer, and Docker Desktop (or have local PostgreSQL 16 and Redis 7 running). From the repository root, run:
 
 ```bash
 ./run.sh
@@ -82,7 +82,7 @@ npm run dev
 
 ## Deploying to Vercel
 
-StudioPulse AI consists of two Vercel-deployable web apps (`frontend/` and `marketing/`) plus the stateful Java 21 backend (`backend/`):
+StudioPulse AI consists of two Vercel-deployable web apps (`frontend/` and `marketing/`) plus the stateful Java 25 backend (`backend/`):
 
 1. **Deploy the Next.js Studio App (`frontend/`) on Vercel:**
    - Import the repository in Vercel and set **Root Directory** to `frontend` (`frontend/vercel.json` is preconfigured for Next.js + Node 22).
@@ -96,7 +96,7 @@ StudioPulse AI consists of two Vercel-deployable web apps (`frontend/` and `mark
    - Update canonical URLs and `<meta name="studiopulse-app-url">` in `marketing/index.html` to point to your live Vercel URLs.
 
 3. **Host the Spring Boot Backend (`backend/Dockerfile`) & Data Services:**
-   - Deploy `backend/Dockerfile` (Java 21, `ffmpeg`, and `yt-dlp` included) on Render, Railway, Fly.io, or Cloud Run with PostgreSQL (or Supabase) and Redis.
+   - Deploy `backend/Dockerfile` (Java 25, `ffmpeg`, and `yt-dlp` included) on Render, Railway, Fly.io, or Cloud Run with PostgreSQL (or Supabase) and Redis.
    - Set these backend environment variables:
      - `CORS_ALLOWED_ORIGINS=https://your-app.vercel.app,https://*.vercel.app`
      - `FRONTEND_URL=https://your-app.vercel.app`
