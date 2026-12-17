@@ -65,6 +65,13 @@ public class User {
     @Column(name = "youtube_oauth_channel_title", length = 160)
     private String youtubeOauthChannelTitle;
 
+    @Column(name = "youtube_channel_url", length = 500)
+    private String youtubeChannelUrl;
+
+    @Column(name = "onboarding_completed", nullable = false)
+    @Builder.Default
+    private Boolean onboardingCompleted = false;
+
     @Column(name = "daily_free_runs_used", nullable = false)
     @Builder.Default
     private Integer dailyFreeRunsUsed = 0;
@@ -89,6 +96,9 @@ public class User {
         }
         if (this.dailyFreeRunsUsed == null) {
             this.dailyFreeRunsUsed = 0;
+        }
+        if (this.onboardingCompleted == null) {
+            this.onboardingCompleted = false;
         }
     }
 

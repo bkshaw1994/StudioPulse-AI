@@ -12,4 +12,6 @@ public interface VideoPublishRevisionRepository extends JpaRepository<VideoPubli
     List<VideoPublishRevision> findTop25ByUserIdOrderByCreatedAtDesc(UUID userId);
 
     Optional<VideoPublishRevision> findByIdAndUserId(UUID id, UUID userId);
+
+    void deleteAllByUserId(UUID userId);
 }

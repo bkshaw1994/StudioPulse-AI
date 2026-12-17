@@ -3,6 +3,8 @@ spring:
     name: studiopulse-backend
   config:
     import:
+      - optional:file:../frontend/.env.local[.properties]
+      - optional:file:frontend/.env.local[.properties]
       - optional:file:.env[.properties]
       - optional:file:backend/.env[.properties]
   threads:
@@ -31,8 +33,8 @@ spring:
         enabled: false
   servlet:
     multipart:
-      max-file-size: 25MB
-      max-request-size: 30MB
+      max-file-size: ${MULTIPART_MAX_FILE_SIZE:8MB}
+      max-request-size: ${MULTIPART_MAX_REQUEST_SIZE:8MB}
   jackson:
     serialization:
       write-dates-as-timestamps: false
@@ -79,6 +81,16 @@ app:
     client-secret: ${YOUTUBE_OAUTH_CLIENT_SECRET:}
     redirect-uri: ${YOUTUBE_OAUTH_REDIRECT_URI:http://localhost:8080/api/youtube/oauth/callback}
     frontend-url: ${FRONTEND_URL:http://localhost:3000}
+  security:
+    swagger-enabled: ${SWAGGER_ENABLED:true}
+    rate-limit-enabled: ${RATE_LIMIT_ENABLED:true}
+    user-rate-limit-per-minute: ${USER_RATE_LIMIT_PER_MINUTE:180}
+    ai-rate-limit-per-minute: ${AI_RATE_LIMIT_PER_MINUTE:45}
+    auth-rate-limit-per-minute: ${AUTH_RATE_LIMIT_PER_MINUTE:30}
+  supabase:
+    enabled: ${SUPABASE_SYNC_ENABLED:true}
+    url: ${SUPABASE_URL:}
+    secret-key: ${SUPABASE_SECRET_KEY:}
 
 springdoc:
   api-docs:

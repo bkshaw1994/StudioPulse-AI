@@ -22,8 +22,28 @@ public final class AuthDtos {
 
         @NotBlank(message = "Password is required")
         @Size(min = 8, max = 100, message = "Password must be between 8 and 100 characters")
-        String password
-    ) {}
+        String password,
+
+        @Size(max = 500, message = "YouTube channel URL must not exceed 500 characters")
+        String youtubeChannelUrl,
+
+        @Size(max = 4096, message = "Google OAuth token must not exceed 4096 characters")
+        String googleOauthToken,
+
+        @Size(max = 255, message = "Google OAuth Client ID must not exceed 255 characters")
+        String googleOauthClientId,
+
+        @Size(max = 255, message = "Google OAuth Client Secret must not exceed 255 characters")
+        String googleOauthClientSecret
+    ) {
+        public RegisterRequest(String fullName, String email, String password) {
+            this(fullName, email, password, null, null, null, null);
+        }
+
+        public RegisterRequest(String fullName, String email, String password, String youtubeChannelUrl) {
+            this(fullName, email, password, youtubeChannelUrl, null, null, null);
+        }
+    }
 
     public record LoginRequest(
         @NotBlank(message = "Email is required")
@@ -47,8 +67,14 @@ public final class AuthDtos {
         UUID id,
         String email,
         String fullName,
+        String youtubeChannelUrl,
+        boolean onboardingCompleted,
         Instant createdAt
-    ) {}
+    ) {
+        public UserSummary(UUID id, String email, String fullName, Instant createdAt) {
+            this(id, email, fullName, null, false, createdAt);
+        }
+    }
 
     public record AuthResponse(
         String token,

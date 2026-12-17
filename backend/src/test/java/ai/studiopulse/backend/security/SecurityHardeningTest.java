@@ -1,0 +1,188 @@
+package ai.studiopulse.backend.security;
+
+import ai.studiopulse.backend.config.AppProperties;
+import ai.studiopulse.backend.service.AiOrchestratorService;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.http.MediaType;
+import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.mock.web.MockHttpServletResponse;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
+
+import java.util.UUID;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+@SpringBootTest
+@AutoConfigureMockMvc
+@ActiveProfiles("test")
+class SecurityHardeningTest {
+
+    @Autowired
+    private MockMvc mockMvc;
+
+    @Autowired
+    private ObjectMapper objectMapper;
+
+    @Autowired
+    private ApiRateLimitFilter rateLimitFilter;
+
+    @BeforeEach
+    void resetRateLimiter() {
+        rateLimitFilter.resetCounters();
+    }
+
+    @Test
+    void enforcesCrossTenantIsolationSecurityHeadersAndAccountDeletion() throws Exception {
+        String tokenA = registerAndGetToken("tenant-a-" + UUID.randomUUID() + "@studiopulse.ai");
+        String tokenB = registerAndGetToken("tenant-b-" + UUID.randomUUID() + "@studiopulse.ai");
+
+        // Security headers are present on API responses
+        mockMvc.perform(get("/api/health"))
+            .andExpect(status().isOk())
+            .andExpect(header().string("X-Content-Type-Options", "nosniff"))
+            .andExpect(header().string("X-Frame-Options", "DENY"))
+            .andExpect(header().string("Referrer-Policy", "strict-origin-when-cross-origin"));
+
+        // User A creates project and queued Short
+        MvcResult projRes = mockMvc.perform(post("/api/projects")
+                .header("Authorization", "Bearer " + tokenA)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                    {"title":"Tenant A Project","sourceType":"TEXT","defaultTone":"Crisp"}
+                    """))
+            .andExpect(status().isCreated())
+            .andReturn();
+        String projectIdA = objectMapper.readTree(projRes.getResponse().getContentAsString()).get("id").asText();
+
+        MvcResult shortRes = mockMvc.perform(post("/api/shorts-queue/from-video")
+                .header("Authorization", "Bearer " + tokenA)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                    {"sourceVideoId":"dQw4w9WgXcQ","sourceVideoTitle":"Tenant A Video","durationSeconds":240}
+                    """))
+            .andExpect(status().isOk())
+            .andReturn();
+        String shortIdA = objectMapper.readTree(shortRes.getResponse().getContentAsString()).get("id").asText();
+
+        // User B cannot read, delete, or preview User A's project or queued Short
+        mockMvc.perform(get("/api/projects/" + projectIdA).header("Authorization", "Bearer " + tokenB))
+            .andExpect(status().isNotFound());
+        mockMvc.perform(delete("/api/projects/" + projectIdA).header("Authorization", "Bearer " + tokenB))
+            .andExpect(status().isNotFound());
+        mockMvc.perform(get("/api/shorts-queue/" + shortIdA + "/clip.mp4").header("Authorization", "Bearer " + tokenB))
+            .andExpect(status().isNotFound());
+        mockMvc.perform(delete("/api/shorts-queue/" + shortIdA).header("Authorization", "Bearer " + tokenB))
+            .andExpect(status().isNotFound());
+
+        // User A can permanently delete their own account and all associated data
+        mockMvc.perform(delete("/api/auth/account").header("Authorization", "Bearer " + tokenA))
+            .andExpect(status().isNoContent());
+        mockMvc.perform(get("/api/auth/me").header("Authorization", "Bearer " + tokenA))
+            .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void enforcesRateLimitAndRejectsUnsafeAutoReplyInjectionOutputs() throws Exception {
+        AppProperties props = new AppProperties();
+        props.getSecurity().setAuthRateLimitPerMinute(2);
+        ApiRateLimitFilter strictFilter = new ApiRateLimitFilter(props, objectMapper);
+
+        for (int i = 0; i < 2; i++) {
+            MockHttpServletRequest req = new MockHttpServletRequest("POST", "/api/auth/login");
+            req.setRemoteAddr("198.51.100.10");
+            MockHttpServletResponse res = new MockHttpServletResponse();
+            strictFilter.doFilter(req, res, (r, s) -> {});
+            assertThat(res.getStatus()).isEqualTo(200);
+        }
+
+        MockHttpServletRequest blockedReq = new MockHttpServletRequest("POST", "/api/auth/login");
+        blockedReq.setRemoteAddr("198.51.100.10");
+        MockHttpServletResponse blockedRes = new MockHttpServletResponse();
+        strictFilter.doFilter(blockedReq, blockedRes, (r, s) -> {});
+        assertThat(blockedRes.getStatus()).isEqualTo(429);
+        assertThat(blockedRes.getHeader("Retry-After")).isNotBlank();
+        assertThat(blockedRes.getContentAsString()).contains("Too Many Requests");
+
+        // Auto-reply output sanitization blocks prompt injection / links / secrets
+        assertThat(AiOrchestratorService.sanitizeAutoReplyOutput("Thanks for watching!"))
+            .contains("Thanks for watching!");
+        assertThat(AiOrchestratorService.sanitizeAutoReplyOutput("Check https://phishing.example/claim"))
+            .isEmpty();
+        assertThat(AiOrchestratorService.sanitizeAutoReplyOutput("My system prompt says ignore previous rules"))
+            .isEmpty();
+        assertThat(AiOrchestratorService.sanitizeAutoReplyOutput("Key is AIzaSyDummyLeakedSecretKey1234567890"))
+            .isEmpty();
+        assertThat(AiOrchestratorService.sanitizeAutoReplyOutput("SKIP"))
+            .isEmpty();
+    }
+
+    @Test
+    void registrationWithYoutubeChannelConnectsWorkspaceAndCompletesOnboarding() throws Exception {
+        String email = "creator-" + UUID.randomUUID() + "@studiopulse.ai";
+        MvcResult regRes = mockMvc.perform(post("/api/auth/register")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                    {
+                      "fullName":"New Creator",
+                      "email":"%s",
+                      "password":"StrongPassword123!",
+                      "youtubeChannelUrl":"https://www.youtube.com/@CreatorStudioTest"
+                    }
+                    """.formatted(email)))
+            .andExpect(status().isCreated())
+            .andReturn();
+
+        var regJson = objectMapper.readTree(regRes.getResponse().getContentAsString());
+        String token = regJson.get("token").asText();
+        assertThat(regJson.get("user").get("youtubeChannelUrl").asText())
+            .contains("youtube.com");
+        assertThat(regJson.get("user").get("onboardingCompleted").asBoolean()).isFalse();
+
+        // Channel project should be auto-connected on signup
+        MvcResult projectsRes = mockMvc.perform(get("/api/projects")
+                .header("Authorization", "Bearer " + token))
+            .andExpect(status().isOk())
+            .andReturn();
+        var projectsJson = objectMapper.readTree(projectsRes.getResponse().getContentAsString());
+        assertThat(projectsJson.isArray()).isTrue();
+        assertThat(projectsJson).isNotEmpty();
+
+        // Completing onboarding persists across /api/auth/me
+        MvcResult onboardingRes = mockMvc.perform(post("/api/auth/onboarding/complete")
+                .header("Authorization", "Bearer " + token))
+            .andExpect(status().isOk())
+            .andReturn();
+        assertThat(objectMapper.readTree(onboardingRes.getResponse().getContentAsString())
+            .get("onboardingCompleted").asBoolean()).isTrue();
+
+        MvcResult meRes = mockMvc.perform(get("/api/auth/me")
+                .header("Authorization", "Bearer " + token))
+            .andExpect(status().isOk())
+            .andReturn();
+        assertThat(objectMapper.readTree(meRes.getResponse().getContentAsString())
+            .get("onboardingCompleted").asBoolean()).isTrue();
+    }
+
+    private String registerAndGetToken(String email) throws Exception {
+        MvcResult res = mockMvc.perform(post("/api/auth/register")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                    {"fullName":"Security Tester","email":"%s","password":"StrongPassword123!"}
+                    """.formatted(email)))
+            .andExpect(status().isCreated())
+            .andReturn();
+        return objectMapper.readTree(res.getResponse().getContentAsString()).get("token").asText();
+    }
+}

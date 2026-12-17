@@ -1,7 +1,6 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
@@ -16,6 +15,7 @@ import {
   Image as ImageIcon,
   Loader2,
   RefreshCw,
+  Scissors,
   Search,
   Sparkles,
   Target,
@@ -24,129 +24,178 @@ import {
   Tv,
   Wand2,
 } from "lucide-react";
+import { PaginationBar } from "@/components/PaginationBar";
 import { StudioShell } from "@/components/StudioShell";
-import { api, getStoredToken } from "@/lib/api";
+import { StudioLoadingSkeleton } from "@/components/StudioLoadingSkeleton";
+import { api } from "@/lib/api";
 import {
-  AiStatusResponse,
-  ChannelSnapshotDto,
-  ChannelVideoDto,
-  GenerationRunResponse,
-  ProjectResponse,
-  UserSummary,
-} from "@/types/api";
+  computeFormatMetrics,
+  formatAvgDeltaPct,
+  formatVideoDuration,
+  getTitleLimitForVideo,
+  hasLongSeoDescription,
+  hasShortHashtag,
+  videoNeedsOptimization,
+  type FormatMetrics,
+} from "@/lib/formatMetrics";
+import { paginateItems } from "@/lib/pagination";
+import { useAppDispatch } from "@/store/hooks";
+import { useStudioWorkspace } from "@/store/useStudioWorkspace";
+import { refreshProjectRuns, upsertRun } from "@/store/workspaceSlice";
+import { ChannelVideoDto, GenerationRunResponse } from "@/types/api";
 
 type SortKey = "newest" | "most_viewed" | "least_viewed" | "most_engaged" | "highest_rate";
 type FilterMode = "all" | "needs_improvement" | "outperforming";
 type SectionView = "both" | "long" | "short";
 
 export default function VideoAnalyticsPage() {
-  const router = useRouter();
+  const dispatch = useAppDispatch();
+  const {
+    user,
+    channel,
+    snapshot,
+    runs,
+    aiStatus,
+    loading,
+    loadingSnapshot: refreshing,
+    error: workspaceError,
+    forceRefreshSnapshot,
+  } = useStudioWorkspace();
 
-  const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
-  const [user, setUser] = useState<UserSummary | null>(null);
-  const [channel, setChannel] = useState<ProjectResponse | null>(null);
-  const [snapshot, setSnapshot] = useState<ChannelSnapshotDto | null>(null);
-  const [auditRun, setAuditRun] = useState<GenerationRunResponse | null>(null);
+  const latestAuditFromRuns = useMemo(
+    () => runs.find((r) => r.channelAudit != null) ?? null,
+    [runs]
+  );
+  const [generatedAuditRun, setGeneratedAuditRun] = useState<GenerationRunResponse | null>(null);
+  const auditRun = generatedAuditRun ?? latestAuditFromRuns;
+
   const [runningReachPlan, setRunningReachPlan] = useState(false);
-  const [aiStatus, setAiStatus] = useState<AiStatusResponse | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [creatingShortId, setCreatingShortId] = useState<string | null>(null);
+  const [queuedVideoIds, setQueuedVideoIds] = useState<Record<string, boolean>>({});
+  const [shortQueueMessage, setShortQueueMessage] = useState<string | null>(null);
+  const [localError, setLocalError] = useState<string | null>(null);
+  const error = localError ?? workspaceError;
 
   const [searchQuery, setSearchQuery] = useState("");
   const [sectionView, setSectionView] = useState<SectionView>("both");
   const [filterMode, setFilterMode] = useState<FilterMode>("all");
   const [sortBy, setSortBy] = useState<SortKey>("newest");
 
-  const refreshVideos = useCallback(async (projectId: string, url?: string) => {
-    setRefreshing(true);
-    setError(null);
+  const refreshVideos = useCallback(async () => {
+    setLocalError(null);
     try {
-      const fresh = await api.getChannelAnalytics(projectId, url);
-      setSnapshot(fresh);
+      await forceRefreshSnapshot();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to fetch video analytics");
-    } finally {
-      setRefreshing(false);
+      setLocalError(err instanceof Error ? err.message : "Failed to fetch video analytics");
     }
-  }, []);
+  }, [forceRefreshSnapshot]);
 
   useEffect(() => {
-    if (!getStoredToken()) {
-      router.replace("/login");
-      return;
-    }
-
-    const load = async () => {
-      const [me, myChannel, ai] = await Promise.all([
-        api.me(),
-        api.getMyChannel(),
-        api.getAiStatus(),
-      ]);
-      setUser(me);
-      setChannel(myChannel);
-      setAiStatus(ai);
-
-      if (myChannel) {
-        const runs = await api.listProjectRuns(myChannel.id);
-        const latestAudit = runs.find((r) => r.channelAudit != null) ?? null;
-        setAuditRun(latestAudit);
-
-        const snapRun = runs.find((r) => r.channelSnapshot != null);
-        if (snapRun?.channelSnapshot) {
-          setSnapshot(snapRun.channelSnapshot);
-          if (myChannel.youtubeUrl) {
-            void refreshVideos(myChannel.id, myChannel.youtubeUrl);
-          }
-        } else if (myChannel.youtubeUrl) {
-          await refreshVideos(myChannel.id, myChannel.youtubeUrl);
+    if (!user) return;
+    api
+      .listQueuedShorts()
+      .then((items) => {
+        const next: Record<string, boolean> = {};
+        for (const item of items) {
+          next[item.sourceVideoId] = true;
         }
-      }
-    };
+        setQueuedVideoIds(next);
+      })
+      .catch(() => {
+        // ignore background fetch error
+      });
+  }, [user]);
 
-    load()
-      .catch((err) => setError(err instanceof Error ? err.message : "Failed to load Video Analytics"))
-      .finally(() => setLoading(false));
-  }, [router, refreshVideos]);
+  const handleCreateFutureShort = useCallback(
+    async (video: ChannelVideoDto) => {
+      setLocalError(null);
+      setShortQueueMessage(null);
+      setCreatingShortId(video.videoId);
+      try {
+        const created = await api.createShortFromLongVideo({
+          sourceVideoId: video.videoId,
+          sourceVideoTitle: video.title,
+          sourceThumbnailUrl: video.thumbnailUrl,
+          sourceDurationSeconds: video.durationSeconds ?? 0,
+          tone: channel?.defaultTone,
+          autoCreated: false,
+          regenerate: Boolean(queuedVideoIds[video.videoId]),
+        });
+        setQueuedVideoIds((prev) => ({ ...prev, [video.videoId]: true }));
+        setShortQueueMessage(
+          `Future Short ready: "${created.shortTitle}" (${created.clipTimeRange})`
+        );
+      } catch (err) {
+        setLocalError(err instanceof Error ? err.message : "Failed to create future Short");
+      } finally {
+        setCreatingShortId(null);
+      }
+    },
+    [channel?.defaultTone, queuedVideoIds]
+  );
 
   const videos = useMemo(() => snapshot?.videos ?? [], [snapshot]);
-  const avgViews = Math.max(1, snapshot?.averageViews ?? 1);
+  const rawLongVideos = useMemo(() => videos.filter((v) => !v.shortVideo), [videos]);
+  const rawShortVideos = useMemo(() => videos.filter((v) => v.shortVideo), [videos]);
+
+  const longMetrics = useMemo(
+    () => computeFormatMetrics(rawLongVideos, "long"),
+    [rawLongVideos]
+  );
+  const shortMetrics = useMemo(
+    () => computeFormatMetrics(rawShortVideos, "short"),
+    [rawShortVideos]
+  );
+
+  const scopedVideos = useMemo(() => {
+    if (sectionView === "long") return rawLongVideos;
+    if (sectionView === "short") return rawShortVideos;
+    return videos;
+  }, [sectionView, rawLongVideos, rawShortVideos, videos]);
+
+  const activeFormatMetrics = useMemo(() => {
+    if (sectionView === "long") return longMetrics;
+    if (sectionView === "short") return shortMetrics;
+    return null;
+  }, [sectionView, longMetrics, shortMetrics]);
 
   const stats = useMemo(() => {
-    if (videos.length === 0) {
+    if (activeFormatMetrics) {
       return {
-        outperformingCount: 0,
-        needsWorkCount: 0,
-        avgEngagementPct: 0,
-        truncatedTitles: 0,
-        topPerformer: null as (typeof videos)[0] | null,
-        lowestPerformer: null as (typeof videos)[0] | null,
+        outperformingCount: activeFormatMetrics.outperformingCount,
+        needsWorkCount: activeFormatMetrics.needsOptimizationCount,
+        avgEngagementPct: activeFormatMetrics.avgEngagementPct,
+        truncatedTitles: activeFormatMetrics.truncatedTitlesCount,
+        topPerformer: activeFormatMetrics.topPerformer,
+        lowestPerformer: activeFormatMetrics.lowestPerformer,
       };
     }
 
-    const outperforming = videos.filter((v) => v.views >= avgViews);
-    const needsWork = videos.filter((v) => v.views < avgViews || v.titleLength > 60);
     const totalRatings = videos.reduce((acc, v) => acc + v.ratingCount, 0);
     const totalViews = videos.reduce((acc, v) => acc + v.views, 0);
-    const avgEng = totalViews > 0 ? (totalRatings / totalViews) * 100 : 0;
-    const truncated = videos.filter((v) => v.titleLength > 60).length;
-
+    const avgEng = totalViews > 0 ? Math.round((totalRatings / totalViews) * 10000) / 100 : 0;
     const sortedByViews = [...videos].sort((a, b) => b.views - a.views);
+
     return {
-      outperformingCount: outperforming.length,
-      needsWorkCount: needsWork.length,
-      avgEngagementPct: Math.round(avgEng * 100) / 100,
-      truncatedTitles: truncated,
+      outperformingCount: longMetrics.outperformingCount + shortMetrics.outperformingCount,
+      needsWorkCount: longMetrics.needsOptimizationCount + shortMetrics.needsOptimizationCount,
+      avgEngagementPct: avgEng,
+      truncatedTitles: longMetrics.truncatedTitlesCount + shortMetrics.truncatedTitlesCount,
       topPerformer: sortedByViews[0] ?? null,
       lowestPerformer: sortedByViews[sortedByViews.length - 1] ?? null,
     };
-  }, [videos, avgViews]);
+  }, [activeFormatMetrics, videos, longMetrics, shortMetrics]);
 
   const filterAndSortVideos = useCallback(
-    (source: ChannelVideoDto[]) => {
+    (source: ChannelVideoDto[], formatAvgViews: number) => {
       const q = searchQuery.trim().toLowerCase();
       const list = source.filter((v) => {
-        if (filterMode === "outperforming" && v.views < avgViews) return false;
-        if (filterMode === "needs_improvement" && v.views >= avgViews && v.titleLength <= 60) return false;
+        if (filterMode === "outperforming" && (formatAvgViews <= 0 || v.views < formatAvgViews)) {
+          return false;
+        }
+        if (filterMode === "needs_improvement" && !videoNeedsOptimization(v, formatAvgViews)) {
+          return false;
+        }
         if (q && !v.title.toLowerCase().includes(q)) return false;
         return true;
       });
@@ -170,29 +219,26 @@ export default function VideoAnalyticsPage() {
         }
       });
     },
-    [searchQuery, filterMode, sortBy, avgViews]
+    [searchQuery, filterMode, sortBy]
   );
-
-  const rawLongVideos = useMemo(() => videos.filter((v) => !v.shortVideo), [videos]);
-  const rawShortVideos = useMemo(() => videos.filter((v) => v.shortVideo), [videos]);
 
   const longVideos = useMemo(
-    () => filterAndSortVideos(rawLongVideos),
-    [filterAndSortVideos, rawLongVideos]
+    () => filterAndSortVideos(rawLongVideos, longMetrics.avgViews),
+    [filterAndSortVideos, rawLongVideos, longMetrics.avgViews]
   );
   const shortVideos = useMemo(
-    () => filterAndSortVideos(rawShortVideos),
-    [filterAndSortVideos, rawShortVideos]
+    () => filterAndSortVideos(rawShortVideos, shortMetrics.avgViews),
+    [filterAndSortVideos, rawShortVideos, shortMetrics.avgViews]
   );
 
   const maxRatings = useMemo(
-    () => Math.max(1, ...videos.map((v) => v.ratingCount)),
-    [videos]
+    () => Math.max(1, ...scopedVideos.map((v) => v.ratingCount)),
+    [scopedVideos]
   );
 
   const handleGenerateReachPlan = async () => {
     if (!channel) return;
-    setError(null);
+    setLocalError(null);
     setRunningReachPlan(true);
     try {
       await api.streamGenerate(
@@ -206,14 +252,15 @@ export default function VideoAnalyticsPage() {
         {
           onStage: () => {},
           onDone: (run) => {
-            setAuditRun(run);
-            if (run.channelSnapshot) setSnapshot(run.channelSnapshot);
+            setGeneratedAuditRun(run);
+            dispatch(upsertRun(run));
+            void dispatch(refreshProjectRuns(channel.id));
           },
-          onError: (msg) => setError(msg),
+          onError: (msg) => setLocalError(msg),
         }
       );
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to generate content reach plan");
+      setLocalError(err instanceof Error ? err.message : "Failed to generate content reach plan");
     } finally {
       setRunningReachPlan(false);
     }
@@ -222,6 +269,7 @@ export default function VideoAnalyticsPage() {
   const contentReachImprovements = useMemo(() => {
     if (videos.length === 0) return [];
     const items: Array<{
+      formatTag: "LONG-FORM" | "SHORTS" | "CROSS-FORMAT";
       title: string;
       status: "high" | "medium" | "good";
       metric: string;
@@ -230,98 +278,149 @@ export default function VideoAnalyticsPage() {
       ctaLabel?: string;
     }> = [];
 
-    const avgRate = stats.avgEngagementPct;
-    const hiddenGems = videos.filter((v) => {
-      const rate = v.views > 0 ? (v.ratingCount / v.views) * 100 : 0;
-      return rate >= avgRate && v.views < avgViews;
-    });
-    if (hiddenGems.length > 0) {
-      const bestGem = [...hiddenGems].sort((a, b) => b.ratingCount - a.ratingCount)[0];
-      items.push({
-        title: "High-Engagement Videos Held Back by Packaging",
-        status: "high",
-        metric: `${hiddenGems.length} video(s) beat your avg engagement (${avgRate}%) but sit below ${Math.round(avgViews).toLocaleString()} views`,
-        howToImproveReach:
-          "Viewers who click these videos enjoy them — repackage their thumbnail + shorten the title to win more Browse & Suggested impressions.",
-        targetVideoId: bestGem.videoId,
-        ctaLabel: "Upgrade Packaging & Thumbnail",
+    if (sectionView !== "short" && rawLongVideos.length > 0) {
+      const hiddenLongGems = rawLongVideos.filter((v) => {
+        const rate = v.views > 0 ? (v.ratingCount / v.views) * 100 : 0;
+        return rate >= longMetrics.avgEngagementPct && v.views < longMetrics.avgViews;
       });
+      if (hiddenLongGems.length > 0) {
+        const bestGem = [...hiddenLongGems].sort((a, b) => b.ratingCount - a.ratingCount)[0];
+        items.push({
+          formatTag: "LONG-FORM",
+          title: "Long Videos Held Back by 16:9 Packaging",
+          status: "high",
+          metric: `${hiddenLongGems.length} long video(s) beat Long avg engagement (${longMetrics.avgEngagementPct}%) but sit below ${Math.round(longMetrics.avgViews).toLocaleString()} Long avg views`,
+          howToImproveReach:
+            "Viewers enjoy these episodes once clicked — upgrade the 16:9 thumbnail contrast and tighten the title to win more Browse & Suggested impressions.",
+          targetVideoId: bestGem.videoId,
+          ctaLabel: "Upgrade Packaging & Thumbnail",
+        });
+      }
+
+      const longTruncated = rawLongVideos.filter((v) => v.titleLength > 60);
+      if (longTruncated.length > 0) {
+        items.push({
+          formatTag: "LONG-FORM",
+          title: "Long-Form Mobile Titles Exceed 60 Chars",
+          status: longTruncated.length >= 3 ? "high" : "medium",
+          metric: `${longTruncated.length} of ${rawLongVideos.length} long videos exceed 60 chars`,
+          howToImproveReach:
+            "Keep the curiosity payoff inside the first 45–60 characters so Home & Suggested mobile feeds don't truncate your hook.",
+          targetVideoId: longTruncated[0].videoId,
+          ctaLabel: "Shorten Long Video Title",
+        });
+      } else {
+        items.push({
+          formatTag: "LONG-FORM",
+          title: "Long-Form Title Length Discipline",
+          status: "good",
+          metric: `100% of ${rawLongVideos.length} long videos <= 60 chars`,
+          howToImproveReach:
+            "Long titles fit cleanly on mobile; pair each with non-redundant 2–3 word 16:9 thumbnail text.",
+        });
+      }
+
+      const weakLongDesc = rawLongVideos.filter((v) => !hasLongSeoDescription(v));
+      if (weakLongDesc.length > 0) {
+        items.push({
+          formatTag: "LONG-FORM",
+          title: "Long-Form Search SEO Descriptions & Chapters Gap",
+          status: "medium",
+          metric: `${weakLongDesc.length} of ${rawLongVideos.length} long video(s) have short/missing descriptions (<60ch)`,
+          howToImproveReach:
+            "Add keyword-rich first 2 sentences and 00:00-validated YouTube Chapters so Google & YouTube Search index your long-form episodes.",
+          targetVideoId: weakLongDesc[0].videoId,
+          ctaLabel: "Generate SEO Description & Chapters",
+        });
+      }
     }
 
-    const longTitles = videos.filter((v) => v.titleLength > 60);
-    if (longTitles.length > 0) {
-      items.push({
-        title: "Truncated Mobile Titles Cutting Off Hooks",
-        status: longTitles.length >= 3 ? "high" : "medium",
-        metric: `${longTitles.length} of ${videos.length} uploads exceed 60 chars`,
-        howToImproveReach:
-          "Put the high-curiosity payoff in the first 45–55 characters so mobile Home-feed scrollers read the entire hook without '...' cutoff.",
-        targetVideoId: longTitles[0].videoId,
-        ctaLabel: "Shorten First Long Title",
+    if (sectionView !== "long" && rawShortVideos.length > 0) {
+      const hiddenShortGems = rawShortVideos.filter((v) => {
+        const rate = v.views > 0 ? (v.ratingCount / v.views) * 100 : 0;
+        return rate >= shortMetrics.avgEngagementPct && v.views < shortMetrics.avgViews;
       });
-    } else {
-      items.push({
-        title: "Mobile Title Length Discipline",
-        status: "good",
-        metric: "100% of titles <= 60 chars",
-        howToImproveReach:
-          "Titles fit cleanly on mobile; focus next on pairing non-redundant 2–3 word thumbnail text to maximize curiosity gap.",
-      });
+      if (hiddenShortGems.length > 0) {
+        const bestShortGem = [...hiddenShortGems].sort((a, b) => b.ratingCount - a.ratingCount)[0];
+        items.push({
+          formatTag: "SHORTS",
+          title: "High-Like Shorts Stalling Before Feed Takeoff",
+          status: "high",
+          metric: `${hiddenShortGems.length} Short(s) beat Shorts like rate (${shortMetrics.avgEngagementPct}%) but sit below ${Math.round(shortMetrics.avgViews).toLocaleString()} Short avg views`,
+          howToImproveReach:
+            "Viewers like these clips once stopped — tighten the first-2-second visual hook and loop ending to cut swipe-aways in the Shorts feed.",
+          targetVideoId: bestShortGem.videoId,
+          ctaLabel: "Optimize Short Hook",
+        });
+      }
+
+      const clippedShortTitles = rawShortVideos.filter((v) => v.titleLength > 50);
+      if (clippedShortTitles.length > 0) {
+        items.push({
+          formatTag: "SHORTS",
+          title: "Shorts Hook Titles Clipped on Vertical Overlay (>50ch)",
+          status: clippedShortTitles.length >= 2 ? "high" : "medium",
+          metric: `${clippedShortTitles.length} of ${rawShortVideos.length} Shorts exceed 50 chars`,
+          howToImproveReach:
+            "The Shorts vertical player overlays the bottom title bar early — trim hooks under 50 chars with high-contrast punch words first.",
+          targetVideoId: clippedShortTitles[0].videoId,
+          ctaLabel: "Trim Short Hook Title",
+        });
+      } else {
+        items.push({
+          formatTag: "SHORTS",
+          title: "Shorts Vertical Hook Length Discipline",
+          status: "good",
+          metric: `100% of ${rawShortVideos.length} Shorts <= 50 chars`,
+          howToImproveReach:
+            "Shorts titles stay readable over the vertical player without clipping.",
+        });
+      }
+
+      const missingShortTags = rawShortVideos.filter((v) => !hasShortHashtag(v));
+      if (missingShortTags.length > 0) {
+        items.push({
+          formatTag: "SHORTS",
+          title: "Shorts Discovery Hashtag (#shorts) Coverage",
+          status: "medium",
+          metric: `${missingShortTags.length} of ${rawShortVideos.length} Short(s) missing #shorts tag`,
+          howToImproveReach:
+            "Include #shorts plus 1–2 niche topic hashtags to reinforce feed classification alongside your pinned Related Video link.",
+          targetVideoId: missingShortTags[0].videoId,
+          ctaLabel: "Update Short Copy",
+        });
+      }
     }
 
-    const shortsList = videos.filter((v) => v.shortVideo);
-    const longList = videos.filter((v) => !v.shortVideo);
-    const shortsAvg = shortsList.length
-      ? Math.round(shortsList.reduce((s, v) => s + v.views, 0) / shortsList.length)
-      : 0;
-    const longAvg = longList.length
-      ? Math.round(longList.reduce((s, v) => s + v.views, 0) / longList.length)
-      : 0;
-
-    if (shortsList.length === 0 && longList.length > 0) {
+    if (rawShortVideos.length === 0 && rawLongVideos.length > 0) {
       items.push({
+        formatTag: "CROSS-FORMAT",
         title: "Missing Shorts Reach Amplifier",
         status: "high",
         metric: "0 Shorts in latest uploads",
         howToImproveReach:
           "Extract 2–3 15–35s vertical clips from your top long-form video and link them via Related Video to funnel new reach onto your channel.",
-        targetVideoId: stats.topPerformer?.videoId,
-        ctaLabel: "Extract Shorts from Top Video",
+        targetVideoId: longMetrics.topPerformer?.videoId,
+        ctaLabel: "Extract Shorts from Top Long Video",
       });
-    } else if (shortsList.length > 0 && longList.length > 0) {
+    } else if (rawShortVideos.length > 0 && rawLongVideos.length > 0) {
       items.push({
+        formatTag: "CROSS-FORMAT",
         title: "Cross-Format Reach Bridge (Shorts ↔ Long-Form)",
         status: "medium",
-        metric: `Shorts avg ${shortsAvg.toLocaleString()} views vs Long avg ${longAvg.toLocaleString()} views`,
+        metric: `Shorts avg ${Math.round(shortMetrics.avgViews).toLocaleString()} views (${shortMetrics.avgEngagementPct}% eng) vs Long avg ${Math.round(longMetrics.avgViews).toLocaleString()} views (${longMetrics.avgEngagementPct}% eng)`,
         howToImproveReach:
-          shortsAvg > longAvg
+          shortMetrics.avgViews > longMetrics.avgViews
             ? "Your Shorts pull stronger top-of-funnel reach — attach Related Video links and pinned-comment CTAs pointing viewers to full episodes."
-            : "Your Long-Form videos retain deep views — clip peak moments into Shorts teasers to bring fresh non-subscribers into your catalog.",
-      });
-    }
-
-    const weakDesc = videos.filter((v) => !v.descriptionSnippet || v.descriptionSnippet.trim().length < 60);
-    if (weakDesc.length > 0) {
-      items.push({
-        title: "Search SEO Descriptions & Chapters Gap",
-        status: "medium",
-        metric: `${weakDesc.length} video(s) have missing or short descriptions`,
-        howToImproveReach:
-          "Add keyword-rich first 2 sentences, 00:00-validated YouTube Chapters, and niche tags so Google & YouTube Search surface your videos longer.",
-        targetVideoId: weakDesc[0].videoId,
-        ctaLabel: "Generate SEO Description & Chapters",
+            : "Your Long-Form videos pull deeper views — clip peak moments into 20–35s Shorts teasers to bring new non-subscribers into your catalog.",
       });
     }
 
     return items;
-  }, [videos, stats, avgViews]);
+  }, [videos.length, sectionView, rawLongVideos, rawShortVideos, longMetrics, shortMetrics]);
 
   if (loading) {
-    return (
-      <div className="min-h-screen bg-studio-bg flex items-center justify-center">
-        <Loader2 className="h-7 w-7 animate-spin text-studio-accent" />
-      </div>
-    );
+    return <StudioLoadingSkeleton />;
   }
 
   return (
@@ -343,7 +442,7 @@ export default function VideoAnalyticsPage() {
             <button
               type="button"
               disabled={refreshing}
-              onClick={() => refreshVideos(channel.id, channel.youtubeUrl || undefined)}
+              onClick={() => refreshVideos()}
               className="inline-flex items-center gap-1.5 rounded-xl border border-studio-border bg-studio-elevated px-3 py-1.5 text-xs font-semibold text-studio-ink hover:border-studio-accent disabled:opacity-50"
             >
               {refreshing ? (
@@ -357,7 +456,15 @@ export default function VideoAnalyticsPage() {
         </>
       }
     >
-      <main className="mx-auto w-full max-w-[1440px] px-4 sm:px-6 py-6 space-y-6">
+      <main className="mx-auto w-full max-w-[1440px] px-3 sm:px-6 py-4 sm:py-6 space-y-5 sm:space-y-6">
+        {shortQueueMessage && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-studio-emerald/40 bg-studio-emerald/10 px-4 py-3 text-xs text-studio-emerald">
+            <span className="font-medium">{shortQueueMessage}</span>
+            <Link href="/shorts-queue" className="font-semibold underline">
+              Open Shorts Queue &rarr;
+            </Link>
+          </div>
+        )}
         {!channel ? (
           <div className="rounded-2xl border border-dashed border-studio-border bg-studio-surface p-10 text-center space-y-3">
             <Tv className="h-8 w-8 text-studio-accent mx-auto" />
@@ -380,55 +487,218 @@ export default function VideoAnalyticsPage() {
               </div>
             )}
 
-            {/* Video-Focused KPI Strip */}
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+            {/* Video-Focused KPI Strip (Adapts to All / Long-Form / Shorts) */}
+            <div className="grid grid-cols-1 min-[420px]:grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
               <VideoKpi
-                label="Videos Analyzed"
-                value={String(videos.length)}
-                sub="Recent catalog"
+                label={
+                  sectionView === "short"
+                    ? "Shorts Analyzed"
+                    : sectionView === "long"
+                    ? "Long Videos Analyzed"
+                    : "Catalog Analyzed"
+                }
+                value={String(scopedVideos.length)}
+                sub={
+                  sectionView === "both"
+                    ? `${rawLongVideos.length} Long • ${rawShortVideos.length} Shorts`
+                    : sectionView === "short"
+                    ? "Vertical (<60s)"
+                    : "Long-Form horizontal"
+                }
                 icon={<Film className="h-3.5 w-3.5 text-studio-accent" />}
               />
               <VideoKpi
-                label="Outperforming Avg"
-                value={String(stats.outperformingCount)}
-                sub={`>= ${Math.round(avgViews).toLocaleString()} views`}
+                label={
+                  sectionView === "short"
+                    ? "Shorts Avg / Above Avg"
+                    : sectionView === "long"
+                    ? "Long Avg / Above Avg"
+                    : "Outperforming Format Avg"
+                }
+                value={
+                  activeFormatMetrics
+                    ? `${Math.round(activeFormatMetrics.avgViews).toLocaleString()} avg`
+                    : String(stats.outperformingCount)
+                }
+                sub={
+                  activeFormatMetrics
+                    ? `${activeFormatMetrics.outperformingCount}/${activeFormatMetrics.count} beat ${sectionView === "short" ? "Short" : "Long"} avg`
+                    : `L: ${Math.round(longMetrics.avgViews).toLocaleString()} • S: ${Math.round(shortMetrics.avgViews).toLocaleString()}`
+                }
                 icon={<TrendingUp className="h-3.5 w-3.5 text-studio-emerald" />}
               />
               <VideoKpi
                 label="Needs Optimization"
                 value={String(stats.needsWorkCount)}
-                sub="Below avg or >60ch title"
+                sub={
+                  sectionView === "short"
+                    ? "Below Short avg or >50ch hook"
+                    : sectionView === "long"
+                    ? "Below Long avg, >60ch or <60ch desc"
+                    : "Scored by format rules"
+                }
                 icon={<AlertTriangle className="h-3.5 w-3.5 text-studio-amber" />}
               />
               <VideoKpi
-                label="Avg Engagement Rate"
-                value={`${stats.avgEngagementPct}%`}
-                sub="Ratings / Views"
+                label={sectionView === "short" ? "Shorts Like Rate" : sectionView === "long" ? "Long Engagement Rate" : "Format Engagement Split"}
+                value={
+                  sectionView === "both"
+                    ? `${longMetrics.avgEngagementPct}% / ${shortMetrics.avgEngagementPct}%`
+                    : `${stats.avgEngagementPct}%`
+                }
+                sub={
+                  sectionView === "both"
+                    ? "Long % vs Shorts %"
+                    : "Ratings / Views in format"
+                }
                 icon={<ThumbsUp className="h-3.5 w-3.5 text-studio-pulse" />}
               />
               <VideoKpi
-                label="Truncated Titles"
+                label={
+                  sectionView === "short"
+                    ? "Hook Titles (>50ch)"
+                    : sectionView === "long"
+                    ? "Truncated Titles (>60ch)"
+                    : "Clipped Titles"
+                }
                 value={String(stats.truncatedTitles)}
-                sub="Exceed 60 mobile chars"
+                sub={
+                  sectionView === "short"
+                    ? "Shorts overlay clips >50ch"
+                    : sectionView === "long"
+                    ? "Mobile Search clips >60ch"
+                    : `${longMetrics.truncatedTitlesCount}L (>60ch) • ${shortMetrics.truncatedTitlesCount}S (>50ch)`
+                }
                 icon={<Flame className="h-3.5 w-3.5 text-studio-rose" />}
               />
             </div>
 
-            {/* Per-Video Graphs */}
+            {/* Side-by-Side Long-Form vs Shorts Format Metrics Benchmark */}
             {videos.length > 0 && (
-              <div className="grid gap-5 lg:grid-cols-2">
-                {/* Graph A: Engagement Ratings Comparison */}
-                <section className="rounded-2xl border border-studio-border bg-studio-surface p-5 space-y-3">
+              <section className="rounded-2xl border border-studio-border bg-studio-surface p-4 sm:p-5 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <h2 className="text-sm font-semibold text-studio-ink">
-                      Engagement (Ratings) by Video
+                      Shorts vs. Long-Form Metrics Comparison
                     </h2>
                     <p className="text-[11px] text-studio-muted">
-                      Compares viewer rating volume across recent uploads
+                      Each upload is benchmarked strictly against its own format baseline—Shorts are never judged by Long-Form view or SEO chapter rules.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="grid gap-4 md:grid-cols-2">
+                  <div className="rounded-xl border border-studio-accent/35 bg-studio-bg p-4 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-1.5 text-xs font-bold text-studio-accent">
+                        LONG-FORM METRICS ({longMetrics.count})
+                      </span>
+                      <span className="font-mono text-[11px] text-studio-muted">
+                        Title limit &le;60ch &bull; SEO desc &ge;60ch
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-xs font-mono">
+                      <MiniMetric label="Long Avg Views" value={Math.round(longMetrics.avgViews).toLocaleString()} />
+                      <MiniMetric label="Long Median" value={longMetrics.medianViews.toLocaleString()} />
+                      <MiniMetric label="Long Engagement" value={`${longMetrics.avgEngagementPct}%`} />
+                      <MiniMetric
+                        label="Mobile Titles <=60ch"
+                        value={`${longMetrics.crispTitlesCount}/${longMetrics.count}`}
+                      />
+                      <MiniMetric
+                        label="SEO Desc >=60ch"
+                        value={`${longMetrics.formatPackagingReadyCount}/${longMetrics.count}`}
+                      />
+                      <MiniMetric
+                        label="Long Cadence"
+                        value={longMetrics.avgUploadGapDays > 0 ? `${longMetrics.avgUploadGapDays}d` : "—"}
+                      />
+                      {longMetrics.totalWatchTimeHours > 0 && (
+                        <MiniMetric label="Watch Time" value={`${longMetrics.totalWatchTimeHours}h`} />
+                      )}
+                      {longMetrics.avgDurationSeconds > 0 && (
+                        <MiniMetric
+                          label="Avg Episode Len"
+                          value={formatVideoDuration(longMetrics.avgDurationSeconds)}
+                        />
+                      )}
+                      {longMetrics.avgViewDurationSeconds > 0 && (
+                        <MiniMetric
+                          label="Avg View Dur"
+                          value={formatVideoDuration(longMetrics.avgViewDurationSeconds)}
+                        />
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="rounded-xl border border-studio-rose/35 bg-studio-bg p-4 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-1.5 text-xs font-bold text-studio-rose">
+                        SHORTS METRICS ({shortMetrics.count})
+                      </span>
+                      <span className="font-mono text-[11px] text-studio-muted">
+                        Hook limit &le;50ch &bull; Vertical &le;60s
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-xs font-mono">
+                      <MiniMetric label="Shorts Avg Views" value={Math.round(shortMetrics.avgViews).toLocaleString()} />
+                      <MiniMetric label="Shorts Median" value={shortMetrics.medianViews.toLocaleString()} />
+                      <MiniMetric label="Shorts Like Rate" value={`${shortMetrics.avgEngagementPct}%`} />
+                      <MiniMetric
+                        label="Hook Titles <=50ch"
+                        value={`${shortMetrics.crispTitlesCount}/${shortMetrics.count}`}
+                      />
+                      <MiniMetric
+                        label="#shorts Tagged"
+                        value={`${shortMetrics.formatPackagingReadyCount}/${shortMetrics.count}`}
+                      />
+                      <MiniMetric
+                        label="Shorts Cadence"
+                        value={shortMetrics.avgUploadGapDays > 0 ? `${shortMetrics.avgUploadGapDays}d` : "—"}
+                      />
+                      {shortMetrics.avgDurationSeconds > 0 && (
+                        <MiniMetric
+                          label="Avg Clip Len"
+                          value={formatVideoDuration(shortMetrics.avgDurationSeconds)}
+                        />
+                      )}
+                      {shortMetrics.avgCompletionPct > 0 && (
+                        <MiniMetric
+                          label="Loop / Retention"
+                          value={`${shortMetrics.avgCompletionPct}%`}
+                        />
+                      )}
+                      {shortMetrics.avgViewDurationSeconds > 0 && (
+                        <MiniMetric
+                          label="Avg Watch Dur"
+                          value={formatVideoDuration(shortMetrics.avgViewDurationSeconds)}
+                        />
+                      )}
+                    </div>
+                  </div>
+                </div>
+              </section>
+            )}
+
+            {/* Per-Video Graphs (Scoped to Active Format) */}
+            {scopedVideos.length > 0 && (
+              <div className="grid gap-5 lg:grid-cols-2">
+                <section className="rounded-2xl border border-studio-border bg-studio-surface p-4 sm:p-5 space-y-3">
+                  <div>
+                    <h2 className="text-sm font-semibold text-studio-ink">
+                      {sectionView === "short"
+                        ? "Shorts Engagement (Likes/Ratings)"
+                        : sectionView === "long"
+                        ? "Long-Form Engagement (Ratings)"
+                        : "Engagement (Ratings) by Video"}
+                    </h2>
+                    <p className="text-[11px] text-studio-muted">
+                      Compares viewer rating volume and like-to-view rate within{" "}
+                      {sectionView === "both" ? "your recent uploads" : `your ${sectionView} catalog`}
                     </p>
                   </div>
                   <div className="space-y-2.5">
-                    {[...videos]
+                    {[...scopedVideos]
                       .sort((a, b) => b.ratingCount - a.ratingCount)
                       .slice(0, 6)
                       .map((v) => {
@@ -441,8 +711,17 @@ export default function VideoAnalyticsPage() {
                             className="block space-y-1 group"
                           >
                             <div className="flex items-center justify-between gap-2 text-xs">
-                              <span className="truncate font-medium text-studio-ink group-hover:text-studio-accent">
-                                {v.title}
+                              <span className="truncate font-medium text-studio-ink group-hover:text-studio-accent inline-flex items-center gap-1.5 min-w-0">
+                                <span
+                                  className={`shrink-0 rounded px-1 py-0.5 text-[9px] font-bold ${
+                                    v.shortVideo
+                                      ? "bg-studio-rose/15 text-studio-rose"
+                                      : "bg-studio-accent/15 text-studio-accent"
+                                  }`}
+                                >
+                                  {v.shortVideo ? "SHORT" : "LONG"}
+                                </span>
+                                <span className="truncate">{v.title}</span>
                               </span>
                               <span className="shrink-0 font-mono text-studio-pulse">
                                 {v.ratingCount.toLocaleString()} ({rate}%)
@@ -450,7 +729,9 @@ export default function VideoAnalyticsPage() {
                             </div>
                             <div className="h-2 w-full overflow-hidden rounded-full border border-studio-border bg-studio-bg">
                               <div
-                                className="h-full rounded-full bg-studio-pulse transition-all"
+                                className={`h-full rounded-full transition-all ${
+                                  v.shortVideo ? "bg-studio-rose" : "bg-studio-pulse"
+                                }`}
                                 style={{ width: `${pct}%` }}
                               />
                             </div>
@@ -460,14 +741,17 @@ export default function VideoAnalyticsPage() {
                   </div>
                 </section>
 
-                {/* Graph B: Best vs Lowest Performer Action Cards + Title Length Diagnostics */}
-                <section className="rounded-2xl border border-studio-border bg-studio-surface p-5 space-y-4">
+                <section className="rounded-2xl border border-studio-border bg-studio-surface p-4 sm:p-5 space-y-4">
                   <div>
                     <h2 className="text-sm font-semibold text-studio-ink">
-                      Top Performer vs. Highest-Upside Fix
+                      {sectionView === "short"
+                        ? "Top Short vs. Highest-Upside Short"
+                        : sectionView === "long"
+                        ? "Top Long Video vs. Highest-Upside Long Video"
+                        : "Top Performer vs. Highest-Upside Fix"}
                     </h2>
                     <p className="text-[11px] text-studio-muted">
-                      Click either video to inspect detailed suggestions, AI thumbnails, or direct updates
+                      Click either video to inspect format-specific suggestions, thumbnails, or direct updates
                     </p>
                   </div>
 
@@ -478,14 +762,14 @@ export default function VideoAnalyticsPage() {
                         className="rounded-xl border border-studio-emerald/40 bg-studio-emerald/5 p-3.5 space-y-2 hover:border-studio-emerald transition"
                       >
                         <span className="inline-flex rounded-full bg-studio-emerald/15 px-2 py-0.5 text-[10px] font-bold uppercase text-studio-emerald">
-                          #1 Top Video
+                          #1 Top {stats.topPerformer.shortVideo ? "Short" : "Long Video"}
                         </span>
                         <p className="text-xs font-bold text-studio-ink line-clamp-2">
                           {stats.topPerformer.title}
                         </p>
                         <p className="font-mono text-xs text-studio-emerald">
                           {stats.topPerformer.views.toLocaleString()} views &bull;{" "}
-                          {stats.topPerformer.ratingCount.toLocaleString()} likes/ratings
+                          {stats.topPerformer.ratingCount.toLocaleString()} likes
                         </p>
                       </Link>
                     )}
@@ -496,14 +780,14 @@ export default function VideoAnalyticsPage() {
                         className="rounded-xl border border-studio-amber/40 bg-studio-amber/5 p-3.5 space-y-2 hover:border-studio-amber transition"
                       >
                         <span className="inline-flex rounded-full bg-studio-amber/15 px-2 py-0.5 text-[10px] font-bold uppercase text-studio-amber">
-                          Highest Packaging Upside
+                          Upside {stats.lowestPerformer.shortVideo ? "Short" : "Long Video"}
                         </span>
                         <p className="text-xs font-bold text-studio-ink line-clamp-2">
                           {stats.lowestPerformer.title}
                         </p>
                         <p className="font-mono text-xs text-studio-amber">
                           {stats.lowestPerformer.views.toLocaleString()} views &bull;{" "}
-                          {stats.lowestPerformer.titleLength}ch title
+                          {stats.lowestPerformer.titleLength}/{getTitleLimitForVideo(stats.lowestPerformer)}ch title
                         </p>
                       </Link>
                     )}
@@ -558,30 +842,43 @@ export default function VideoAnalyticsPage() {
                           : "border-studio-emerald/40 bg-studio-emerald/5"
                       }`}
                     >
-                      <div className="flex items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
                         <span className="text-xs font-bold text-studio-ink inline-flex items-center gap-1.5">
                           {item.status === "good" ? (
-                            <CheckCircle2 className="h-3.5 w-3.5 text-studio-emerald" />
+                            <CheckCircle2 className="h-3.5 w-3.5 text-studio-emerald shrink-0" />
                           ) : (
                             <AlertTriangle
-                              className={`h-3.5 w-3.5 ${
+                              className={`h-3.5 w-3.5 shrink-0 ${
                                 item.status === "high" ? "text-studio-rose" : "text-studio-amber"
                               }`}
                             />
                           )}
-                          {item.title}
+                          <span>{item.title}</span>
                         </span>
-                        <span
-                          className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${
-                            item.status === "high"
-                              ? "bg-studio-rose/15 text-studio-rose"
-                              : item.status === "medium"
-                              ? "bg-studio-amber/15 text-studio-amber"
-                              : "bg-studio-emerald/15 text-studio-emerald"
-                          }`}
-                        >
-                          {item.status === "good" ? "Strong" : `${item.status} impact`}
-                        </span>
+                        <div className="flex items-center gap-1.5">
+                          <span
+                            className={`rounded-full px-2 py-0.5 text-[9px] font-bold uppercase ${
+                              item.formatTag === "SHORTS"
+                                ? "bg-studio-rose/15 text-studio-rose"
+                                : item.formatTag === "LONG-FORM"
+                                ? "bg-studio-accent/15 text-studio-accent"
+                                : "bg-studio-pulse/15 text-studio-pulse"
+                            }`}
+                          >
+                            {item.formatTag}
+                          </span>
+                          <span
+                            className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${
+                              item.status === "high"
+                                ? "bg-studio-rose/15 text-studio-rose"
+                                : item.status === "medium"
+                                ? "bg-studio-amber/15 text-studio-amber"
+                                : "bg-studio-emerald/15 text-studio-emerald"
+                            }`}
+                          >
+                            {item.status === "good" ? "Strong" : `${item.status} impact`}
+                          </span>
+                        </div>
                       </div>
                       <p className="font-mono text-[11px] text-studio-muted">{item.metric}</p>
                       <p className="text-xs text-studio-ink/90 leading-relaxed">
@@ -617,12 +914,12 @@ export default function VideoAnalyticsPage() {
             )}
 
             {/* Content Format Controls + Split Sections: Long Videos & Short Videos */}
-            <div className="rounded-2xl border border-studio-border bg-studio-surface p-4 flex flex-wrap items-center justify-between gap-3">
-              <div className="inline-flex rounded-xl border border-studio-border bg-studio-bg p-1 gap-1">
+            <div className="rounded-2xl border border-studio-border bg-studio-surface p-3.5 sm:p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+              <div className="flex flex-wrap sm:inline-flex w-full lg:w-auto rounded-xl border border-studio-border bg-studio-bg p-1 gap-1">
                 <button
                   type="button"
                   onClick={() => setSectionView("both")}
-                  className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                  className={`flex-1 sm:flex-none rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
                     sectionView === "both"
                       ? "bg-studio-accent text-studio-accent-ink"
                       : "text-studio-muted hover:text-studio-ink"
@@ -633,7 +930,7 @@ export default function VideoAnalyticsPage() {
                 <button
                   type="button"
                   onClick={() => setSectionView("long")}
-                  className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                  className={`flex-1 sm:flex-none rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
                     sectionView === "long"
                       ? "bg-studio-accent text-studio-accent-ink"
                       : "text-studio-muted hover:text-studio-ink"
@@ -644,7 +941,7 @@ export default function VideoAnalyticsPage() {
                 <button
                   type="button"
                   onClick={() => setSectionView("short")}
-                  className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                  className={`flex-1 sm:flex-none rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
                     sectionView === "short"
                       ? "bg-studio-rose text-studio-accent-ink"
                       : "text-studio-muted hover:text-studio-ink"
@@ -654,22 +951,22 @@ export default function VideoAnalyticsPage() {
                 </button>
               </div>
 
-              <div className="flex flex-wrap items-center gap-2">
-                <div className="relative">
+              <div className="flex flex-wrap items-center gap-2 w-full lg:w-auto">
+                <div className="relative w-full sm:w-44">
                   <Search className="pointer-events-none absolute left-2.5 top-2.5 h-3.5 w-3.5 text-studio-muted" />
                   <input
                     type="text"
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
                     placeholder="Filter titles..."
-                    className="rounded-xl border border-studio-border bg-studio-bg pl-8 pr-3 py-1.5 text-xs text-studio-ink focus:border-studio-accent focus:outline-none"
+                    className="w-full rounded-xl border border-studio-border bg-studio-bg pl-8 pr-3 py-1.5 text-xs text-studio-ink focus:border-studio-accent focus:outline-none"
                   />
                 </div>
 
                 <select
                   value={filterMode}
                   onChange={(e) => setFilterMode(e.target.value as FilterMode)}
-                  className="rounded-xl border border-studio-border bg-studio-bg px-2.5 py-1.5 text-xs text-studio-ink focus:outline-none"
+                  className="flex-1 sm:flex-none rounded-xl border border-studio-border bg-studio-bg px-2.5 py-1.5 text-xs text-studio-ink focus:outline-none"
                 >
                   <option value="all">All Performance</option>
                   <option value="needs_improvement">Needs Optimization</option>
@@ -679,7 +976,7 @@ export default function VideoAnalyticsPage() {
                 <select
                   value={sortBy}
                   onChange={(e) => setSortBy(e.target.value as SortKey)}
-                  className="rounded-xl border border-studio-border bg-studio-bg px-2.5 py-1.5 text-xs text-studio-ink focus:outline-none"
+                  className="flex-1 sm:flex-none rounded-xl border border-studio-border bg-studio-bg px-2.5 py-1.5 text-xs text-studio-ink focus:outline-none"
                 >
                   <option value="newest">Newest First</option>
                   <option value="most_viewed">Most Viewed</option>
@@ -694,12 +991,15 @@ export default function VideoAnalyticsPage() {
             {(sectionView === "both" || sectionView === "long") && (
               <ContentFormatSection
                 title="Long Videos"
-                subtitle="Standard horizontal episodes (search, browse, watch-time & chapters)"
+                subtitle="Standard horizontal episodes (browse CTR, watch time, SEO descriptions & chapters)"
                 badgeLabel="LONG-FORM"
                 accentTone="accent"
                 rawVideos={rawLongVideos}
                 filteredVideos={longVideos}
-                channelAvgViews={avgViews}
+                metrics={longMetrics}
+                creatingShortId={creatingShortId}
+                queuedVideoIds={queuedVideoIds}
+                onCreateFutureShort={handleCreateFutureShort}
                 emptyMessage="No long-form videos matched your current filter."
               />
             )}
@@ -708,12 +1008,12 @@ export default function VideoAnalyticsPage() {
             {(sectionView === "both" || sectionView === "short") && (
               <ContentFormatSection
                 title="Short Videos"
-                subtitle="Vertical Shorts (<60s clips for fast non-subscriber discovery & channel reach)"
+                subtitle="Vertical Shorts (<60s feed clips: hook retention, like-to-view rate, <=50ch titles & #shorts discovery)"
                 badgeLabel="SHORTS"
                 accentTone="rose"
                 rawVideos={rawShortVideos}
                 filteredVideos={shortVideos}
-                channelAvgViews={avgViews}
+                metrics={shortMetrics}
                 emptyMessage={
                   rawShortVideos.length === 0
                     ? "No Shorts detected in your recent catalog yet. Open any Long Video to extract high-retention Shorts hooks & timestamps."
@@ -735,7 +1035,10 @@ function ContentFormatSection({
   accentTone,
   rawVideos,
   filteredVideos,
-  channelAvgViews,
+  metrics,
+  creatingShortId,
+  queuedVideoIds,
+  onCreateFutureShort,
   emptyMessage,
 }: {
   title: string;
@@ -744,17 +1047,25 @@ function ContentFormatSection({
   accentTone: "accent" | "rose";
   rawVideos: ChannelVideoDto[];
   filteredVideos: ChannelVideoDto[];
-  channelAvgViews: number;
+  metrics: FormatMetrics;
+  creatingShortId?: string | null;
+  queuedVideoIds?: Record<string, boolean>;
+  onCreateFutureShort?: (video: ChannelVideoDto) => Promise<void>;
   emptyMessage: string;
 }) {
-  const totalViews = rawVideos.reduce((acc, v) => acc + v.views, 0);
-  const totalRatings = rawVideos.reduce((acc, v) => acc + v.ratingCount, 0);
-  const sectionAvgViews = rawVideos.length > 0 ? Math.round(totalViews / rawVideos.length) : 0;
-  const engPct = totalViews > 0 ? ((totalRatings / totalViews) * 100).toFixed(2) : "0.00";
-  const crispTitles = rawVideos.filter((v) => v.titleLength <= 60).length;
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(6);
+
+  useEffect(() => {
+    setPage(1);
+  }, [filteredVideos.length]);
+
+  const paged = paginateItems(filteredVideos, page, pageSize);
+  const isShortSection = metrics.format === "short";
+  const sectionAvgViews = Math.round(metrics.avgViews);
 
   return (
-    <section className="rounded-2xl border border-studio-border bg-studio-surface p-5 space-y-4">
+    <section className="rounded-2xl border border-studio-border bg-studio-surface p-4 sm:p-5 space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <div className="flex items-center gap-2">
@@ -772,19 +1083,49 @@ function ContentFormatSection({
           <p className="text-xs text-studio-muted mt-0.5">{subtitle}</p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-3 text-xs font-mono">
+        <div className="flex flex-wrap items-center gap-2 text-xs font-mono">
           <span className="rounded-lg border border-studio-border bg-studio-bg px-2.5 py-1 text-studio-ink">
-            Total: <strong>{totalViews.toLocaleString()}</strong> views
+            Total: <strong>{metrics.totalViews.toLocaleString()}</strong>
           </span>
           <span className="rounded-lg border border-studio-border bg-studio-bg px-2.5 py-1 text-studio-pulse">
-            Avg: <strong>{sectionAvgViews.toLocaleString()}</strong>/video
-          </span>
-          <span className="rounded-lg border border-studio-border bg-studio-bg px-2.5 py-1 text-studio-emerald">
-            Engagement: <strong>{engPct}%</strong>
+            {isShortSection ? "Short Avg:" : "Long Avg:"}{" "}
+            <strong>{sectionAvgViews.toLocaleString()}</strong>
           </span>
           <span className="rounded-lg border border-studio-border bg-studio-bg px-2.5 py-1 text-studio-muted">
-            Crisp Titles: <strong>{crispTitles}/{rawVideos.length}</strong>
+            Median: <strong>{metrics.medianViews.toLocaleString()}</strong>
           </span>
+          <span className="rounded-lg border border-studio-border bg-studio-bg px-2.5 py-1 text-studio-emerald">
+            {isShortSection ? "Like Rate:" : "Eng Rate:"}{" "}
+            <strong>{metrics.avgEngagementPct.toFixed(2)}%</strong>
+          </span>
+          <span className="rounded-lg border border-studio-border bg-studio-bg px-2.5 py-1 text-studio-muted">
+            {isShortSection ? "Hook <=50ch:" : "Mobile <=60ch:"}{" "}
+            <strong>{metrics.crispTitlesCount}/{rawVideos.length}</strong>
+          </span>
+          <span className="rounded-lg border border-studio-border bg-studio-bg px-2.5 py-1 text-studio-muted">
+            {isShortSection ? "#shorts:" : "SEO Desc:"}{" "}
+            <strong>{metrics.formatPackagingReadyCount}/{rawVideos.length}</strong>
+          </span>
+          {metrics.avgDurationSeconds > 0 && (
+            <span className="rounded-lg border border-studio-border bg-studio-bg px-2.5 py-1 text-studio-accent">
+              Avg Len: <strong>{formatVideoDuration(metrics.avgDurationSeconds)}</strong>
+            </span>
+          )}
+          {isShortSection && metrics.avgCompletionPct > 0 && (
+            <span className="rounded-lg border border-studio-border bg-studio-bg px-2.5 py-1 text-studio-emerald">
+              Retention: <strong>{metrics.avgCompletionPct}%</strong>
+            </span>
+          )}
+          {!isShortSection && metrics.totalWatchTimeHours > 0 && (
+            <span className="rounded-lg border border-studio-border bg-studio-bg px-2.5 py-1 text-studio-emerald">
+              Watch Time: <strong>{metrics.totalWatchTimeHours}h</strong>
+            </span>
+          )}
+          {metrics.avgUploadGapDays > 0 && (
+            <span className="rounded-lg border border-studio-border bg-studio-bg px-2.5 py-1 text-studio-amber">
+              Cadence: <strong>{metrics.avgUploadGapDays}d</strong>
+            </span>
+          )}
         </div>
       </div>
 
@@ -794,24 +1135,27 @@ function ContentFormatSection({
         </div>
       ) : (
         <div className="space-y-2.5">
-          {filteredVideos.map((video) => {
-            const deltaPct = Math.round(((video.views - channelAvgViews) / Math.max(1, channelAvgViews)) * 100);
-            const aboveAvg = video.views >= channelAvgViews;
+          {paged.items.map((video) => {
+            const deltaPct = formatAvgDeltaPct(video.views, metrics.avgViews);
+            const aboveAvg = video.views >= metrics.avgViews;
             const engRate = video.views > 0 ? ((video.ratingCount / video.views) * 100).toFixed(2) : "0.00";
+            const titleLimit = getTitleLimitForVideo(video);
+            const crispTitle = video.titleLength <= titleLimit;
+            const durText = formatVideoDuration(video.durationSeconds);
 
             return (
               <div
                 key={video.videoId}
                 className="flex flex-col md:flex-row md:items-center justify-between gap-3 rounded-xl border border-studio-border bg-studio-bg p-3.5 hover:border-studio-accent/50 transition"
               >
-                <div className="flex items-start gap-3 min-w-0">
+                <div className="flex flex-col sm:flex-row sm:items-start gap-3 min-w-0 flex-1">
                   {video.thumbnailUrl && (
-                    <Link href={`/videos/${video.videoId}`} className="shrink-0">
+                    <Link href={`/videos/${video.videoId}`} className="shrink-0 w-full sm:w-auto">
                       {/* eslint-disable-next-line @next/next/no-img-element */}
                       <img
                         src={video.thumbnailUrl}
                         alt={video.title}
-                        className="h-16 w-28 rounded-lg border border-studio-border object-cover"
+                        className="w-full sm:w-28 aspect-video sm:aspect-auto sm:h-16 rounded-lg border border-studio-border object-cover"
                       />
                     </Link>
                   )}
@@ -829,13 +1173,46 @@ function ContentFormatSection({
                       <span className="font-mono text-[11px] text-studio-muted">
                         {video.publishedAt ? video.publishedAt.slice(0, 10) : "—"}
                       </span>
+                      {durText !== "—" && (
+                        <span className="rounded border border-studio-border bg-studio-surface px-1.5 py-0.5 font-mono text-[10px] text-studio-ink">
+                          {durText}
+                        </span>
+                      )}
                       <span
                         className={`font-mono text-[10px] ${
-                          video.titleLength <= 60 ? "text-studio-emerald" : "text-studio-amber"
+                          crispTitle ? "text-studio-emerald" : "text-studio-amber"
                         }`}
                       >
-                        {video.titleLength}ch title {video.titleLength > 60 ? "(mobile truncated)" : "(crisp)"}
+                        {video.titleLength}/{titleLimit}ch{" "}
+                        {video.shortVideo
+                          ? crispTitle
+                            ? "(hook crisp)"
+                            : "(hook clipped)"
+                          : crispTitle
+                          ? "(crisp)"
+                          : "(mobile truncated)"}
                       </span>
+                      {video.shortVideo ? (
+                        <span
+                          className={`rounded px-1.5 py-0.5 text-[10px] font-mono ${
+                            hasShortHashtag(video)
+                              ? "bg-studio-emerald/15 text-studio-emerald"
+                              : "bg-studio-amber/15 text-studio-amber"
+                          }`}
+                        >
+                          {hasShortHashtag(video) ? "#shorts ✓" : "no #shorts"}
+                        </span>
+                      ) : (
+                        <span
+                          className={`rounded px-1.5 py-0.5 text-[10px] font-mono ${
+                            hasLongSeoDescription(video)
+                              ? "bg-studio-emerald/15 text-studio-emerald"
+                              : "bg-studio-amber/15 text-studio-amber"
+                          }`}
+                        >
+                          {hasLongSeoDescription(video) ? "SEO Desc ✓" : "Thin Desc"}
+                        </span>
+                      )}
                     </div>
 
                     <Link
@@ -857,17 +1234,27 @@ function ContentFormatSection({
                             : "bg-studio-amber/15 text-studio-amber"
                         }`}
                       >
-                        {aboveAvg ? `+${deltaPct}%` : `${deltaPct}%`} vs avg
+                        {aboveAvg ? `+${deltaPct}%` : `${deltaPct}%`} vs {isShortSection ? "Short" : "Long"} avg
                       </span>
                       <span className="inline-flex items-center gap-1">
                         <ThumbsUp className="h-3 w-3 text-studio-accent" />
                         {video.ratingCount.toLocaleString()} ({engRate}%)
                       </span>
+                      {(video.avgViewDurationSeconds ?? 0) > 0 && (
+                        <span className="text-studio-pulse">
+                          Avg watch: {formatVideoDuration(video.avgViewDurationSeconds)}
+                        </span>
+                      )}
+                      {!video.shortVideo && (video.watchTimeMinutes ?? 0) > 0 && (
+                        <span className="text-studio-emerald">
+                          {Math.round(video.watchTimeMinutes ?? 0).toLocaleString()}m watch
+                        </span>
+                      )}
                     </div>
                   </div>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <div className="flex flex-wrap items-center justify-end gap-2 w-full md:w-auto shrink-0">
                   <a
                     href={video.url}
                     target="_blank"
@@ -884,6 +1271,21 @@ function ContentFormatSection({
                     <ImageIcon className="h-3.5 w-3.5" />
                     Thumbnails
                   </Link>
+                  {!video.shortVideo && onCreateFutureShort && (
+                    <button
+                      type="button"
+                      disabled={creatingShortId === video.videoId}
+                      onClick={() => void onCreateFutureShort(video)}
+                      className="inline-flex items-center gap-1 rounded-lg border border-studio-rose/40 bg-studio-rose/10 px-2.5 py-1.5 text-xs font-medium text-studio-rose hover:bg-studio-rose/20 disabled:opacity-50"
+                    >
+                      {creatingShortId === video.videoId ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Scissors className="h-3.5 w-3.5" />
+                      )}
+                      {queuedVideoIds?.[video.videoId] ? "Short Queued" : "Create Future Short"}
+                    </button>
+                  )}
                   <Link
                     href={`/videos/${video.videoId}`}
                     className="inline-flex items-center gap-1.5 rounded-lg bg-studio-accent px-3 py-1.5 text-xs font-semibold text-studio-accent-ink hover:opacity-90"
@@ -895,9 +1297,33 @@ function ContentFormatSection({
               </div>
             );
           })}
+
+          <PaginationBar
+            page={paged.page}
+            totalPages={paged.totalPages}
+            totalItems={paged.totalItems}
+            startIndex={paged.startIndex}
+            endIndex={paged.endIndex}
+            pageSize={paged.pageSize}
+            pageSizeOptions={[6, 10, 20]}
+            onPageChange={setPage}
+            onPageSizeChange={(next) => {
+              setPageSize(next);
+              setPage(1);
+            }}
+          />
         </div>
       )}
     </section>
+  );
+}
+
+function MiniMetric({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="rounded-lg border border-studio-border bg-studio-surface px-2.5 py-1.5">
+      <p className="text-[10px] text-studio-muted truncate">{label}</p>
+      <p className="text-xs font-bold text-studio-ink">{value}</p>
+    </div>
   );
 }
 

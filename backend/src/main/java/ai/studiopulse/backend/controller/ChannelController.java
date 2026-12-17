@@ -4,6 +4,7 @@ import ai.studiopulse.backend.dto.GenerationDtos.ChannelVideoDto;
 import ai.studiopulse.backend.dto.ProjectDtos.ConnectChannelRequest;
 import ai.studiopulse.backend.dto.ProjectDtos.ProjectResponse;
 import ai.studiopulse.backend.security.CustomUserDetails;
+import ai.studiopulse.backend.service.HistoryService;
 import ai.studiopulse.backend.service.ProjectService;
 import ai.studiopulse.backend.service.YoutubeIngestionService;
 import io.swagger.v3.oas.annotations.Operation;
@@ -32,6 +33,7 @@ public class ChannelController {
 
     private final ProjectService projectService;
     private final YoutubeIngestionService youtubeIngestionService;
+    private final HistoryService historyService;
 
     @GetMapping
     @Operation(summary = "Get the signed-in user's connected YouTube channel workspace (or 204 if not yet connected)")
@@ -56,6 +58,7 @@ public class ChannelController {
         ProjectResponse updated = projectService.connectOrUpdatePrimaryChannel(
             request, normalizedUrl, derivedTitle, principal.getId()
         );
+        historyService.record(principal.getId(), "CHANNEL", "CONNECTED");
         return ResponseEntity.ok(updated);
     }
 

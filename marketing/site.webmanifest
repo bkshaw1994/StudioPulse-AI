@@ -1,0 +1,21 @@
+{
+  "id": "/",
+  "name": "StudioPulse AI v2",
+  "short_name": "StudioPulse AI",
+  "description": "AI YouTube packaging studio, 9:16 Shorts clipper, Shorts vs. Long-Form analytics, and optimal upload timing workspace.",
+  "start_url": "/",
+  "scope": "/",
+  "lang": "en-US",
+  "display": "standalone",
+  "background_color": "#f8fafc",
+  "theme_color": "#1d4ed8",
+  "categories": ["productivity", "utilities", "business"],
+  "icons": [
+    {
+      "src": "./favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

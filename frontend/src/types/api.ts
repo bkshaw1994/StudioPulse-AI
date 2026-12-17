@@ -14,6 +14,15 @@ export interface UserSummary {
   id: string;
   email: string;
   fullName: string;
+  youtubeChannelUrl?: string | null;
+  onboardingCompleted?: boolean;
+  createdAt: string;
+}
+
+export interface HistoryEventResponse {
+  id: string;
+  category: string;
+  action: string;
   createdAt: string;
 }
 
@@ -177,6 +186,10 @@ export interface ChannelSnapshotDto {
   totalWatchTimeHours?: number;
   avgViewDurationSeconds?: number;
   totalSubscribersGained?: number;
+  channelTotalViews?: number;
+  totalComments?: number;
+  estimatedRevenueUsd?: number;
+  revenueSynced?: boolean;
 }
 
 export interface ChannelAuditDto {
@@ -251,6 +264,14 @@ export interface YoutubeConnectionStatusResponse {
   customClientIdMasked: string | null;
   connectedChannelTitle: string | null;
   redirectUri: string;
+}
+
+export interface YoutubeAutoReplySettingsResponse {
+  enabled: boolean;
+  instructions: string;
+  lastCheckedAt: string | null;
+  totalReplies: number;
+  failedReplies: number;
 }
 
 export interface OauthUrlResponse {
@@ -356,4 +377,51 @@ export interface GeneratedThumbnailImageResponse {
   generatorEngine: string;
   modelUsed: string;
   note: string;
+}
+
+export type QueuedShortStatus = "READY" | "SCHEDULED" | "POSTED";
+export type ShortCutMode = "SINGLE" | "MIX";
+
+export interface QueuedShortResponse {
+  id: string;
+  projectId: string;
+  sourceVideoId: string;
+  sourceVideoTitle: string;
+  sourceVideoUrl: string;
+  sourceThumbnailUrl: string | null;
+  sourceDurationSeconds: number;
+  cutMode: ShortCutMode;
+  clipTimeRange: string;
+  clipSegments: string[];
+  clipDurationSeconds: number;
+  shortTitle: string;
+  hookLine: string;
+  onScreenText: string;
+  verticalCropNotes: string;
+  shortsCaption: string;
+  hashtags: string[];
+  crispScore: number;
+  scriptBeats: string | null;
+  status: QueuedShortStatus;
+  scheduledFor: string | null;
+  autoCreated: boolean;
+  publishedYoutubeVideoId: string | null;
+  publishedYoutubeUrl: string | null;
+  cutClipStatus: "PENDING" | "CUTTING" | "READY" | "FAILED";
+  cutClipReady: boolean;
+  cutClipUrl: string | null;
+  cutClipError: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface PostProgressResponse {
+  status: "IDLE" | "UPLOADING" | "COMPLETE" | "FAILED";
+  percent: number;
+}
+
+export interface SyncNewLongUploadsResponse {
+  createdCount: number;
+  skippedExistingCount: number;
+  createdShorts: QueuedShortResponse[];
 }

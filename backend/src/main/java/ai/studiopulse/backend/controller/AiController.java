@@ -9,6 +9,7 @@ import ai.studiopulse.backend.service.AiJobService;
 import ai.studiopulse.backend.service.AiJobService.AiJobStatusResponse;
 import ai.studiopulse.backend.service.AiOrchestratorService;
 import ai.studiopulse.backend.service.AiOrchestratorService.GenerationOutcome;
+import ai.studiopulse.backend.service.HistoryService;
 import ai.studiopulse.backend.service.ProjectService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -43,17 +44,20 @@ public class AiController {
     private final AiOrchestratorService orchestratorService;
     private final ProjectService projectService;
     private final AiJobService aiJobService;
+    private final HistoryService historyService;
     private final Executor aiTaskExecutor;
 
     public AiController(
         AiOrchestratorService orchestratorService,
         ProjectService projectService,
         AiJobService aiJobService,
+        HistoryService historyService,
         @Qualifier("aiTaskExecutor") Executor aiTaskExecutor
     ) {
         this.orchestratorService = orchestratorService;
         this.projectService = projectService;
         this.aiJobService = aiJobService;
+        this.historyService = historyService;
         this.aiTaskExecutor = aiTaskExecutor;
     }
 
@@ -70,6 +74,7 @@ public class AiController {
         @AuthenticationPrincipal CustomUserDetails principal
     ) {
         GenerationOutcome outcome = orchestratorService.generatePublishingKit(request, principal.getId());
+        recordGeneratedRun(principal.getId(), outcome.run());
         return ResponseEntity.status(HttpStatus.CREATED)
             .header("X-Cache", outcome.cacheHit() ? "HIT" : "MISS")
             .header("X-Run-Id", outcome.run().id().toString())
@@ -92,6 +97,7 @@ public class AiController {
             request.titleCandidates()
         );
         GenerationOutcome outcome = orchestratorService.generatePublishingKit(channelReq, principal.getId());
+        recordGeneratedRun(principal.getId(), outcome.run());
         return ResponseEntity.status(HttpStatus.CREATED)
             .header("X-Cache", outcome.cacheHit() ? "HIT" : "MISS")
             .header("X-Run-Id", outcome.run().id().toString())
@@ -119,6 +125,7 @@ public class AiController {
             null
         );
         GenerationOutcome outcome = orchestratorService.generatePublishingKitWithMedia(request, mediaClip, principal.getId());
+        recordGeneratedRun(principal.getId(), outcome.run());
         return ResponseEntity.status(HttpStatus.CREATED)
             .header("X-Cache", outcome.cacheHit() ? "HIT" : "MISS")
             .header("X-Run-Id", outcome.run().id().toString())
@@ -131,7 +138,8 @@ public class AiController {
         @Valid @RequestBody GenerateRequest request,
         @AuthenticationPrincipal CustomUserDetails principal
     ) {
-        return orchestratorService.streamPublishingKit(request, principal.getId());
+        UUID userId = principal.getId();
+        return orchestratorService.streamPublishingKit(request, userId, run -> recordGeneratedRun(userId, run));
     }
 
     @PostMapping("/generate/async")
@@ -158,12 +166,16 @@ public class AiController {
                         jobId, userId, request.projectId(), "RUNNING", stage, null, null, Instant.now()
                     ))
                 );
+                recordGeneratedRun(userId, outcome.run());
                 aiJobService.save(new AiJobStatusResponse(
                     jobId, userId, request.projectId(), "DONE", "DONE", outcome.run(), null, Instant.now()
                 ));
             } catch (Exception ex) {
+                String safeError = ex instanceof ai.studiopulse.backend.exception.ApiException
+                    ? sanitizeJobError(ex.getMessage())
+                    : "AI generation failed. Please retry.";
                 aiJobService.save(new AiJobStatusResponse(
-                    jobId, userId, request.projectId(), "FAILED", "IDLE", null, ex.getMessage(), Instant.now()
+                    jobId, userId, request.projectId(), "FAILED", "IDLE", null, safeError, Instant.now()
                 ));
             }
         });
@@ -193,6 +205,7 @@ public class AiController {
         GenerationOutcome outcome = orchestratorService.critiqueThumbnail(
             projectId, image, titleCandidates, tone, model, principal.getId()
         );
+        recordGeneratedRun(principal.getId(), outcome.run());
         return ResponseEntity.status(HttpStatus.CREATED)
             .header("X-Cache", outcome.cacheHit() ? "HIT" : "MISS")
             .header("X-Run-Id", outcome.run().id().toString())
@@ -207,6 +220,7 @@ public class AiController {
         @AuthenticationPrincipal CustomUserDetails principal
     ) {
         GenerationRunResponse child = orchestratorService.regenerateSection(runId, request, principal.getId());
+        recordGeneratedRun(principal.getId(), child);
         return ResponseEntity.status(HttpStatus.CREATED).body(child);
     }
 
@@ -225,7 +239,22 @@ public class AiController {
         @PathVariable UUID runId,
         @AuthenticationPrincipal CustomUserDetails principal
     ) {
+        GenerationRunResponse run = projectService.getRun(runId, principal.getId());
         projectService.deleteRun(runId, principal.getId());
+        historyService.record(principal.getId(), "AI", "RUN_DELETED");
         return ResponseEntity.noContent().build();
+    }
+
+    private void recordGeneratedRun(UUID userId, GenerationRunResponse run) {
+        historyService.record(userId, "AI", "GENERATED");
+    }
+
+    private static String sanitizeJobError(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return "AI generation failed.";
+        }
+        String redacted = raw.replaceAll("https?://[^\\s\"'<>]+", "[URL redacted]")
+            .replaceAll("(?i)(AIza[0-9A-Za-z_-]{10,}|Bearer\\s+[A-Za-z0-9._-]+)", "[redacted]");
+        return redacted.length() > 300 ? redacted.substring(0, 300) : redacted;
     }
 }

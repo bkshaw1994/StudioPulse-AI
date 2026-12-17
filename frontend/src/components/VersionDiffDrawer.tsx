@@ -48,7 +48,7 @@ export function VersionDiffDrawer({
     <div className="fixed inset-0 z-50 flex justify-end bg-black/50 backdrop-blur-sm">
       <div className="flex h-full w-full max-w-4xl flex-col border-l border-studio-border bg-studio-surface shadow-2xl">
         {/* Header */}
-        <div className="flex items-center justify-between border-b border-studio-border px-6 py-4">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-studio-border px-4 sm:px-6 py-3.5 sm:py-4">
           <div className="flex items-center gap-2.5">
             <GitCompare className="h-5 w-5 text-studio-pulse" />
             <div>
@@ -68,7 +68,7 @@ export function VersionDiffDrawer({
         </div>
 
         {/* Selectors */}
-        <div className="grid gap-4 border-b border-studio-border bg-studio-bg/60 px-6 py-4 sm:grid-cols-2">
+        <div className="grid gap-4 border-b border-studio-border bg-studio-bg/60 px-4 sm:px-6 py-4 sm:grid-cols-2">
           <div>
             <label className="block text-[11px] font-medium uppercase tracking-wider text-studio-muted mb-1">
               Baseline Snapshot (Run A)

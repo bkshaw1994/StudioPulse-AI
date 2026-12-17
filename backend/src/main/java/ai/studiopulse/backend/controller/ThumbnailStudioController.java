@@ -5,6 +5,7 @@ import ai.studiopulse.backend.dto.ThumbnailStudioDtos.GeneratedThumbnailImageRes
 import ai.studiopulse.backend.dto.ThumbnailStudioDtos.ThumbnailRecommendationRequest;
 import ai.studiopulse.backend.dto.ThumbnailStudioDtos.ThumbnailRecommendationResponse;
 import ai.studiopulse.backend.security.CustomUserDetails;
+import ai.studiopulse.backend.service.HistoryService;
 import ai.studiopulse.backend.service.ThumbnailStudioService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -27,6 +28,7 @@ import org.springframework.web.bind.annotation.RestController;
 public class ThumbnailStudioController {
 
     private final ThumbnailStudioService thumbnailStudioService;
+    private final HistoryService historyService;
 
     @PostMapping("/recommend")
     @Operation(summary = "Analyze a video's current thumbnail and recommend CTR/engagement upgrades + 4 new thumbnail concepts")
@@ -34,7 +36,9 @@ public class ThumbnailStudioController {
         @Valid @RequestBody ThumbnailRecommendationRequest request,
         @AuthenticationPrincipal CustomUserDetails principal
     ) {
-        return ResponseEntity.ok(thumbnailStudioService.recommendThumbnails(request, principal.getId()));
+        var result = thumbnailStudioService.recommendThumbnails(request, principal.getId());
+        historyService.record(principal.getId(), "THUMBNAIL", "ANALYZED");
+        return ResponseEntity.ok(result);
     }
 
     @PostMapping("/generate")
@@ -43,6 +47,8 @@ public class ThumbnailStudioController {
         @Valid @RequestBody GenerateThumbnailImageRequest request,
         @AuthenticationPrincipal CustomUserDetails principal
     ) {
-        return ResponseEntity.ok(thumbnailStudioService.generateThumbnailImage(request, principal.getId()));
+        var result = thumbnailStudioService.generateThumbnailImage(request, principal.getId());
+        historyService.record(principal.getId(), "THUMBNAIL", "GENERATED");
+        return ResponseEntity.ok(result);
     }
 }

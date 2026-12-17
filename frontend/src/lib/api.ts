@@ -1,4 +1,4 @@
-import {
+import type {
   AiJobStatusResponse,
   AiStatusResponse,
   ApiKeyStatusResponse,
@@ -8,19 +8,25 @@ import {
   DashboardStatsResponse,
   GeneratedThumbnailImageResponse,
   GenerationRunResponse,
+  HistoryEventResponse,
   LiveYoutubeVideoResponse,
   ModifierType,
   OauthUrlResponse,
+  PostProgressResponse,
   ProjectResponse,
+  QueuedShortResponse,
   SectionType,
+  ShortCutMode,
   SourceType,
+  SyncNewLongUploadsResponse,
   ThumbnailRecommendationResponse,
   ThumbnailUploadResponse,
   UpdateYoutubeVideoResponse,
   UserSummary,
   VideoRevisionResponse,
+  YoutubeAutoReplySettingsResponse,
   YoutubeConnectionStatusResponse,
-} from "@/types/api";
+} from "../types/api";
 
 const API_BASE_URL =
   process.env.NEXT_PUBLIC_API_URL?.replace(/\/+$/, "") || "http://localhost:8080";
@@ -167,6 +173,62 @@ async function fetchWithAuth(
   return response;
 }
 
+async function postFormWithUploadProgress(
+  url: string,
+  form: FormData,
+  onProgress: (loaded: number, total: number) => void
+): Promise<Response> {
+  const send = (token?: string): Promise<Response> =>
+    new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open("POST", url);
+
+      const accessToken = token ?? getStoredToken();
+      if (accessToken) {
+        xhr.setRequestHeader("Authorization", `Bearer ${accessToken}`);
+      }
+
+      xhr.upload.addEventListener("progress", (event) => {
+        if (event.lengthComputable && event.total > 0) {
+          onProgress(event.loaded, event.total);
+        }
+      });
+      xhr.addEventListener("load", () => {
+        if (xhr.status === 0) {
+          reject(new Error("Clip upload failed before the server responded."));
+          return;
+        }
+        const headers = new Headers();
+        const contentType = xhr.getResponseHeader("Content-Type");
+        if (contentType) {
+          headers.set("Content-Type", contentType);
+        }
+        resolve(
+          new Response(xhr.responseText, {
+            status: xhr.status,
+            statusText: xhr.statusText,
+            headers,
+          })
+        );
+      });
+      xhr.addEventListener("error", () => reject(new Error("Network error while uploading the clip.")));
+      xhr.addEventListener("abort", () => reject(new Error("Clip upload was cancelled.")));
+      xhr.send(form);
+    });
+
+  let response = await send();
+  if (response.status === 401) {
+    const freshToken = await refreshAccessToken();
+    if (freshToken) {
+      response = await send(freshToken);
+    } else {
+      clearAuthSession();
+      redirectToLogin("session_expired");
+    }
+  }
+  return response;
+}
+
 async function parseErrorResponse(response: Response): Promise<ApiError> {
   try {
     const body = await response.json();
@@ -217,7 +279,15 @@ export const api = {
       false
     ),
 
-  register: (payload: { fullName?: string; email: string; password: string }) =>
+  register: (payload: {
+    fullName?: string;
+    email: string;
+    password: string;
+    youtubeChannelUrl?: string;
+    googleOauthToken?: string;
+    googleOauthClientId?: string;
+    googleOauthClientSecret?: string;
+  }) =>
     request<AuthResponse>(
       "/api/auth/register",
       { method: "POST", body: JSON.stringify(payload) },
@@ -252,6 +322,9 @@ export const api = {
   },
 
   me: () => request<UserSummary>("/api/auth/me", { method: "GET" }),
+
+  completeOnboarding: () =>
+    request<UserSummary>("/api/auth/onboarding/complete", { method: "POST" }),
 
   getMyChannel: async (): Promise<ProjectResponse | null> => {
     const response = await fetchWithAuth(`${API_BASE_URL}/api/channel`, { method: "GET" }, true);
@@ -291,6 +364,8 @@ export const api = {
     request<ApiKeyStatusResponse>("/api/settings/api-key", { method: "DELETE" }),
 
   listProjects: () => request<ProjectResponse[]>("/api/projects", { method: "GET" }),
+
+  listHistoryEvents: () => request<HistoryEventResponse[]>("/api/history", { method: "GET" }),
 
   getProject: (projectId: string) =>
     request<ProjectResponse>(`/api/projects/${projectId}`, { method: "GET" }),
@@ -531,6 +606,17 @@ export const api = {
       method: "GET",
     }),
 
+  getYoutubeAutoReplySettings: () =>
+    request<YoutubeAutoReplySettingsResponse>("/api/youtube/auto-reply", {
+      method: "GET",
+    }),
+
+  saveYoutubeAutoReplySettings: (payload: { enabled: boolean; instructions: string }) =>
+    request<YoutubeAutoReplySettingsResponse>("/api/youtube/auto-reply", {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    }),
+
   saveYoutubeOauthCredentials: (payload: { clientId: string; clientSecret: string }) =>
     request<YoutubeConnectionStatusResponse>("/api/youtube/oauth/credentials", {
       method: "PUT",
@@ -540,6 +626,16 @@ export const api = {
   getYoutubeOauthAuthorizeUrl: () =>
     request<OauthUrlResponse>("/api/youtube/oauth/authorize-url", {
       method: "POST",
+    }),
+
+  connectYoutubeOauthToken: (payload: {
+    oauthToken: string;
+    clientId?: string;
+    clientSecret?: string;
+  }) =>
+    request<YoutubeConnectionStatusResponse>("/api/youtube/oauth/token", {
+      method: "POST",
+      body: JSON.stringify(payload),
     }),
 
   disconnectYoutubeOauth: () =>
@@ -627,4 +723,129 @@ export const api = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
+
+  listQueuedShorts: () =>
+    request<QueuedShortResponse[]>("/api/shorts-queue", { method: "GET" }),
+
+  createShortFromLongVideo: (payload: {
+    sourceVideoId: string;
+    sourceVideoTitle?: string;
+    sourceThumbnailUrl?: string;
+    sourceDurationSeconds?: number;
+    tone?: string;
+    scheduledForIso?: string;
+    autoCreated?: boolean;
+    regenerate?: boolean;
+    cutMode?: ShortCutMode;
+  }) =>
+    request<QueuedShortResponse>("/api/shorts-queue/from-video", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
+  syncNewLongUploads: (payload: {
+    videos: Array<{
+      videoId: string;
+      title?: string;
+      thumbnailUrl?: string;
+      durationSeconds?: number;
+    }>;
+    tone?: string;
+    scheduledForIso?: string;
+    cutMode?: ShortCutMode;
+  }) =>
+    request<SyncNewLongUploadsResponse>("/api/shorts-queue/sync-uploads", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
+  updateQueuedShort: (
+    shortId: string,
+    payload: {
+      shortTitle?: string;
+      hookLine?: string;
+      clipTimeRange?: string;
+      onScreenText?: string;
+      verticalCropNotes?: string;
+      shortsCaption?: string;
+      hashtagsCsv?: string;
+      status?: string;
+      scheduledForIso?: string;
+      cutMode?: ShortCutMode;
+    }
+  ) =>
+    request<QueuedShortResponse>(`/api/shorts-queue/${encodeURIComponent(shortId)}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }),
+
+  deleteQueuedShort: (shortId: string) =>
+    request<void>(`/api/shorts-queue/${encodeURIComponent(shortId)}`, {
+      method: "DELETE",
+    }),
+
+  postQueuedShortNow: async (
+    shortId: string,
+    options: {
+      videoFile?: File | null;
+      useAutoCut?: boolean;
+      privacyStatus?: "public" | "unlisted" | "private";
+      onUploadProgress?: (loaded: number, total: number) => void;
+    } = {}
+  ): Promise<QueuedShortResponse> => {
+    const form = new FormData();
+    form.append("privacyStatus", options.privacyStatus ?? "public");
+    form.append("useAutoCut", options.useAutoCut ? "true" : "false");
+    if (options.videoFile) {
+      form.append("videoFile", options.videoFile);
+    }
+    const url = `${API_BASE_URL}/api/shorts-queue/${encodeURIComponent(shortId)}/post-now`;
+    const response = options.onUploadProgress
+      ? await postFormWithUploadProgress(url, form, options.onUploadProgress)
+      : await fetchWithAuth(url, { method: "POST", body: form }, true);
+    if (!response.ok) {
+      throw await parseErrorResponse(response);
+    }
+    return (await response.json()) as QueuedShortResponse;
+  },
+
+  getQueuedShortPostProgress: (shortId: string) =>
+    request<PostProgressResponse>(
+      `/api/shorts-queue/${encodeURIComponent(shortId)}/post-progress`,
+      { method: "GET" }
+    ),
+
+  cutQueuedShortNow: async (
+    shortId: string,
+    sourceFile?: File | null
+  ): Promise<QueuedShortResponse> => {
+    if (sourceFile) {
+      const form = new FormData();
+      form.append("videoFile", sourceFile);
+      const response = await fetchWithAuth(
+        `${API_BASE_URL}/api/shorts-queue/${encodeURIComponent(shortId)}/cut`,
+        { method: "POST", body: form },
+        true
+      );
+      if (!response.ok) {
+        throw await parseErrorResponse(response);
+      }
+      return (await response.json()) as QueuedShortResponse;
+    }
+    return request<QueuedShortResponse>(`/api/shorts-queue/${encodeURIComponent(shortId)}/cut`, {
+      method: "POST",
+    });
+  },
+
+  fetchCutShortClipBlob: async (shortId: string): Promise<Blob> => {
+    const response = await fetchWithAuth(
+      `${API_BASE_URL}/api/shorts-queue/${encodeURIComponent(shortId)}/clip.mp4`,
+      { method: "GET" },
+      true
+    );
+    if (!response.ok) {
+      throw await parseErrorResponse(response);
+    }
+    return response.blob();
+  },
 };

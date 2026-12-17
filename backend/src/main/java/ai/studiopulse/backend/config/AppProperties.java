@@ -18,6 +18,8 @@ public class AppProperties {
     private Quota quota = new Quota();
     private Gemini gemini = new Gemini();
     private YoutubeOauth youtubeOauth = new YoutubeOauth();
+    private Security security = new Security();
+    private Supabase supabase = new Supabase();
 
     @Getter
     @Setter
@@ -69,5 +71,23 @@ public class AppProperties {
         private String clientSecret;
         private String redirectUri = "http://localhost:8080/api/youtube/oauth/callback";
         private String frontendUrl = "http://localhost:3000";
+    }
+
+    @Getter
+    @Setter
+    public static class Security {
+        private boolean swaggerEnabled = true;
+        private boolean rateLimitEnabled = true;
+        private int userRateLimitPerMinute = 180;
+        private int aiRateLimitPerMinute = 45;
+        private int authRateLimitPerMinute = 30;
+    }
+
+    @Getter
+    @Setter
+    public static class Supabase {
+        private boolean enabled = true;
+        private String url;
+        private String secretKey;
     }
 }

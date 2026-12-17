@@ -5,9 +5,12 @@ import { useRouter } from "next/navigation";
 import { FormEvent, useEffect, useState } from "react";
 import { ArrowRight, Loader2, Sparkles } from "lucide-react";
 import { api, ApiError, storeAuthSession } from "@/lib/api";
+import { useAppDispatch } from "@/store/hooks";
+import { clearWorkspaceState } from "@/store/workspaceSlice";
 
 export default function LoginPage() {
   const router = useRouter();
+  const dispatch = useAppDispatch();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -30,6 +33,7 @@ export default function LoginPage() {
     setSubmitting(true);
     try {
       const auth = await api.login({ email, password });
+      dispatch(clearWorkspaceState());
       storeAuthSession(auth);
       router.push("/dashboard");
     } catch (err) {
