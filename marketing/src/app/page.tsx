@@ -4,6 +4,7 @@ import { HeroPreviewToggle } from "@/components/HeroPreviewToggle";
 import { MarketingHeader } from "@/components/MarketingHeader";
 import { RevealObserver } from "@/components/RevealObserver";
 import { TitleCheckerDemo } from "@/components/TitleCheckerDemo";
+import { WaitlistSubscribeForm } from "@/components/WaitlistSubscribeForm";
 import { WorkflowTabs } from "@/components/WorkflowTabs";
 
 export const dynamic = "force-dynamic";
@@ -30,6 +31,11 @@ function resolveSafeHttpUrl(candidate: string | undefined, fallback: string): st
 }
 
 const FAQ_ITEMS: FaqEntry[] = [
+  {
+    question: "When is StudioPulse AI v2 launching publicly?",
+    answer:
+      "StudioPulse AI v2 is launching soon! Enter your email in our Launch Notification form to get notified first on launch day—existing early-access creators can Sign In, Sign Up, or Launch the preview app directly from this portal.",
+  },
   {
     question: "Do I need a Gemini API key to try StudioPulse AI?",
     answer:
@@ -227,35 +233,47 @@ export default async function HomePage({ searchParams }: Readonly<HomePageProps>
             <div>
               <span className="eyebrow">
                 <span className="pulse-dot" aria-hidden="true" />
-                Powered by Google Gemini Multimodal AI
+                Launching Soon &bull; Early Access Waitlist Open
               </span>
               <h1>
                 Turn Every YouTube Upload Into{" "}
                 <span className="gradient-text">High-CTR Packaging &amp; Growth</span>
               </h1>
               <p className="hero-lead">
-                Stop guessing titles, upload hours, or why Shorts views differ from Long Videos.
-                StudioPulse AI v2 unites a 3-agent Gemini packaging pipeline, 9:16 Shorts
-                auto-cutting, separate Shorts vs. Long analytics, and localized Best Upload Time
+                StudioPulse AI v2 is <strong>launching soon</strong>. Join the launch list to get
+                notified the moment public access opens &mdash; uniting 3-agent Gemini packaging,
+                9:16 Shorts cutting, separate Shorts vs. Long analytics, and Best Upload Time
                 predictions.
               </p>
 
-              <div className="hero-cta-row">
-                <a href={`${appBaseUrl}/dashboard`} className="btn btn-primary btn-lg">
-                  Launch StudioPulse App &rarr;
+              <div className="hero-waitlist-box">
+                <p className="hero-waitlist-title">Get Notified When We Launch</p>
+                <p className="hero-waitlist-sub">
+                  Subscribe with your email to unlock day-one launch alerts and creator early access.
+                </p>
+                <WaitlistSubscribeForm compact source="hero-waitlist" />
+              </div>
+
+              <div className="secondary-access-row">
+                <span className="secondary-access-label">Creator / Preview Access:</span>
+                <a href={`${appBaseUrl}/register`} className="btn btn-secondary">
+                  Sign Up
                 </a>
-                <a href={`${appBaseUrl}/register`} className="btn btn-secondary btn-lg">
-                  Create Free Account
+                <a href={`${appBaseUrl}/login`} className="btn btn-secondary">
+                  Sign In
                 </a>
-                <a href="#tester" className="btn btn-secondary btn-lg">
-                  Test Your Title Live
+                <a href={`${appBaseUrl}/dashboard`} className="btn btn-secondary">
+                  Launch App &rarr;
+                </a>
+                <a href="#tester" className="btn btn-secondary">
+                  Live Title Demo
                 </a>
               </div>
 
               <div className="hero-badges">
+                <span className="hero-badge">✓ Launching Soon</span>
                 <span className="hero-badge">✓ 00:00 Chapter Validation</span>
                 <span className="hero-badge">✓ 9:16 Shorts Auto-Clipper</span>
-                <span className="hero-badge">✓ Best Upload Day &amp; Hour</span>
                 <span className="hero-badge">✓ AES-256-GCM BYOK Keys</span>
               </div>
             </div>
@@ -566,23 +584,30 @@ export default async function HomePage({ searchParams }: Readonly<HomePageProps>
           </div>
         </section>
 
-        {/* Final CTA Banner */}
-        <section className="section">
+        {/* Final Waitlist & CTA Banner */}
+        <section id="waitlist" className="section">
           <div className="container">
             <div className="cta-banner">
-              <div>
-                <h2>Ready to Launch Your Next Video Smarter?</h2>
+              <div style={{ flex: "1 1 360px" }}>
+                <span className="section-kicker">Launching Soon &bull; Priority Notifications</span>
+                <h2>Get Notified as Soon as StudioPulse AI Launches</h2>
                 <p className="section-sub">
-                  Connect your YouTube channel URL in seconds and unlock AI packaging, 9:16 Shorts
-                  cutting, separate Shorts vs. Long analytics, and data-backed upload timing.
+                  Drop your email (and optionally your YouTube channel) to receive your invite the
+                  moment public launch goes live. Already invited? Sign Up, Sign In, or Launch App below.
                 </p>
+                <div style={{ marginTop: "1rem" }}>
+                  <WaitlistSubscribeForm source="footer-waitlist" />
+                </div>
               </div>
               <div className="cta-actions">
-                <a href={`${appBaseUrl}/register`} className="btn btn-primary btn-lg">
-                  Create Free Account
+                <a href={`${appBaseUrl}/register`} className="btn btn-secondary btn-lg">
+                  Sign Up
                 </a>
-                <a href={`${appBaseUrl}/dashboard`} className="btn btn-secondary btn-lg">
-                  Open Studio App &rarr;
+                <a href={`${appBaseUrl}/login`} className="btn btn-secondary btn-lg">
+                  Sign In
+                </a>
+                <a href={`${appBaseUrl}/dashboard`} className="btn btn-primary btn-lg">
+                  Launch App &rarr;
                 </a>
               </div>
             </div>

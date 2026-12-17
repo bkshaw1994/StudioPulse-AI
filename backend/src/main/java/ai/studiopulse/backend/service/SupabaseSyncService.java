@@ -3,6 +3,7 @@ package ai.studiopulse.backend.service;
 import ai.studiopulse.backend.config.AppProperties;
 import ai.studiopulse.backend.entity.GenerationRun;
 import ai.studiopulse.backend.entity.HistoryEvent;
+import ai.studiopulse.backend.entity.LaunchSubscriber;
 import ai.studiopulse.backend.entity.QueuedShort;
 import ai.studiopulse.backend.entity.RefreshToken;
 import ai.studiopulse.backend.entity.User;
@@ -12,6 +13,7 @@ import ai.studiopulse.backend.entity.YoutubeAutoReplyAttempt;
 import ai.studiopulse.backend.entity.YoutubeAutoReplySettings;
 import ai.studiopulse.backend.repository.GenerationRunRepository;
 import ai.studiopulse.backend.repository.HistoryEventRepository;
+import ai.studiopulse.backend.repository.LaunchSubscriberRepository;
 import ai.studiopulse.backend.repository.QueuedShortRepository;
 import ai.studiopulse.backend.repository.RefreshTokenRepository;
 import ai.studiopulse.backend.repository.UserRepository;
@@ -77,6 +79,8 @@ public class SupabaseSyncService {
     private YoutubeAutoReplyAttemptRepository autoReplyAttemptRepository;
     @Autowired(required = false)
     private RefreshTokenRepository refreshTokenRepository;
+    @Autowired(required = false)
+    private LaunchSubscriberRepository launchSubscriberRepository;
 
     @Autowired
     public SupabaseSyncService(
@@ -173,6 +177,11 @@ public class SupabaseSyncService {
                         upsertRowSync("refresh_tokens", toRefreshTokenRow(rt));
                     }
                 }
+                if (launchSubscriberRepository != null) {
+                    for (LaunchSubscriber ls : launchSubscriberRepository.findAll()) {
+                        upsertRowSync("launch_subscribers", toLaunchSubscriberRow(ls));
+                    }
+                }
                 log.info("Synchronized {} user record(s) with Supabase", users.size());
             } catch (Exception ex) {
                 log.warn("Initial Supabase backfill warning: {}", ex.getClass().getSimpleName());
@@ -232,6 +241,12 @@ public class SupabaseSyncService {
         if (token == null || !isActive()) return;
         Map<String, Object> row = toRefreshTokenRow(token);
         submitTask(() -> upsertRowSync("refresh_tokens", row));
+    }
+
+    public void syncLaunchSubscriber(LaunchSubscriber subscriber) {
+        if (subscriber == null || !isActive()) return;
+        Map<String, Object> row = toLaunchSubscriberRow(subscriber);
+        submitTask(() -> upsertRowSync("launch_subscribers", row));
     }
 
     public void deleteRecord(String table, UUID id) {
@@ -470,6 +485,17 @@ public class SupabaseSyncService {
         m.put("expires_at", rt.getExpiresAt() != null ? rt.getExpiresAt().toString() : null);
         m.put("revoked_at", rt.getRevokedAt() != null ? rt.getRevokedAt().toString() : null);
         m.put("created_at", rt.getCreatedAt() != null ? rt.getCreatedAt().toString() : null);
+        return m;
+    }
+
+    private Map<String, Object> toLaunchSubscriberRow(LaunchSubscriber ls) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("id", ls.getId());
+        m.put("email", ls.getEmail());
+        m.put("full_name", ls.getFullName());
+        m.put("youtube_channel_url", ls.getYoutubeChannelUrl());
+        m.put("source", ls.getSource());
+        m.put("created_at", ls.getCreatedAt() != null ? ls.getCreatedAt().toString() : null);
         return m;
     }
 
