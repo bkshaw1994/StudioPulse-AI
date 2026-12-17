@@ -868,24 +868,56 @@ h2 {
   color: var(--accent);
 }
 
-/* Scroll Reveal */
-[data-reveal] {
+/* Scroll Reveal (progressive enhancement; visible by default for crawlers and non-JS) */
+.js-reveal-ready [data-reveal] {
   opacity: 0;
   transform: translateY(10px);
   transition: opacity 0.4s ease, transform 0.4s ease;
 }
 
-[data-reveal].revealed {
+.js-reveal-ready [data-reveal].revealed {
   opacity: 1;
   transform: translateY(0);
 }
 
 @media (prefers-reduced-motion: reduce) {
-  [data-reveal] {
+  .js-reveal-ready [data-reveal] {
     opacity: 1;
     transform: none;
     transition: none;
   }
+}
+
+.tester-meter-meta {
+  display: flex;
+  justify-content: space-between;
+  font-size: 0.8rem;
+}
+
+.feed-preview-title {
+  font-weight: 700;
+  font-size: 0.95rem;
+  line-height: 1.35;
+}
+
+.feed-preview-sub {
+  font-size: 0.74rem;
+  color: var(--muted);
+}
+
+.cta-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.7rem;
+}
+
+.card code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.82em;
+  background: var(--elevated);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  padding: 0.08rem 0.35rem;
 }
 
 /* Responsive Breakpoints */
