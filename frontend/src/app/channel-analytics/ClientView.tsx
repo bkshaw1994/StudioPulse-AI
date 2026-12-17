@@ -50,7 +50,6 @@ export default function ChannelAnalyticsPage() {
     loading,
     loadingSnapshot,
     error: workspaceError,
-    forceRefreshSnapshot,
   } = useStudioWorkspace();
 
   const latestAuditFromRuns = useMemo(
@@ -65,15 +64,6 @@ export default function ChannelAnalyticsPage() {
   const [pipelineStage, setPipelineStage] = useState<string>("IDLE");
   const [localError, setLocalError] = useState<string | null>(null);
   const error = localError ?? workspaceError;
-
-  const fetchSnapshot = async () => {
-    setLocalError(null);
-    try {
-      await forceRefreshSnapshot();
-    } catch (err) {
-      setLocalError(err instanceof Error ? err.message : "Failed to refresh channel analytics");
-    }
-  };
 
   const handleRunChannelImprovements = async () => {
     if (!channel) return;
@@ -174,7 +164,7 @@ export default function ChannelAnalyticsPage() {
         area: "Low-Reach Uploads (<50% Format Avg)",
         severity: "high",
         finding: `${underperformers.length} upload(s) sit below 50% of their own format average (Long ${Math.round(longMetrics.avgViews).toLocaleString()} / Shorts ${Math.round(shortMetrics.avgViews).toLocaleString()}).`,
-        recommendation: "Refresh titles + upgrade thumbnails in Thumbnail Studio to trigger a fresh wave of Suggested & Browse impressions.",
+        recommendation: "Regenerate titles + upgrade thumbnails in Thumbnail Studio to trigger a fresh wave of Suggested & Browse impressions.",
         actionHref: `/videos/${underperformers[0].videoId}`,
         actionLabel: "Boost Reach on Lowest Video",
       });
@@ -310,8 +300,6 @@ export default function ChannelAnalyticsPage() {
                 ) : snapshot ? (
                   <ChannelAnalyticsDashboard
                     snapshot={snapshot}
-                    refreshing={loadingSnapshot}
-                    onRefresh={() => fetchSnapshot()}
                     showVideoList={false}
                   />
                 ) : null}
@@ -362,7 +350,7 @@ export default function ChannelAnalyticsPage() {
                       className="inline-flex items-center gap-1.5 rounded-xl bg-studio-accent px-4 py-2 text-xs font-semibold text-studio-accent-ink hover:opacity-90 disabled:opacity-50"
                     >
                       <Sparkles className="h-3.5 w-3.5" />
-                      {auditRun?.channelAudit ? "Refresh AI Improvement Audit" : "Generate Full AI Improvement Plan"}
+                      {auditRun?.channelAudit ? "Run AI Improvement Audit Again" : "Generate Full AI Improvement Plan"}
                     </button>
                   </div>
 

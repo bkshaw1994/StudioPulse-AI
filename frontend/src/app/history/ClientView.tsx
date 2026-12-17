@@ -1,10 +1,11 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { AlertCircle, History, Loader2, RefreshCw } from "lucide-react";
+import { AlertCircle, History } from "lucide-react";
 import { StudioShell } from "@/components/StudioShell";
 import { DataLoadingState } from "@/components/LoadingState";
 import { HydrationSafeDateTime } from "@/components/HydrationSafeDateTime";
+import { useAutoRefreshRequest } from "@/hooks/useAutoRefreshRequest";
 import { api } from "@/lib/api";
 import { useStudioWorkspace } from "@/store/useStudioWorkspace";
 import type { HistoryEventResponse } from "@/types/api";
@@ -47,8 +48,8 @@ export default function HistoryPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const loadHistory = useCallback(async () => {
-    setLoading(true);
+  const loadHistory = useCallback(async (showLoading = true) => {
+    if (showLoading) setLoading(true);
     setError(null);
     try {
       setEvents(await api.listHistoryEvents());
@@ -63,23 +64,16 @@ export default function HistoryPage() {
     void loadHistory();
   }, [loadHistory]);
 
+  useAutoRefreshRequest((source) => {
+    return loadHistory(source !== "automatic");
+  });
+
   return (
     <StudioShell
       user={user}
       aiConfigured={aiStatus?.configured}
       pageTitle="History"
       pageSubtitle="A timeline of changes and actions completed in StudioPulse"
-      headerActions={
-        <button
-          type="button"
-          onClick={() => void loadHistory()}
-          disabled={loading}
-          className="inline-flex items-center gap-2 rounded-xl border border-studio-border bg-studio-bg px-3 py-2 text-xs font-medium text-studio-muted transition hover:border-studio-accent/50 hover:text-studio-ink disabled:opacity-50"
-        >
-          {loading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
-          Refresh
-        </button>
-      }
     >
       <main className="mx-auto w-full max-w-5xl flex-1 space-y-5 px-4 py-6 sm:px-6">
         <section className="rounded-2xl border border-studio-border bg-studio-surface p-5 sm:p-6">

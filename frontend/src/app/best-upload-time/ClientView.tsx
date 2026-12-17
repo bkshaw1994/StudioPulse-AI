@@ -9,8 +9,6 @@ import {
   Film,
   Flame,
   Globe,
-  Loader2,
-  RefreshCw,
   Sparkles,
   TrendingUp,
   Tv,
@@ -55,15 +53,12 @@ export default function BestUploadTimePage() {
     snapshot,
     aiStatus,
     loading,
-    loadingSnapshot: refreshing,
     error: workspaceError,
-    forceRefreshSnapshot,
   } = useStudioWorkspace();
   const selectedTz = useAppSelector((s) => s.ui.preferredTimeZone);
 
   const [scopeTab, setScopeTab] = useState<ScopeTab>("long");
-  const [localError, setLocalError] = useState<string | null>(null);
-  const error = localError ?? workspaceError;
+  const error = workspaceError;
 
   useEffect(() => {
     void _router;
@@ -75,15 +70,6 @@ export default function BestUploadTimePage() {
       window.localStorage.setItem("studiopulse_timezone", tz);
     } catch {
       // ignore
-    }
-  };
-
-  const handleRefresh = async () => {
-    setLocalError(null);
-    try {
-      await forceRefreshSnapshot();
-    } catch (err) {
-      setLocalError(err instanceof Error ? err.message : "Failed to refresh channel timestamps");
     }
   };
 
@@ -166,21 +152,6 @@ export default function BestUploadTimePage() {
               ))}
             </select>
           </div>
-          {channel && (
-            <button
-              type="button"
-              disabled={refreshing}
-              onClick={handleRefresh}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-studio-border bg-studio-elevated px-3 py-1.5 text-xs font-semibold text-studio-ink hover:border-studio-accent disabled:opacity-50"
-            >
-              {refreshing ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <RefreshCw className="h-3.5 w-3.5" />
-              )}
-              Sync Timestamps
-            </button>
-          )}
         </>
       }
     >

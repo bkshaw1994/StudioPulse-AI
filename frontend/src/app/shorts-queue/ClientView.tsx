@@ -30,6 +30,7 @@ import {
 import { CopyButton } from "@/components/CopyButton";
 import { PaginationBar } from "@/components/PaginationBar";
 import { StudioShell } from "@/components/StudioShell";
+import { useAutoRefreshRequest } from "@/hooks/useAutoRefreshRequest";
 import {
   DataLoadingState,
   StudioLoadingState,
@@ -66,9 +67,7 @@ export default function ShortsQueuePage() {
     snapshot,
     aiStatus,
     loading,
-    loadingSnapshot,
     error: workspaceError,
-    forceRefreshSnapshot,
   } = useStudioWorkspace();
 
   const [queuedShorts, setQueuedShorts] = useState<QueuedShortResponse[]>([]);
@@ -174,8 +173,8 @@ export default function ShortsQueuePage() {
     }
   }, [user]);
 
-  const loadQueue = useCallback(async () => {
-    setLoadingQueue(true);
+  const loadQueue = useCallback(async (silent = false) => {
+    if (!silent) setLoadingQueue(true);
     try {
       const [items, ytStatus] = await Promise.all([
         api.listQueuedShorts(),
@@ -191,6 +190,10 @@ export default function ShortsQueuePage() {
       setLoadingQueue(false);
     }
   }, []);
+
+  useAutoRefreshRequest((source) => {
+    return loadQueue(source === "automatic");
+  });
 
   const handleConnectYoutubeOauth = async () => {
     setLocalError(null);
@@ -497,12 +500,6 @@ export default function ShortsQueuePage() {
     }
   };
 
-  const handleRefreshAll = async () => {
-    setLocalError(null);
-    autoSyncedRef.current = false;
-    await Promise.all([forceRefreshSnapshot(), loadQueue()]);
-  };
-
   const filteredQueue = useMemo(() => {
     if (statusFilter === "ALL") return queuedShorts;
     return queuedShorts.filter((s) => s.status === statusFilter);
@@ -571,15 +568,6 @@ export default function ShortsQueuePage() {
             >
               <Zap className="h-3.5 w-3.5" />
               Auto-Create on Upload: {autoQueueEnabled ? "ON" : "OFF"}
-            </button>
-            <button
-              type="button"
-              disabled={loadingSnapshot}
-              onClick={handleRefreshAll}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-studio-border bg-studio-bg px-3 py-1.5 text-xs font-medium text-studio-ink hover:border-studio-accent disabled:opacity-50"
-            >
-              <RefreshCw className={`h-3.5 w-3.5 ${loadingSnapshot ? "animate-spin" : ""}`} />
-              Sync Channel
             </button>
             {youtubeStatus?.connected ? (
               <Link

@@ -14,7 +14,6 @@ import {
   Flame,
   Image as ImageIcon,
   Loader2,
-  RefreshCw,
   Scissors,
   Search,
   Sparkles,
@@ -28,6 +27,7 @@ import { GraphRangeButtons } from "@/components/GraphRangeButtons";
 import { PaginationBar } from "@/components/PaginationBar";
 import { StudioShell } from "@/components/StudioShell";
 import { StudioLoadingState } from "@/components/LoadingState";
+import { useAutoRefreshRequest } from "@/hooks/useAutoRefreshRequest";
 import { api } from "@/lib/api";
 import {
   computeFormatMetrics,
@@ -63,9 +63,7 @@ export default function VideoAnalyticsPage() {
     runs,
     aiStatus,
     loading,
-    loadingSnapshot: refreshing,
     error: workspaceError,
-    forceRefreshSnapshot,
   } = useStudioWorkspace();
 
   const latestAuditFromRuns = useMemo(
@@ -87,15 +85,6 @@ export default function VideoAnalyticsPage() {
   const [filterMode, setFilterMode] = useState<FilterMode>("all");
   const [sortBy, setSortBy] = useState<SortKey>("newest");
 
-  const refreshVideos = useCallback(async () => {
-    setLocalError(null);
-    try {
-      await forceRefreshSnapshot();
-    } catch (err) {
-      setLocalError(err instanceof Error ? err.message : "Failed to fetch video analytics");
-    }
-  }, [forceRefreshSnapshot]);
-
   useEffect(() => {
     if (!user) return;
     api
@@ -111,6 +100,24 @@ export default function VideoAnalyticsPage() {
         // ignore background fetch error
       });
   }, [user]);
+
+  const refreshQueuedVideos = useCallback(async () => {
+    if (!user) return;
+    try {
+      const items = await api.listQueuedShorts();
+      const next: Record<string, boolean> = {};
+      for (const item of items) {
+        next[item.sourceVideoId] = true;
+      }
+      setQueuedVideoIds(next);
+    } catch (err) {
+      setLocalError(err instanceof Error ? err.message : "Failed to refresh queued Shorts");
+    }
+  }, [user]);
+
+  useAutoRefreshRequest(() => {
+    return refreshQueuedVideos();
+  });
 
   const handleCreateFutureShort = useCallback(
     async (video: ChannelVideoDto) => {
@@ -450,30 +457,13 @@ export default function VideoAnalyticsPage() {
       pageTitle="Content & Video Analytics"
       pageSubtitle={channel ? `${snapshot?.channelTitle || channel.title} • Per-Video Reach & Optimization` : "Per-Video Analytics"}
       headerActions={
-        <>
-          <Link
-            href="/channel-analytics"
-            className="inline-flex items-center gap-1.5 rounded-xl border border-studio-border bg-studio-bg px-3 py-1.5 text-xs font-medium text-studio-ink hover:border-studio-emerald"
-          >
-            <BarChart3 className="h-3.5 w-3.5 text-studio-emerald" />
-            Channel Analytics
-          </Link>
-          {channel && (
-            <button
-              type="button"
-              disabled={refreshing}
-              onClick={() => refreshVideos()}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-studio-border bg-studio-elevated px-3 py-1.5 text-xs font-semibold text-studio-ink hover:border-studio-accent disabled:opacity-50"
-            >
-              {refreshing ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <RefreshCw className="h-3.5 w-3.5" />
-              )}
-              Refresh Videos
-            </button>
-          )}
-        </>
+        <Link
+          href="/channel-analytics"
+          className="inline-flex items-center gap-1.5 rounded-xl border border-studio-border bg-studio-bg px-3 py-1.5 text-xs font-medium text-studio-ink hover:border-studio-emerald"
+        >
+          <BarChart3 className="h-3.5 w-3.5 text-studio-emerald" />
+          Channel Analytics
+        </Link>
       }
     >
       <main className="mx-auto w-full max-w-[1440px] px-3 sm:px-6 py-4 sm:py-6 space-y-5 sm:space-y-6">
@@ -861,7 +851,7 @@ export default function VideoAnalyticsPage() {
                     ) : (
                       <>
                         <Sparkles className="h-3.5 w-3.5" />
-                        <span>{auditRun?.channelAudit ? "Refresh AI Reach Plan" : "Generate AI Reach Plan"}</span>
+                        <span>{auditRun?.channelAudit ? "Regenerate AI Reach Plan" : "Generate AI Reach Plan"}</span>
                       </>
                     )}
                   </button>

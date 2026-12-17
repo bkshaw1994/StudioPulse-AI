@@ -18,7 +18,7 @@ import {
   Image as ImageIcon,
   Loader2,
   Play,
-  RefreshCw,
+  ArrowLeftRight,
   Send,
   Sparkles,
   Trash2,
@@ -79,10 +79,8 @@ export default function ChannelDashboardPage() {
     aiStatus,
     snapshot: channelSnapshot,
     loading,
-    loadingSnapshot,
     connectingChannel: connecting,
     error: workspaceError,
-    forceRefreshSnapshot,
   } = useStudioWorkspace();
 
   const [activeRun, setActiveRun] = useState<GenerationRunResponse | null>(null);
@@ -163,15 +161,6 @@ export default function ChannelDashboardPage() {
       setActiveRun(packagingRuns[0]);
     }
   }, [activeRun, packagingRuns]);
-
-  const fetchSnapshot = useCallback(async () => {
-    setLocalError(null);
-    try {
-      await forceRefreshSnapshot();
-    } catch (err) {
-      setLocalError(err instanceof Error ? err.message : "Failed to fetch channel summary");
-    }
-  }, [forceRefreshSnapshot]);
 
   const handleConnectChannel = async (e: FormEvent) => {
     e.preventDefault();
@@ -446,7 +435,7 @@ export default function ChannelDashboardPage() {
               onClick={() => setEditingChannelUrl(true)}
               className="inline-flex items-center gap-1.5 rounded-xl border border-studio-border bg-studio-bg px-3 py-1.5 text-xs font-medium text-studio-muted hover:border-studio-accent hover:text-studio-ink"
             >
-              <RefreshCw className="h-3.5 w-3.5" />
+              <ArrowLeftRight className="h-3.5 w-3.5" />
               Switch Channel
             </button>
           )}
@@ -496,19 +485,6 @@ export default function ChannelDashboardPage() {
                 )}
               </div>
             </div>
-            <button
-              type="button"
-              disabled={loadingSnapshot}
-              onClick={() => fetchSnapshot()}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-studio-border bg-studio-bg px-3 py-1.5 text-xs font-medium text-studio-ink hover:border-studio-accent disabled:opacity-50"
-            >
-              {loadingSnapshot ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <RefreshCw className="h-3.5 w-3.5" />
-              )}
-              Sync Summary
-            </button>
           </div>
 
           {/* 4 quick numeric counters (details are in their respective routes) */}

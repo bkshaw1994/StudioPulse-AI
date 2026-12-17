@@ -20,6 +20,7 @@ import {
 } from "lucide-react";
 import { CopyButton } from "@/components/CopyButton";
 import { HydrationSafeDateTime } from "@/components/HydrationSafeDateTime";
+import { useAutoRefreshRequest } from "@/hooks/useAutoRefreshRequest";
 import { api } from "@/lib/api";
 import {
   ChannelVideoDto,
@@ -88,8 +89,8 @@ export function YoutubePublishBetaPanel({
     if (oauthNotice) setBannerNotice(oauthNotice);
   }, [oauthNotice]);
 
-  const loadStatus = useCallback(async () => {
-    setLoadingStatus(true);
+  const loadStatus = useCallback(async (silent = false) => {
+    if (!silent) setLoadingStatus(true);
     try {
       const [s, revList] = await Promise.all([
         api.getYoutubePublishStatus(),
@@ -110,6 +111,10 @@ export function YoutubePublishBetaPanel({
   useEffect(() => {
     void loadStatus();
   }, [loadStatus]);
+
+  useAutoRefreshRequest((source) => {
+    return loadStatus(source === "automatic");
+  });
 
   useEffect(() => {
     if (initialVideo?.videoId) {
@@ -893,9 +898,9 @@ export function YoutubePublishBetaPanel({
                     {refreshingRevId === rev.id ? (
                       <Loader2 className="h-3 w-3 animate-spin" />
                     ) : (
-                      <RefreshCw className="h-3 w-3 text-studio-pulse" />
+                      <TrendingUp className="h-3 w-3 text-studio-pulse" />
                     )}
-                    Refresh Impact
+                    Update Impact
                   </button>
 
                   {rev.rollbackAvailable && (

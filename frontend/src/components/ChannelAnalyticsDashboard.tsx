@@ -9,8 +9,6 @@ import {
   Eye,
   Film,
   Flame,
-  Loader2,
-  RefreshCw,
   Search,
   ThumbsUp,
   TrendingUp,
@@ -35,8 +33,6 @@ import { ChannelSnapshotDto, ChannelVideoDto } from "@/types/api";
 
 interface ChannelAnalyticsDashboardProps {
   snapshot: ChannelSnapshotDto;
-  refreshing: boolean;
-  onRefresh: () => void;
   onPackageVideo?: (video: ChannelVideoDto) => void;
   showVideoList?: boolean;
 }
@@ -46,8 +42,6 @@ type FormatFilter = "all" | "long" | "short";
 
 export function ChannelAnalyticsDashboard({
   snapshot,
-  refreshing,
-  onRefresh,
   showVideoList = true,
 }: ChannelAnalyticsDashboardProps) {
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
@@ -230,19 +224,6 @@ export function ChannelAnalyticsDashboard({
               <Film className="h-3.5 w-3.5 text-studio-pulse" />
               Video Analytics ({snapshot.videoCount})
             </Link>
-            <button
-              type="button"
-              disabled={refreshing}
-              onClick={onRefresh}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-studio-border bg-studio-elevated px-3.5 py-2 text-xs font-semibold text-studio-ink hover:border-studio-accent disabled:opacity-50"
-            >
-              {refreshing ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <RefreshCw className="h-3.5 w-3.5" />
-              )}
-              Refresh Channel Videos
-            </button>
           </div>
         </div>
 
@@ -300,7 +281,7 @@ export function ChannelAnalyticsDashboard({
       {snapshot.videos.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-studio-border bg-studio-surface/50 p-8 text-center text-sm text-studio-muted">
           Could not fetch public recent videos for this channel URL yet. Check that the channel
-          handle is valid and public, then click Refresh Channel Videos.
+          handle is valid and public, then use the Refresh button in the header.
         </div>
       ) : (
         <>

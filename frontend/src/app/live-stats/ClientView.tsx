@@ -1,21 +1,12 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
-import {
-  DollarSign,
-  Eye,
-  MessageSquare,
-  RefreshCw,
-  Tv,
-  Users,
-} from "lucide-react";
+import { useMemo } from "react";
+import { DollarSign, Eye, MessageSquare, Tv, Users } from "lucide-react";
 import { StudioShell } from "@/components/StudioShell";
 import { StudioLoadingState } from "@/components/LoadingState";
 import { computeLiveStatsSummary } from "@/lib/liveStats";
 import { useStudioWorkspace } from "@/store/useStudioWorkspace";
-
-const LIVE_POLL_INTERVAL_MS = 30_000;
 
 export default function LiveStatsPage() {
   const {
@@ -26,33 +17,9 @@ export default function LiveStatsPage() {
     loading,
     loadingSnapshot: refreshing,
     error: workspaceError,
-    forceRefreshSnapshot,
   } = useStudioWorkspace();
 
-  const [localError, setLocalError] = useState<string | null>(null);
-  const error = localError ?? workspaceError;
-
-  const handleRefresh = async () => {
-    setLocalError(null);
-    try {
-      await forceRefreshSnapshot();
-    } catch (err) {
-      setLocalError(err instanceof Error ? err.message : "Failed to refresh live stats");
-    }
-  };
-
-  useEffect(() => {
-    if (!channel) return;
-    const timer = window.setInterval(() => {
-      if (document.visibilityState === "visible") {
-        void forceRefreshSnapshot().catch(() => {
-          // Keep last displayed metrics on transient poll errors
-        });
-      }
-    }, LIVE_POLL_INTERVAL_MS);
-    return () => window.clearInterval(timer);
-  }, [channel, forceRefreshSnapshot]);
-
+  const error = workspaceError;
   const summary = useMemo(() => computeLiveStatsSummary(snapshot), [snapshot]);
 
   if (loading) {
@@ -94,21 +61,10 @@ export default function LiveStatsPage() {
       pageSubtitle={channel?.youtubeUrl || undefined}
       headerActions={
         channel ? (
-          <div className="flex items-center gap-2">
-            <span className="inline-flex items-center gap-1.5 rounded-xl border border-studio-emerald/35 bg-studio-emerald/10 px-2.5 py-1.5 text-[11px] font-semibold text-studio-emerald">
-              <span className="h-2 w-2 rounded-full bg-studio-emerald animate-pulse" />
-              Live
-            </span>
-            <button
-              type="button"
-              onClick={handleRefresh}
-              disabled={refreshing}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-studio-border bg-studio-bg px-3 py-1.5 text-xs font-medium text-studio-ink hover:border-studio-accent disabled:opacity-60"
-            >
-              <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? "animate-spin" : ""}`} />
-              Refresh
-            </button>
-          </div>
+          <span className="inline-flex items-center gap-1.5 rounded-xl border border-studio-emerald/35 bg-studio-emerald/10 px-2.5 py-1.5 text-[11px] font-semibold text-studio-emerald">
+            <span className="h-2 w-2 rounded-full bg-studio-emerald animate-pulse" />
+            Live
+          </span>
         ) : undefined
       }
     >

@@ -28,6 +28,7 @@ import {
 } from "@/components/LoadingState";
 import { StudioOutputCards } from "@/components/StudioOutputCards";
 import { VersionDiffDrawer } from "@/components/VersionDiffDrawer";
+import { useAutoRefreshRequest } from "@/hooks/useAutoRefreshRequest";
 import { api, getStoredToken } from "@/lib/api";
 import {
   AiStatusResponse,
@@ -202,6 +203,32 @@ export default function ProjectStudioPage() {
     }
     return { proj, runList, ai };
   }, [projectId, fetchSnapshot]);
+
+  const refreshProjectData = useCallback(async () => {
+    if (!project) return;
+    try {
+      const [runList, liveSnapshot] = await Promise.all([
+        api.listProjectRuns(projectId),
+        mode === "CHANNEL_AUDIT" && (youtubeUrl || project.youtubeUrl)
+          ? api.getChannelAnalytics(project.id, youtubeUrl || project.youtubeUrl || undefined)
+          : Promise.resolve(null),
+      ]);
+      setRuns(runList);
+      setActiveRun((prev) =>
+        prev ? runList.find((run) => run.id === prev.id) ?? runList[0] ?? null : runList[0] ?? null
+      );
+      const latestSnapshot = runList.find((run) => run.channelSnapshot)?.channelSnapshot;
+      if (liveSnapshot ?? latestSnapshot) {
+        setChannelSnapshot(liveSnapshot ?? latestSnapshot ?? null);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to refresh project data");
+    }
+  }, [mode, project, projectId, youtubeUrl]);
+
+  useAutoRefreshRequest(() => {
+    return refreshProjectData();
+  });
 
   useEffect(() => {
     if (!getStoredToken()) {
@@ -838,15 +865,6 @@ export default function ProjectStudioPage() {
                 )}
               </div>
 
-              {mode === "CHANNEL_AUDIT" && project && youtubeUrl && !channelSnapshot && !loadingSnapshot && (
-                <button
-                  type="button"
-                  onClick={() => fetchSnapshot(project.id, youtubeUrl)}
-                  className="rounded-xl border border-studio-border bg-studio-surface px-3 py-1.5 text-xs font-medium text-studio-ink hover:border-studio-accent"
-                >
-                  Fetch Video Analytics Only
-                </button>
-              )}
             </div>
           )}
 
@@ -857,8 +875,6 @@ export default function ProjectStudioPage() {
           {rightView === "analytics" && channelSnapshot && (
             <ChannelAnalyticsDashboard
               snapshot={channelSnapshot}
-              refreshing={loadingSnapshot}
-              onRefresh={() => project && fetchSnapshot(project.id, youtubeUrl || project.youtubeUrl || undefined)}
               onPackageVideo={handlePackageVideo}
             />
           )}

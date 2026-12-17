@@ -22,6 +22,7 @@ import { HydrationSafeDateTime } from "@/components/HydrationSafeDateTime";
 import { DataLoadingState } from "@/components/LoadingState";
 import { PaginationBar } from "@/components/PaginationBar";
 import { StudioShell } from "@/components/StudioShell";
+import { useAutoRefreshRequest } from "@/hooks/useAutoRefreshRequest";
 import { api } from "@/lib/api";
 import { paginateItems } from "@/lib/pagination";
 import { useStudioWorkspace } from "@/store/useStudioWorkspace";
@@ -126,9 +127,11 @@ export default function CommentAutoReplyPage() {
   const [sandboxSkipReason, setSandboxSkipReason] = useState<string | null>(null);
   const [sandboxLoading, setSandboxLoading] = useState(false);
 
-  const handleLoadRecentComments = useCallback(async () => {
-    setCommentsLoading(true);
-    setError(null);
+  const handleLoadRecentComments = useCallback(async (silent = false) => {
+    if (!silent) {
+      setCommentsLoading(true);
+      setError(null);
+    }
     try {
       const items = await api.listYoutubeAutoReplyComments();
       setRecentComments(items);
@@ -168,6 +171,12 @@ export default function CommentAutoReplyPage() {
   useEffect(() => {
     void loadSettings();
   }, [loadSettings]);
+
+  useAutoRefreshRequest((source) => {
+    if (youtubeConnected) {
+      return handleLoadRecentComments(source === "automatic");
+    }
+  });
 
   const toggleAutoReply = async (nextEnabled: boolean) => {
     setToggling(true);
@@ -572,19 +581,6 @@ export default function CommentAutoReplyPage() {
                     Comments with pagination.
                   </p>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => void handleLoadRecentComments()}
-                  disabled={commentsLoading || youtubeConnected !== true}
-                  className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-studio-border bg-studio-bg px-3.5 py-2 text-xs font-semibold text-studio-ink transition hover:border-studio-accent disabled:cursor-not-allowed disabled:opacity-50"
-                >
-                  {commentsLoading ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  ) : (
-                    <RefreshCw className="h-3.5 w-3.5" />
-                  )}
-                  {recentComments === null ? "Load Comments" : "Refresh Comments"}
-                </button>
               </div>
 
               <div className="mt-4 flex flex-wrap items-center gap-2 border-b border-studio-border pb-3">

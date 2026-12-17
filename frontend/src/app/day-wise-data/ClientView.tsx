@@ -9,8 +9,6 @@ import {
   Eye,
   Flame,
   Globe,
-  Loader2,
-  RefreshCw,
   ThumbsUp,
   TrendingUp,
   Tv,
@@ -55,9 +53,7 @@ export default function DayWiseDataPage() {
     snapshot,
     aiStatus,
     loading,
-    loadingSnapshot: refreshing,
     error: workspaceError,
-    forceRefreshSnapshot,
   } = useStudioWorkspace();
   const selectedTz = useAppSelector((s) => s.ui.preferredTimeZone);
 
@@ -68,8 +64,7 @@ export default function DayWiseDataPage() {
   const [pageSize, setPageSize] = useState(7);
   const [chartRange, setChartRange] = useState<GraphDateRange>("all");
   const [hoveredDateKey, setHoveredDateKey] = useState<string | null>(null);
-  const [localError, setLocalError] = useState<string | null>(null);
-  const error = localError ?? workspaceError;
+  const error = workspaceError;
 
   const handleTzChange = (tz: string) => {
     dispatch(setPreferredTimeZone(tz));
@@ -77,15 +72,6 @@ export default function DayWiseDataPage() {
       window.localStorage.setItem("studiopulse_timezone", tz);
     } catch {
       // ignore
-    }
-  };
-
-  const handleRefresh = async () => {
-    setLocalError(null);
-    try {
-      await forceRefreshSnapshot();
-    } catch (err) {
-      setLocalError(err instanceof Error ? err.message : "Failed to refresh channel catalog");
     }
   };
 
@@ -200,22 +186,6 @@ export default function DayWiseDataPage() {
               ))}
             </select>
           </div>
-
-          {channel && (
-            <button
-              type="button"
-              disabled={refreshing}
-              onClick={handleRefresh}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-studio-border bg-studio-elevated px-3 py-1.5 text-xs font-semibold text-studio-ink hover:border-studio-accent disabled:opacity-50"
-            >
-              {refreshing ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <RefreshCw className="h-3.5 w-3.5" />
-              )}
-              Sync Days
-            </button>
-          )}
         </>
       }
     >

@@ -11,7 +11,6 @@ import {
   Film,
   Lock,
   Send,
-  RefreshCw,
   Stamp,
   Sparkles,
   Tv,
@@ -110,26 +109,14 @@ export default function ProfilePage() {
     snapshot,
     aiStatus,
     loading,
-    loadingSnapshot: refreshing,
     error: workspaceError,
-    forceRefreshSnapshot,
   } = useStudioWorkspace();
 
-  const [localError, setLocalError] = useState<string | null>(null);
   const [selectedMilestoneId, setSelectedMilestoneId] = useState("");
   const [celebrationPost, setCelebrationPost] = useState("");
   const [copyStatus, setCopyStatus] = useState<string | null>(null);
   const [copyError, setCopyError] = useState<string | null>(null);
-  const error = localError ?? workspaceError;
-
-  const handleRefresh = async () => {
-    setLocalError(null);
-    try {
-      await forceRefreshSnapshot();
-    } catch (err) {
-      setLocalError(err instanceof Error ? err.message : "Failed to refresh channel milestones");
-    }
-  };
+  const error = workspaceError;
 
   const rankSummary = useMemo(() => computeCreatorRankSummary(snapshot), [snapshot]);
   const shareableMilestones = useMemo(() => getShareableMilestones(snapshot), [snapshot]);
@@ -206,19 +193,6 @@ export default function ProfilePage() {
       aiConfigured={aiStatus?.configured}
       pageTitle="Creator Profile & Milestone Ranks"
       pageSubtitle={channel?.youtubeUrl || user?.email || undefined}
-      headerActions={
-        channel ? (
-          <button
-            type="button"
-            onClick={handleRefresh}
-            disabled={refreshing}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-studio-border bg-studio-bg px-3 py-1.5 text-xs font-medium text-studio-ink hover:border-studio-accent disabled:opacity-60"
-          >
-            <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? "animate-spin" : ""}`} />
-            Sync Rank
-          </button>
-        ) : undefined
-      }
     >
       <main className="mx-auto w-full max-w-6xl px-4 sm:px-6 py-8 space-y-6">
         {error && (
@@ -360,17 +334,6 @@ export default function ProfilePage() {
                 </p>
               </div>
             </div>
-            {channel && (
-              <button
-                type="button"
-                onClick={handleRefresh}
-                disabled={refreshing}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-studio-border bg-studio-bg px-3 py-1.5 text-xs font-medium text-studio-ink hover:border-studio-accent disabled:opacity-60"
-              >
-                <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? "animate-spin" : ""}`} />
-                Refresh milestones
-              </button>
-            )}
           </div>
 
           {!channel ? (
@@ -379,7 +342,7 @@ export default function ProfilePage() {
             </div>
           ) : shareableMilestones.length === 0 ? (
             <div className="rounded-xl border border-dashed border-studio-border bg-studio-bg p-4 text-xs text-studio-muted">
-              No shareable view, like, or subscriber milestones were found in the current snapshot. Refresh after YouTube metrics update.
+              No shareable view, like, or subscriber milestones were found in the current snapshot. Use the Refresh button in the header after YouTube metrics update.
             </div>
           ) : (
             <div className="grid gap-4 lg:grid-cols-[minmax(0,0.8fr)_minmax(0,1.2fr)]">

@@ -13,8 +13,6 @@ import {
   Flame,
   GitCompare,
   Image as ImageIcon,
-  Loader2,
-  RefreshCw,
   Timer,
   TrendingDown,
   TrendingUp,
@@ -54,24 +52,13 @@ export default function UploadComparisonPage() {
     loading,
     loadingSnapshot: refreshing,
     error: workspaceError,
-    forceRefreshSnapshot,
   } = useStudioWorkspace();
-  const [localError, setLocalError] = useState<string | null>(null);
-  const error = localError ?? workspaceError;
+  const error = workspaceError;
 
   const [gapPage, setGapPage] = useState(1);
   const [topPreset, setTopPreset] = useState<TopComparisonPreset>("top_pair");
   const [customLeftId, setCustomLeftId] = useState<string>("");
   const [customRightId, setCustomRightId] = useState<string>("");
-
-  const refreshLiveCatalog = async () => {
-    setLocalError(null);
-    try {
-      await forceRefreshSnapshot();
-    } catch (err) {
-      setLocalError(err instanceof Error ? err.message : "Failed to load channel videos");
-    }
-  };
 
   const videos = useMemo(() => snapshot?.videos ?? [], [snapshot]);
   const [graphRange, setGraphRange] = useState<GraphDateRange>("all");
@@ -158,26 +145,13 @@ export default function UploadComparisonPage() {
       pageTitle="Upload Cycle & Top Content Comparison"
       pageSubtitle={channel ? `${snapshot?.channelTitle || channel.title}` : "Connect a channel"}
       headerActions={
-        <>
-          <Link
-            href="/video-analytics"
-            className="inline-flex items-center gap-1.5 rounded-xl border border-studio-border bg-studio-bg px-3 py-1.5 text-xs font-medium text-studio-ink hover:border-studio-accent"
-          >
-            <Film className="h-3.5 w-3.5 text-studio-accent" />
-            Content Analytics
-          </Link>
-          {channel && (
-            <button
-              type="button"
-              disabled={refreshing}
-              onClick={() => refreshLiveCatalog()}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-studio-border bg-studio-elevated px-3 py-1.5 text-xs font-semibold text-studio-ink hover:border-studio-accent disabled:opacity-50"
-            >
-              {refreshing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
-              Refresh Data
-            </button>
-          )}
-        </>
+        <Link
+          href="/video-analytics"
+          className="inline-flex items-center gap-1.5 rounded-xl border border-studio-border bg-studio-bg px-3 py-1.5 text-xs font-medium text-studio-ink hover:border-studio-accent"
+        >
+          <Film className="h-3.5 w-3.5 text-studio-accent" />
+          Content Analytics
+        </Link>
       }
     >
       <main className="mx-auto w-full max-w-[1600px] px-4 sm:px-6 py-6 space-y-6">
@@ -208,7 +182,7 @@ export default function UploadComparisonPage() {
             <p className="text-xs text-studio-muted">
               {refreshing
                 ? "Fetching your latest YouTube videos and upload timestamps..."
-                : "Refresh your catalog after publishing at least two videos to inspect upload cycle gaps and top content comparisons."}
+                : "Use the Refresh button in the header after publishing at least two videos to inspect upload cycle gaps and top content comparisons."}
             </p>
           </div>
         ) : (
