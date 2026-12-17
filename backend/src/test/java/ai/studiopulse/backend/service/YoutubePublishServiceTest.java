@@ -707,6 +707,103 @@ class YoutubePublishServiceTest {
             .isInstanceOf(BadRequestException.class);
     }
 
+    @Test
+    void enrichSnapshotPaginatesAllUploadsBeyond50AndBatchesVideoAndAnalyticsCalls() {
+        AppProperties props = new AppProperties();
+        props.getEncryption().setMasterKey("test-master-encryption-key-32bytes!");
+
+        AtomicInteger statusBatches = new AtomicInteger(0);
+        AtomicInteger detailsBatches = new AtomicInteger(0);
+        AtomicInteger analyticsBatches = new AtomicInteger(0);
+
+        HttpTransport transport = request -> {
+            String url = request.uri().toString();
+            if (url.contains("youtube/v3/channels")) {
+                return new TransportResponse(200, """
+                    {"items":[{"id":"UC_PAGINATED","snippet":{"title":"Big Channel"},"statistics":{"subscriberCount":"9000","viewCount":"99000"},"contentDetails":{"relatedPlaylists":{"uploads":"UU_PAGINATED"}}}]}
+                    """);
+            }
+            if (url.contains("youtube/v3/playlistItems")) {
+                if (url.contains("pageToken=PAGE_2")) {
+                    StringBuilder page2 = new StringBuilder("{\"items\":[");
+                    for (int i = 51; i <= 55; i++) {
+                        if (i > 51) page2.append(",");
+                        page2.append("{\"contentDetails\":{\"videoId\":\"UPL_%03d\"},\"status\":{\"privacyStatus\":\"public\"}}".formatted(i));
+                    }
+                    page2.append(",{\"contentDetails\":{\"videoId\":\"PRIV_999\"},\"status\":{\"privacyStatus\":\"private\"}}");
+                    page2.append("]}");
+                    return new TransportResponse(200, page2.toString());
+                }
+                StringBuilder page1 = new StringBuilder("{\"nextPageToken\":\"PAGE_2\",\"items\":[");
+                for (int i = 1; i <= 50; i++) {
+                    if (i > 1) page1.append(",");
+                    page1.append("{\"contentDetails\":{\"videoId\":\"UPL_%03d\"},\"status\":{\"privacyStatus\":\"public\"}}".formatted(i));
+                }
+                page1.append("]}");
+                return new TransportResponse(200, page1.toString());
+            }
+            if (url.contains("youtube/v3/videos")) {
+                String idsRaw = extractQueryParam(url, "id");
+                String[] ids = idsRaw.split(",");
+                if (url.contains("part=status")) {
+                    statusBatches.incrementAndGet();
+                    StringBuilder sb = new StringBuilder("{\"items\":[");
+                    for (int i = 0; i < ids.length; i++) {
+                        if (i > 0) sb.append(",");
+                        sb.append("{\"id\":\"%s\",\"status\":{\"privacyStatus\":\"public\"}}".formatted(ids[i]));
+                    }
+                    sb.append("]}");
+                    return new TransportResponse(200, sb.toString());
+                }
+                detailsBatches.incrementAndGet();
+                StringBuilder sb = new StringBuilder("{\"items\":[");
+                for (int i = 0; i < ids.length; i++) {
+                    if (i > 0) sb.append(",");
+                    sb.append("""
+                        {"id":"%s","snippet":{"title":"Upload %s","description":"Desc","publishedAt":"2026-12-01T00:00:00Z"},"statistics":{"viewCount":"100","likeCount":"10","commentCount":"2"},"contentDetails":{"duration":"PT3M00S","caption":"true"}}
+                        """.formatted(ids[i], ids[i]));
+                }
+                sb.append("]}");
+                return new TransportResponse(200, sb.toString());
+            }
+            if (url.contains("youtubeanalytics.googleapis.com/v2/reports")) {
+                if (url.contains("metrics=estimatedRevenue")) {
+                    return new TransportResponse(200, "{\"columnHeaders\":[{\"name\":\"estimatedRevenue\"}],\"rows\":[[50.0]]}");
+                }
+                analyticsBatches.incrementAndGet();
+                String filterRaw = extractQueryParam(url, "filters");
+                String[] ids = filterRaw.replace("video==", "").split(",");
+                StringBuilder rows = new StringBuilder("{\"rows\":[");
+                for (int i = 0; i < ids.length; i++) {
+                    if (i > 0) rows.append(",");
+                    rows.append("[\"%s\",100,25.0,90.0,1]".formatted(ids[i]));
+                }
+                rows.append("]}");
+                return new TransportResponse(200, rows.toString());
+            }
+            return new TransportResponse(200, "{}");
+        };
+
+        YoutubePublishService service = new YoutubePublishService(
+            userRepository, revisionRepository, youtubeIngestionService, encryptionService,
+            props, objectMapper, null, transport
+        );
+        service.connectWithOauthToken(user.getId(), "Bearer ya29.paginatedToken", null, null);
+
+        ChannelSnapshotDto emptyScrape = new ChannelSnapshotDto(
+            "UC_PAGINATED", "Big Channel", "https://www.youtube.com/channel/UC_PAGINATED",
+            null, null, null, 0, 0, 0, 0, 0, "", 0, 0, 0, List.of()
+        );
+        ChannelSnapshotDto enriched = service.enrichSnapshotWithOauthData(user.getId(), emptyScrape);
+
+        assertThat(enriched.videoCount()).isEqualTo(55);
+        assertThat(enriched.totalSubscribersGained()).isEqualTo(55L);
+        assertThat(enriched.videos()).noneMatch(v -> "PRIV_999".equals(v.videoId()));
+        assertThat(statusBatches.get()).isEqualTo(2);
+        assertThat(detailsBatches.get()).isEqualTo(2);
+        assertThat(analyticsBatches.get()).isEqualTo(2);
+    }
+
     private static String extractQueryParam(String url, String key) {
         String query = URI.create(url).getRawQuery();
         for (String pair : query.split("&")) {

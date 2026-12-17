@@ -2,11 +2,7 @@
 
 import { useState } from "react";
 
-interface TitleCheckerDemoProps {
-  appBaseUrl: string;
-}
-
-export function TitleCheckerDemo({ appBaseUrl }: Readonly<TitleCheckerDemoProps>) {
+export function TitleCheckerDemo() {
   const [format, setFormat] = useState<"long" | "short">("long");
   const [titleText, setTitleText] = useState(
     "Solo to Radiant After Patch 9.11 — Why Everyone Switched Loadouts"
@@ -118,8 +114,8 @@ export function TitleCheckerDemo({ appBaseUrl }: Readonly<TitleCheckerDemoProps>
             </div>
           </div>
         </div>
-        <a href={`${appBaseUrl}/dashboard`} className="btn btn-primary">
-          Optimize Full Video in App &rarr;
+        <a href="#waitlist" className="btn btn-primary">
+          Join Waitlist for Full App &rarr;
         </a>
       </div>
     </div>

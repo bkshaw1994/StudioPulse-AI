@@ -4,10 +4,6 @@ import { useState } from "react";
 
 type TabId = "pipeline" | "formats" | "timing" | "publish";
 
-interface WorkflowTabsProps {
-  appBaseUrl: string;
-}
-
 const TABS: { id: TabId; label: string }[] = [
   { id: "pipeline", label: "3-Step AI Pipeline" },
   { id: "formats", label: "Shorts vs. Long Metrics" },
@@ -15,7 +11,7 @@ const TABS: { id: TabId; label: string }[] = [
   { id: "publish", label: "Shorts Queue & Direct Publish" },
 ];
 
-export function WorkflowTabs({ appBaseUrl }: Readonly<WorkflowTabsProps>) {
+export function WorkflowTabs() {
   const [activeTab, setActiveTab] = useState<TabId>("pipeline");
 
   return (
@@ -55,8 +51,8 @@ export function WorkflowTabs({ appBaseUrl }: Readonly<WorkflowTabsProps>) {
             <li>Surgical regeneration: rewrite only Titles, Description, Shorts, or Hooks.</li>
             <li>Version Diff Drawer compares any two runs side-by-side.</li>
           </ul>
-          <a href={`${appBaseUrl}/dashboard`} className="btn btn-primary">
-            Open Publishing Studio &rarr;
+          <a href="#waitlist" className="btn btn-primary">
+            Get Notified at Launch &rarr;
           </a>
         </div>
         <div className="panel-mock">
@@ -93,8 +89,8 @@ export function WorkflowTabs({ appBaseUrl }: Readonly<WorkflowTabsProps>) {
             <li>Shorts baseline tracks vertical overlay hooks (&le;50ch), #shorts, &amp; like rate.</li>
             <li>Compare upload cycle gaps and head-to-head top performers on dedicated routes.</li>
           </ul>
-          <a href={`${appBaseUrl}/video-analytics`} className="btn btn-primary">
-            Explore Content Analytics &rarr;
+          <a href="#waitlist" className="btn btn-primary">
+            Get Notified at Launch &rarr;
           </a>
         </div>
         <div className="panel-mock">
@@ -127,8 +123,8 @@ export function WorkflowTabs({ appBaseUrl }: Readonly<WorkflowTabsProps>) {
             <li>Separate next recommended upload date/hour for Long Videos and Shorts.</li>
             <li>Calendar Day-Wise log groups daily views with rest-day &amp; CSV export support.</li>
           </ul>
-          <a href={`${appBaseUrl}/best-upload-time`} className="btn btn-primary">
-            Open Upload Time Advisor &rarr;
+          <a href="#waitlist" className="btn btn-primary">
+            Get Notified at Launch &rarr;
           </a>
         </div>
         <div className="panel-mock">
@@ -161,8 +157,8 @@ export function WorkflowTabs({ appBaseUrl }: Readonly<WorkflowTabsProps>) {
             <li>Vision critic flags mobile legibility, visual clutter &amp; redundant title text.</li>
             <li>Direct Publish Beta tracks pre-edit views/likes and offers instant rollback.</li>
           </ul>
-          <a href={`${appBaseUrl}/shorts-queue`} className="btn btn-primary">
-            Open Shorts Queue &rarr;
+          <a href="#waitlist" className="btn btn-primary">
+            Get Notified at Launch &rarr;
           </a>
         </div>
         <div className="panel-mock">

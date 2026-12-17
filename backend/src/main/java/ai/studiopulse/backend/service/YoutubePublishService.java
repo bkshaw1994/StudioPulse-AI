@@ -73,6 +73,7 @@ public class YoutubePublishService {
     private static final String GOOGLE_TOKEN_ENDPOINT = "https://oauth2.googleapis.com/token";
     private static final String GOOGLE_REVOKE_ENDPOINT = "https://oauth2.googleapis.com/revoke";
     private static final String YOUTUBE_CHANNELS_ENDPOINT = "https://www.googleapis.com/youtube/v3/channels";
+    private static final String YOUTUBE_PLAYLIST_ITEMS_ENDPOINT = "https://www.googleapis.com/youtube/v3/playlistItems";
     private static final String YOUTUBE_VIDEOS_ENDPOINT = "https://www.googleapis.com/youtube/v3/videos";
     private static final String YOUTUBE_COMMENT_THREADS_ENDPOINT = "https://www.googleapis.com/youtube/v3/commentThreads";
     private static final String YOUTUBE_COMMENTS_ENDPOINT = "https://www.googleapis.com/youtube/v3/comments";
@@ -84,6 +85,7 @@ public class YoutubePublishService {
 
     private static final int MAX_THUMBNAIL_BYTES = 2 * 1024 * 1024;
     private static final int MAX_SHORT_VIDEO_BYTES = 100 * 1024 * 1024;
+    private static final int MAX_UPLOAD_PLAYLIST_PAGES = 20;
 
     private final UserRepository userRepository;
     private final VideoPublishRevisionRepository revisionRepository;
@@ -493,7 +495,7 @@ public class YoutubePublishService {
     }
 
     /**
-     * Enriches a public channel snapshot using YouTube Data API v3 (up to 50 videos + exact duration)
+     * Enriches a public channel snapshot using YouTube Data API v3 (paginated uploads playlist + batched video stats)
      * and YouTube Analytics API v2 (watch time, avg view duration, subscribers gained) when OAuth is connected.
      */
     @Transactional
@@ -513,7 +515,7 @@ public class YoutubePublishService {
         try {
             StoredYoutubeOauth oauth = ensureValidAccessToken(user);
             HttpRequest chanReq = HttpRequest.newBuilder()
-                .uri(URI.create(YOUTUBE_CHANNELS_ENDPOINT + "?part=snippet,statistics&mine=true"))
+                .uri(URI.create(YOUTUBE_CHANNELS_ENDPOINT + "?part=snippet,statistics,contentDetails&mine=true"))
                 .header("Authorization", "Bearer " + oauth.accessToken())
                 .timeout(Duration.ofSeconds(10))
                 .GET()
@@ -545,34 +547,48 @@ public class YoutubePublishService {
                 }
             }
 
-            List<String> candidateVideoIds = publicVideos.stream()
-                .map(ChannelVideoDto::videoId)
-                .filter(YoutubePublishService::hasText)
-                .distinct()
-                .limit(50)
-                .toList();
+            String uploadsPlaylistId = mine.path("contentDetails")
+                .path("relatedPlaylists")
+                .path("uploads")
+                .asText("");
+            List<String> uploadVideoIds = fetchAllPublicUploadIds(oauth.accessToken(), uploadsPlaylistId);
+
+            Set<String> candidateIdSet = new java.util.LinkedHashSet<>();
+            for (ChannelVideoDto pv : publicVideos) {
+                if (hasText(pv.videoId())) {
+                    candidateIdSet.add(pv.videoId());
+                }
+            }
+            candidateIdSet.addAll(uploadVideoIds);
+            List<String> candidateVideoIds = new ArrayList<>(candidateIdSet);
             if (candidateVideoIds.isEmpty()) {
                 return publicSnapshot;
             }
 
-            Set<String> requestedPublicVideoIds = new HashSet<>(candidateVideoIds);
-            HttpRequest visibilityReq = HttpRequest.newBuilder()
-                .uri(URI.create(YOUTUBE_VIDEOS_ENDPOINT + "?part=status&id=" + urlEncode(String.join(",", candidateVideoIds))))
-                .header("Authorization", "Bearer " + oauth.accessToken())
-                .timeout(Duration.ofSeconds(12))
-                .GET()
-                .build();
-            TransportResponse visibilityRes = httpTransport.execute(visibilityReq);
-            if (visibilityRes.statusCode() < 200 || visibilityRes.statusCode() >= 300) {
-                return publicSnapshot;
-            }
-
             Set<String> publicStatusVideoIds = new HashSet<>();
-            for (JsonNode video : parseJson(visibilityRes.body(), "videos.list privacy status").path("items")) {
-                String videoId = video.path("id").asText("");
-                if (requestedPublicVideoIds.contains(videoId)
-                    && "public".equalsIgnoreCase(video.path("status").path("privacyStatus").asText(""))) {
-                    publicStatusVideoIds.add(videoId);
+            for (int startIdx = 0; startIdx < candidateVideoIds.size(); startIdx += 50) {
+                List<String> batch = candidateVideoIds.subList(startIdx, Math.min(startIdx + 50, candidateVideoIds.size()));
+                Set<String> requestedBatchIds = new HashSet<>(batch);
+                HttpRequest visibilityReq = HttpRequest.newBuilder()
+                    .uri(URI.create(YOUTUBE_VIDEOS_ENDPOINT + "?part=status&id=" + urlEncode(String.join(",", batch))))
+                    .header("Authorization", "Bearer " + oauth.accessToken())
+                    .timeout(Duration.ofSeconds(12))
+                    .GET()
+                    .build();
+                TransportResponse visibilityRes = httpTransport.execute(visibilityReq);
+                if (visibilityRes.statusCode() < 200 || visibilityRes.statusCode() >= 300) {
+                    if (publicStatusVideoIds.isEmpty()) {
+                        return publicSnapshot;
+                    }
+                    break;
+                }
+
+                for (JsonNode video : parseJson(visibilityRes.body(), "videos.list privacy status").path("items")) {
+                    String videoId = video.path("id").asText("");
+                    if (requestedBatchIds.contains(videoId)
+                        && "public".equalsIgnoreCase(video.path("status").path("privacyStatus").asText(""))) {
+                        publicStatusVideoIds.add(videoId);
+                    }
                 }
             }
             List<String> videoIds = candidateVideoIds.stream()
@@ -720,6 +736,52 @@ public class YoutubePublishService {
         }
     }
 
+    private List<String> fetchAllPublicUploadIds(String accessToken, String uploadsPlaylistId) {
+        if (!hasText(uploadsPlaylistId)) {
+            return List.of();
+        }
+        List<String> uploadIds = new ArrayList<>();
+        Set<String> seenTokens = new HashSet<>();
+        String pageToken = null;
+        int page = 0;
+
+        while (page < MAX_UPLOAD_PLAYLIST_PAGES) {
+            String pageParam = hasText(pageToken) ? "&pageToken=" + urlEncode(pageToken) : "";
+            String url = YOUTUBE_PLAYLIST_ITEMS_ENDPOINT
+                + "?part=contentDetails,status&playlistId=" + urlEncode(uploadsPlaylistId)
+                + "&maxResults=50"
+                + pageParam;
+            HttpRequest req = HttpRequest.newBuilder()
+                .uri(URI.create(url))
+                .header("Authorization", "Bearer " + accessToken)
+                .timeout(Duration.ofSeconds(10))
+                .GET()
+                .build();
+            TransportResponse res = httpTransport.execute(req);
+            if (res.statusCode() < 200 || res.statusCode() >= 300) {
+                break;
+            }
+            JsonNode root = parseJson(res.body(), "YouTube playlistItems.list");
+            for (JsonNode item : root.path("items")) {
+                String privacyStatus = item.path("status").path("privacyStatus").asText("");
+                if (hasText(privacyStatus) && !"public".equalsIgnoreCase(privacyStatus)) {
+                    continue;
+                }
+                String vid = item.path("contentDetails").path("videoId").asText("");
+                if (hasText(vid)) {
+                    uploadIds.add(vid);
+                }
+            }
+            String nextToken = root.path("nextPageToken").asText(null);
+            if (!hasText(nextToken) || !seenTokens.add(nextToken)) {
+                break;
+            }
+            pageToken = nextToken;
+            page++;
+        }
+        return uploadIds;
+    }
+
     private Map<String, VideoAnalyticsMetrics> fetchPerVideoAnalytics(
         String accessToken,
         List<String> publicVideoIds
@@ -730,44 +792,48 @@ public class YoutubePublishService {
         }
 
         Set<String> allowedVideoIds = new HashSet<>(publicVideoIds);
-        try {
-            LocalDate end = LocalDate.now(ZoneOffset.UTC);
-            LocalDate start = LocalDate.of(2015, 1, 1);
-            String url = YOUTUBE_ANALYTICS_ENDPOINT
-                + "?ids=channel==MINE"
-                + "&startDate=" + start
-                + "&endDate=" + end
-                + "&metrics=views,estimatedMinutesWatched,averageViewDuration,subscribersGained"
-                + "&dimensions=video"
-                + "&filters=" + urlEncode("video==" + String.join(",", publicVideoIds))
-                + "&maxResults=50"
-                + "&sort=-views";
+        LocalDate end = LocalDate.now(ZoneOffset.UTC);
+        LocalDate start = LocalDate.of(2015, 1, 1);
 
-            HttpRequest req = HttpRequest.newBuilder()
-                .uri(URI.create(url))
-                .header("Authorization", "Bearer " + accessToken)
-                .timeout(Duration.ofSeconds(10))
-                .GET()
-                .build();
-            TransportResponse res = httpTransport.execute(req);
-            if (res.statusCode() >= 200 && res.statusCode() < 300) {
-                JsonNode rows = parseJson(res.body(), "YouTube Analytics reports").path("rows");
-                if (rows.isArray()) {
-                    for (JsonNode row : rows) {
-                        if (row.isArray() && row.size() >= 5) {
-                            String vid = row.get(0).asText("");
-                            double watchMin = row.get(2).asDouble(0.0);
-                            double avgDur = row.get(3).asDouble(0.0);
-                            long subs = row.get(4).asLong(0L);
-                            if (allowedVideoIds.contains(vid)) {
-                                metrics.put(vid, new VideoAnalyticsMetrics(watchMin, avgDur, subs));
+        for (int startIdx = 0; startIdx < publicVideoIds.size(); startIdx += 50) {
+            List<String> batch = publicVideoIds.subList(startIdx, Math.min(startIdx + 50, publicVideoIds.size()));
+            try {
+                String url = YOUTUBE_ANALYTICS_ENDPOINT
+                    + "?ids=channel==MINE"
+                    + "&startDate=" + start
+                    + "&endDate=" + end
+                    + "&metrics=views,estimatedMinutesWatched,averageViewDuration,subscribersGained"
+                    + "&dimensions=video"
+                    + "&filters=" + urlEncode("video==" + String.join(",", batch))
+                    + "&maxResults=50"
+                    + "&sort=-views";
+
+                HttpRequest req = HttpRequest.newBuilder()
+                    .uri(URI.create(url))
+                    .header("Authorization", "Bearer " + accessToken)
+                    .timeout(Duration.ofSeconds(10))
+                    .GET()
+                    .build();
+                TransportResponse res = httpTransport.execute(req);
+                if (res.statusCode() >= 200 && res.statusCode() < 300) {
+                    JsonNode rows = parseJson(res.body(), "YouTube Analytics reports").path("rows");
+                    if (rows.isArray()) {
+                        for (JsonNode row : rows) {
+                            if (row.isArray() && row.size() >= 5) {
+                                String vid = row.get(0).asText("");
+                                double watchMin = row.get(2).asDouble(0.0);
+                                double avgDur = row.get(3).asDouble(0.0);
+                                long subs = row.get(4).asLong(0L);
+                                if (allowedVideoIds.contains(vid)) {
+                                    metrics.put(vid, new VideoAnalyticsMetrics(watchMin, avgDur, subs));
+                                }
                             }
                         }
                     }
                 }
+            } catch (Exception ex) {
+                log.debug("YouTube Analytics API reports batch skipped: {}", ex.getClass().getSimpleName());
             }
-        } catch (Exception ex) {
-            log.debug("YouTube Analytics API reports skipped: {}", ex.getClass().getSimpleName());
         }
         return metrics;
     }
