@@ -141,7 +141,7 @@ class VideoCutServiceTest {
                             "Server returned 403 Forbidden https://cdn.example/video?sig=temporary-secret"
                         );
                     }
-                    assertThat(cmd).contains("--force-overwrites", "--no-continue");
+                    assertThat(cmd).contains("--force-overwrites", "--no-continue", "--extractor-args");
                     for (int i = 0; i < cmd.size() - 1; i++) {
                         if ("-o".equals(cmd.get(i))) {
                             Files.write(

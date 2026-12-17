@@ -258,6 +258,8 @@ public class VideoCutService {
         resolveNodeExecutable().ifPresent(nodeBin -> {
             dlCmd.add("--js-runtimes");
             dlCmd.add("node:" + nodeBin);
+            dlCmd.add("--remote-components");
+            dlCmd.add("ejs:github");
         });
         dlCmd.add("--download-sections");
         dlCmd.add("*" + window.startMmSs() + "-" + window.endMmSs());
@@ -274,10 +276,12 @@ public class VideoCutService {
 
         CommandResult dlRes = commandRunner.run(dlCmd, Duration.ofSeconds(120));
         if ((dlRes.exitCode() != 0 || !Files.exists(expectedMp4)) && isHttp403(dlRes.output())) {
-            log.warn("YouTube returned HTTP 403 for a segment download; retrying once with a fresh media URL");
+            log.warn("YouTube returned HTTP 403 for a segment download; retrying once with fallback player client");
             List<String> retryCommand = new ArrayList<>(dlCmd);
             retryCommand.add(retryCommand.size() - 1, "--force-overwrites");
             retryCommand.add(retryCommand.size() - 1, "--no-continue");
+            retryCommand.add(retryCommand.size() - 1, "--extractor-args");
+            retryCommand.add(retryCommand.size() - 1, "youtube:player_client=android_vr,tv,web");
             dlRes = commandRunner.run(retryCommand, Duration.ofSeconds(120));
         }
         if (dlRes.exitCode() != 0 || !Files.exists(expectedMp4)) {
@@ -557,27 +561,42 @@ public class VideoCutService {
     }
 
     private Optional<String> resolveNodeExecutable() {
-        String home = System.getProperty("user.home", "");
-        Path nvmVersions = Path.of(home, ".nvm", "versions", "node");
-        if (Files.isDirectory(nvmVersions)) {
-            try (Stream<Path> dirs = Files.list(nvmVersions)) {
-                Optional<Path> found = dirs
-                    .map(dir -> dir.resolve("bin/node"))
-                    .filter(Files::isExecutable)
-                    .findFirst();
-                if (found.isPresent()) {
-                    return Optional.of(found.get().toString());
-                }
-            } catch (IOException ignored) {
-                // Ignore scan error
-            }
-        }
         for (String fixed : List.of("/opt/homebrew/bin/node", "/usr/local/bin/node", "/usr/bin/node")) {
             if (Files.isExecutable(Path.of(fixed))) {
                 return Optional.of(fixed);
             }
         }
+        String home = System.getProperty("user.home", "");
+        Path nvmVersions = Path.of(home, ".nvm", "versions", "node");
+        if (Files.isDirectory(nvmVersions)) {
+            try (Stream<Path> dirs = Files.list(nvmVersions)) {
+                Optional<String> found = dirs
+                    .filter(dir -> Files.isExecutable(dir.resolve("bin/node")))
+                    .sorted((a, b) -> Integer.compare(
+                        parseNodeMajorVersion(b.getFileName().toString()),
+                        parseNodeMajorVersion(a.getFileName().toString())
+                    ))
+                    .map(dir -> dir.resolve("bin/node").toString())
+                    .findFirst();
+                if (found.isPresent()) {
+                    return found;
+                }
+            } catch (IOException ignored) {
+                // Ignore scan error
+            }
+        }
         return Optional.empty();
+    }
+
+    private static int parseNodeMajorVersion(String folderName) {
+        String cleaned = folderName.startsWith("v") ? folderName.substring(1) : folderName;
+        int dot = cleaned.indexOf('.');
+        String major = dot > 0 ? cleaned.substring(0, dot) : cleaned;
+        try {
+            return Integer.parseInt(major);
+        } catch (NumberFormatException ex) {
+            return 0;
+        }
     }
 
     private Optional<Path> resolveOverlayFont() {
