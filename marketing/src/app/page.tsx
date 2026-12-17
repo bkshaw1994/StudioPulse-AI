@@ -34,7 +34,7 @@ const FAQ_ITEMS: FaqEntry[] = [
   {
     question: "When is StudioPulse AI v2 launching publicly?",
     answer:
-      "StudioPulse AI v2 is launching soon! Enter your email in our Launch Notification form to get notified first on launch day—existing early-access creators can Sign In, Sign Up, or Launch the preview app directly from this portal.",
+      "StudioPulse AI v2 is launching soon! Enter your email in our Launch Notification form to be notified the moment public launch and creator invites open.",
   },
   {
     question: "Do I need a Gemini API key to try StudioPulse AI?",
@@ -195,18 +195,11 @@ function buildStructuredData(siteUrl: string) {
   };
 }
 
-interface HomePageProps {
-  searchParams: Promise<{ app?: string }>;
-}
-
-export default async function HomePage({ searchParams }: Readonly<HomePageProps>) {
-  const params = await searchParams;
+export default async function HomePage() {
   const cookieStore = await cookies();
   const initialTheme =
     cookieStore.get("studiopulse_marketing_theme_v3")?.value === "dusk" ? "dusk" : "paper";
 
-  const defaultAppUrl = resolveSafeHttpUrl(process.env.NEXT_PUBLIC_APP_URL, "http://localhost:3000");
-  const appBaseUrl = resolveSafeHttpUrl(params.app, defaultAppUrl);
   const siteUrl = resolveSafeHttpUrl(
     process.env.NEXT_PUBLIC_MARKETING_URL,
     "https://studiopulse-ai.vercel.app"
@@ -224,7 +217,7 @@ export default async function HomePage({ searchParams }: Readonly<HomePageProps>
         Skip to main content
       </a>
 
-      <MarketingHeader initialTheme={initialTheme} appBaseUrl={appBaseUrl} />
+      <MarketingHeader initialTheme={initialTheme} />
 
       <main id="main-content">
         {/* Hero */}
@@ -255,18 +248,11 @@ export default async function HomePage({ searchParams }: Readonly<HomePageProps>
               </div>
 
               <div className="secondary-access-row">
-                <span className="secondary-access-label">Creator / Preview Access:</span>
-                <a href={`${appBaseUrl}/register`} className="btn btn-secondary">
-                  Sign Up
-                </a>
-                <a href={`${appBaseUrl}/login`} className="btn btn-secondary">
-                  Sign In
-                </a>
-                <a href={`${appBaseUrl}/dashboard`} className="btn btn-secondary">
-                  Launch App &rarr;
-                </a>
                 <a href="#tester" className="btn btn-secondary">
-                  Live Title Demo
+                  Try Live Title Demo
+                </a>
+                <a href="#engagement" className="btn btn-secondary">
+                  How It Boosts Engagement &rarr;
                 </a>
               </div>
 
@@ -409,14 +395,14 @@ export default async function HomePage({ searchParams }: Readonly<HomePageProps>
               <h2>See Inside the StudioPulse Workspace</h2>
             </div>
 
-            <WorkflowTabs appBaseUrl={appBaseUrl} />
+            <WorkflowTabs />
           </div>
         </section>
 
         {/* Live Title Checker Demo */}
         <section id="tester" className="section">
           <div className="container">
-            <TitleCheckerDemo appBaseUrl={appBaseUrl} />
+            <TitleCheckerDemo />
           </div>
         </section>
 
@@ -588,27 +574,16 @@ export default async function HomePage({ searchParams }: Readonly<HomePageProps>
         <section id="waitlist" className="section">
           <div className="container">
             <div className="cta-banner">
-              <div style={{ flex: "1 1 360px" }}>
+              <div style={{ flex: "1 1 520px" }}>
                 <span className="section-kicker">Launching Soon &bull; Priority Notifications</span>
                 <h2>Get Notified as Soon as StudioPulse AI Launches</h2>
                 <p className="section-sub">
                   Drop your email (and optionally your YouTube channel) to receive your invite the
-                  moment public launch goes live. Already invited? Sign Up, Sign In, or Launch App below.
+                  moment public launch goes live.
                 </p>
                 <div style={{ marginTop: "1rem" }}>
                   <WaitlistSubscribeForm source="footer-waitlist" />
                 </div>
-              </div>
-              <div className="cta-actions">
-                <a href={`${appBaseUrl}/register`} className="btn btn-secondary btn-lg">
-                  Sign Up
-                </a>
-                <a href={`${appBaseUrl}/login`} className="btn btn-secondary btn-lg">
-                  Sign In
-                </a>
-                <a href={`${appBaseUrl}/dashboard`} className="btn btn-primary btn-lg">
-                  Launch App &rarr;
-                </a>
               </div>
             </div>
           </div>
@@ -629,13 +604,13 @@ export default async function HomePage({ searchParams }: Readonly<HomePageProps>
               Bishal Kumar Shaw
             </a>
           </div>
-          <nav className="footer-links" aria-label="StudioPulse workspace links">
-            <a href={`${appBaseUrl}/dashboard`}>Launch Studio</a>
-            <a href={`${appBaseUrl}/channel-analytics`}>Channel Analytics</a>
-            <a href={`${appBaseUrl}/shorts-queue`}>Shorts Queue</a>
-            <a href={`${appBaseUrl}/best-upload-time`}>Best Upload Time</a>
-            <a href={`${appBaseUrl}/day-wise-data`}>Day-Wise Data</a>
-            <a href={`${appBaseUrl}/live-stats`}>Live Stats</a>
+          <nav className="footer-links" aria-label="StudioPulse navigation links">
+            <a href="#features">Features</a>
+            <a href="#showcase">Workflow</a>
+            <a href="#tester">Title Checker</a>
+            <a href="#engagement">Engagement</a>
+            <a href="#faq">FAQ</a>
+            <a href="#waitlist">Notify Me</a>
             <a href="https://github.com/bkshaw1994/StudioPulse-AI" target="_blank" rel="noopener noreferrer">
               GitHub
             </a>

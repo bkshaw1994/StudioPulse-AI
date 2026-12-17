@@ -6,12 +6,10 @@ const THEME_KEY = "studiopulse_marketing_theme_v3";
 
 interface MarketingHeaderProps {
   initialTheme: "paper" | "dusk";
-  appBaseUrl: string;
 }
 
 export function MarketingHeader({
   initialTheme,
-  appBaseUrl,
 }: Readonly<MarketingHeaderProps>) {
   const [theme, setTheme] = useState<"paper" | "dusk">(initialTheme);
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -75,15 +73,6 @@ export function MarketingHeader({
           >
             {theme === "dusk" ? "☀" : "☾"}
           </button>
-          <a href={`${appBaseUrl}/login`} className="btn btn-secondary desktop-cta">
-            Sign In
-          </a>
-          <a href={`${appBaseUrl}/register`} className="btn btn-secondary desktop-cta">
-            Sign Up
-          </a>
-          <a href={`${appBaseUrl}/dashboard`} className="btn btn-secondary desktop-cta">
-            Launch App
-          </a>
           <a href="#waitlist" className="btn btn-primary desktop-cta">
             Notify Me
           </a>
@@ -111,15 +100,6 @@ export function MarketingHeader({
         <a href="#faq" onClick={closeMobile}>FAQ</a>
         <a href="#waitlist" className="btn btn-primary" onClick={closeMobile}>
           Notify Me on Launch
-        </a>
-        <a href={`${appBaseUrl}/register`} className="btn btn-secondary" onClick={closeMobile}>
-          Sign Up (Early Access)
-        </a>
-        <a href={`${appBaseUrl}/login`} className="btn btn-secondary" onClick={closeMobile}>
-          Sign In
-        </a>
-        <a href={`${appBaseUrl}/dashboard`} className="btn btn-secondary" onClick={closeMobile}>
-          Launch Preview App &rarr;
         </a>
       </div>
     </header>
