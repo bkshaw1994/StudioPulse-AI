@@ -230,6 +230,7 @@ class YoutubeAutoReplyServiceTest {
             "vid-1",
             "Desk Setup 2026",
             "Viewer One",
+            4L,
             "What monitor is that?",
             Instant.parse("2026-12-12T10:05:00Z"),
             false
@@ -250,7 +251,7 @@ class YoutubeAutoReplyServiceTest {
         assertThat(scanResult.skippedCount()).isZero();
         assertThat(scanResult.failedCount()).isZero();
 
-        when(youtubePublishService.fetchRecentPublicComments(userId, 25))
+        when(youtubePublishService.fetchRecentPublicComments(userId, 100))
             .thenReturn(List.of(contextualComment));
         when(attemptRepository.findAllByUserIdAndCommentIdIn(userId, List.of("c-ctx")))
             .thenReturn(List.of(YoutubeAutoReplyAttempt.builder()
@@ -263,6 +264,7 @@ class YoutubeAutoReplyServiceTest {
         assertThat(recent).hasSize(1);
         assertThat(recent.getFirst().attemptStatus()).isEqualTo(YoutubeAutoReplyAttempt.REPLIED);
         assertThat(recent.getFirst().videoTitle()).isEqualTo("Desk Setup 2026");
+        assertThat(recent.getFirst().likeCount()).isEqualTo(4L);
 
         when(aiOrchestratorService.generateYoutubeCommentReply(
             userId,

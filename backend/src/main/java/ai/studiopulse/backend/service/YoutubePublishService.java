@@ -128,12 +128,25 @@ public class YoutubePublishService {
         String videoId,
         String videoTitle,
         String authorDisplayName,
+        long likeCount,
         String text,
         Instant publishedAt,
         boolean alreadyRepliedByOwner
     ) {
         public YoutubeComment(String id, String text, Instant publishedAt) {
-            this(id, "", "", "", text, publishedAt, false);
+            this(id, "", "", "", 0L, text, publishedAt, false);
+        }
+
+        public YoutubeComment(
+            String id,
+            String videoId,
+            String videoTitle,
+            String authorDisplayName,
+            String text,
+            Instant publishedAt,
+            boolean alreadyRepliedByOwner
+        ) {
+            this(id, videoId, videoTitle, authorDisplayName, 0L, text, publishedAt, alreadyRepliedByOwner);
         }
     }
     public record ConnectedOauthChannel(String channelId, String channelTitle, String channelUrl) {}
@@ -864,8 +877,9 @@ public class YoutubePublishService {
     }
 
     public List<YoutubeComment> fetchRecentPublicComments(UUID userId, int limit) {
-        int clampedLimit = Math.max(1, Math.min(limit, 50));
-        return fetchPublicComments(userId, null, clampedLimit * 3, false).stream()
+        int clampedLimit = Math.max(1, Math.min(limit, 100));
+        int maxCandidates = Math.min(300, Math.max(clampedLimit * 2, 100));
+        return fetchPublicComments(userId, null, maxCandidates, false).stream()
             .sorted(Comparator.comparing(YoutubeComment::publishedAt).reversed())
             .limit(clampedLimit)
             .toList();
@@ -1013,6 +1027,7 @@ public class YoutubePublishService {
                     candidate.videoId(),
                     publicVideoTitles.getOrDefault(candidate.videoId(), ""),
                     commentSnippet.path("authorDisplayName").asText("").trim(),
+                    Math.max(0L, commentSnippet.path("likeCount").asLong(0L)),
                     commentSnippet.path("textOriginal").asText("").trim(),
                     candidate.publishedAt(),
                     candidate.alreadyRepliedByOwner()

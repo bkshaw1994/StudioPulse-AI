@@ -105,7 +105,7 @@ public class YoutubeAutoReplyService {
         ensureYoutubeConnected(userId, "Connect YouTube before loading recent channel comments.");
 
         List<YoutubePublishService.YoutubeComment> comments =
-            youtubePublishService.fetchRecentPublicComments(userId, 25);
+            youtubePublishService.fetchRecentPublicComments(userId, 100);
         if (comments.isEmpty()) {
             return List.of();
         }
@@ -124,6 +124,7 @@ public class YoutubeAutoReplyService {
                 comment.videoId(),
                 comment.videoTitle(),
                 comment.authorDisplayName(),
+                comment.likeCount(),
                 comment.text(),
                 comment.publishedAt(),
                 comment.alreadyRepliedByOwner(),

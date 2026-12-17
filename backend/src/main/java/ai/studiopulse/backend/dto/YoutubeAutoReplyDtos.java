@@ -39,6 +39,7 @@ public final class YoutubeAutoReplyDtos {
         String videoId,
         String videoTitle,
         String authorDisplayName,
+        long likeCount,
         String text,
         Instant publishedAt,
         boolean alreadyRepliedByOwner,

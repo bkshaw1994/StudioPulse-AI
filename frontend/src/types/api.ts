@@ -287,6 +287,7 @@ export interface YoutubeRecentCommentItem {
   videoId: string;
   videoTitle: string;
   authorDisplayName: string;
+  likeCount: number;
   text: string;
   publishedAt: string;
   alreadyRepliedByOwner: boolean;

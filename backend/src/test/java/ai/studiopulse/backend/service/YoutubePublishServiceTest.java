@@ -172,7 +172,7 @@ class YoutubePublishServiceTest {
             if (url.contains("/youtube/v3/commentThreads")) {
                 return new TransportResponse(200, """
                     {"items":[
-                      {"snippet":{"videoId":"LvK_GMColPE","canReply":true,"topLevelComment":{"id":"COMMENT_PUBLIC_01","snippet":{"publishedAt":"2026-12-12T10:00:00Z","authorDisplayName":"Alex Viewer","authorChannelId":{"value":"UC_VIEWER"},"textOriginal":"Loved this video!"}}}},
+                      {"snippet":{"videoId":"LvK_GMColPE","canReply":true,"topLevelComment":{"id":"COMMENT_PUBLIC_01","snippet":{"publishedAt":"2026-12-12T10:00:00Z","authorDisplayName":"Alex Viewer","authorChannelId":{"value":"UC_VIEWER"},"likeCount":5,"textOriginal":"Loved this video!"}}}},
                       {"snippet":{"videoId":"LvK_GMColPE","canReply":true,"topLevelComment":{"id":"COMMENT_OWNER_REPLIED_01","snippet":{"publishedAt":"2026-12-12T09:30:00Z","authorDisplayName":"Sam Fan","authorChannelId":{"value":"UC_VIEWER_2"},"textOriginal":"Great guide!"}}},"replies":{"comments":[{"id":"REP_1","snippet":{"authorChannelId":{"value":"UC_TEST_123"}}}]}},
                       {"snippet":{"videoId":"PRIVATE_VID01","canReply":true,"topLevelComment":{"id":"COMMENT_PRIVATE_01","snippet":{"publishedAt":"2026-12-12T09:00:00Z","authorChannelId":{"value":"UC_VIEWER"},"textOriginal":"Private video comment"}}}},
                       {"snippet":{"videoId":"LvK_GMColPE","canReply":true,"topLevelComment":{"id":"COMMENT_SELF_01","snippet":{"publishedAt":"2026-12-12T08:00:00Z","authorChannelId":{"value":"UC_TEST_123"},"textOriginal":"Creator's own comment"}}}},
@@ -271,6 +271,7 @@ class YoutubePublishServiceTest {
             service.fetchRecentPublicComments(user.getId(), 10);
         assertThat(recentComments).extracting(YoutubePublishService.YoutubeComment::id)
             .containsExactly("COMMENT_PUBLIC_01", "COMMENT_OWNER_REPLIED_01", "COMMENT_OLD_01");
+        assertThat(recentComments.getFirst().likeCount()).isEqualTo(5L);
         assertThat(recentComments.get(1).alreadyRepliedByOwner()).isTrue();
         service.postYoutubeCommentReply(user.getId(), comments.getFirst().id(), "Thanks for watching!");
         assertThat(postedCommentReply.get()).isNotNull();
