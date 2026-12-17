@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { FormEvent, useEffect, useState } from "react";
 import { ArrowRight, Loader2, Sparkles } from "lucide-react";
-import { api, ApiError, storeAuthSession } from "@/lib/api";
+import { api, ApiError, getStoredToken, storeAuthSession } from "@/lib/api";
 import { useAppDispatch } from "@/store/hooks";
 import { clearWorkspaceState } from "@/store/workspaceSlice";
 
@@ -18,6 +18,10 @@ export default function LoginPage() {
   const [sessionNotice, setSessionNotice] = useState<string | null>(null);
 
   useEffect(() => {
+    if (getStoredToken()) {
+      router.replace("/dashboard");
+      return;
+    }
     const params = new URLSearchParams(window.location.search);
     const reason = params.get("reason");
     if (reason === "idle") {

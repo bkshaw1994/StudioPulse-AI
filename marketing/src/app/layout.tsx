@@ -1,8 +1,5 @@
 import type { Metadata, Viewport } from "next";
-import { cookies } from "next/headers";
 import "./globals.css";
-
-export const dynamic = "force-dynamic";
 
 function resolveSiteUrl(): string {
   let raw = (process.env.NEXT_PUBLIC_MARKETING_URL || "https://studiopulse-ai.vercel.app").trim();
@@ -91,17 +88,13 @@ export const metadata: Metadata = {
   },
 };
 
-export default async function RootLayout({
+export default function RootLayout({
   children,
 }: Readonly<{
   children: React.ReactNode;
 }>) {
-  const cookieStore = await cookies();
-  const themeCookie = cookieStore.get("studiopulse_marketing_theme_v3")?.value;
-  const initialTheme = themeCookie === "dusk" ? "dusk" : "paper";
-
   return (
-    <html lang="en" data-theme={initialTheme} suppressHydrationWarning>
+    <html lang="en" data-theme="paper" suppressHydrationWarning>
       <body>{children}</body>
     </html>
   );
