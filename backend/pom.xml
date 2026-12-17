@@ -22,6 +22,7 @@
         <jjwt.version>0.12.6</jjwt.version>
         <google-genai.version>1.79.0</google-genai.version>
         <springdoc.version>2.8.6</springdoc.version>
+        <postgresql.version>42.7.12</postgresql.version>
         <jacoco.version>0.8.14</jacoco.version>
         <argLine></argLine>
     </properties>
