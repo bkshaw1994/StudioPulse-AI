@@ -95,7 +95,7 @@ public class VideoCutService {
                 CutTimeWindow single = windows.getFirst();
                 Path tempSource = clipsDirectory.resolve(runToken + "_src.mp4");
                 tempFiles.add(tempSource);
-                downloadYoutubeSection(
+                boolean needsLocalSeek = downloadYoutubeSection(
                     ytDlp,
                     ffmpeg,
                     sourceVideoId,
@@ -107,7 +107,7 @@ public class VideoCutService {
                     ffmpeg,
                     tempSource,
                     stagedOutput,
-                    -1,
+                    needsLocalSeek ? single.startSeconds() : -1,
                     single.durationSeconds(),
                     onScreenText,
                     false,
@@ -118,26 +118,41 @@ public class VideoCutService {
             }
 
             List<Path> partOutputs = new ArrayList<>();
+            Path reusableFullSource = null;
             for (int i = 0; i < windows.size(); i++) {
                 CutTimeWindow partWindow = windows.get(i);
-                Path rawPart = clipsDirectory.resolve(runToken + "_p" + i + "_src.mp4");
                 Path encodedPart = clipsDirectory.resolve(runToken + "_p" + i + ".mp4");
-                tempFiles.add(rawPart);
                 tempFiles.add(encodedPart);
-                downloadYoutubeSection(
-                    ytDlp,
-                    ffmpeg,
-                    sourceVideoId,
-                    partWindow,
-                    clipsDirectory.resolve(runToken + "_p" + i + "_src.%(ext)s"),
-                    rawPart
-                );
+
+                Path segmentInput;
+                int encodeStartSec;
+                if (reusableFullSource != null) {
+                    segmentInput = reusableFullSource;
+                    encodeStartSec = partWindow.startSeconds();
+                } else {
+                    Path rawPart = clipsDirectory.resolve(runToken + "_p" + i + "_src.mp4");
+                    tempFiles.add(rawPart);
+                    boolean downloadedFull = downloadYoutubeSection(
+                        ytDlp,
+                        ffmpeg,
+                        sourceVideoId,
+                        partWindow,
+                        clipsDirectory.resolve(runToken + "_p" + i + "_src.%(ext)s"),
+                        rawPart
+                    );
+                    segmentInput = rawPart;
+                    encodeStartSec = downloadedFull ? partWindow.startSeconds() : -1;
+                    if (downloadedFull) {
+                        reusableFullSource = rawPart;
+                    }
+                }
+
                 String partOverlay = i == 0 ? onScreenText : "";
                 encodeVerticalShort(
                     ffmpeg,
-                    rawPart,
+                    segmentInput,
                     encodedPart,
-                    -1,
+                    encodeStartSec,
                     partWindow.durationSeconds(),
                     partOverlay,
                     i > 0,
@@ -242,7 +257,7 @@ public class VideoCutService {
         }
     }
 
-    private void downloadYoutubeSection(
+    private boolean downloadYoutubeSection(
         String ytDlp,
         String ffmpeg,
         String sourceVideoId,
@@ -251,6 +266,7 @@ public class VideoCutService {
         Path expectedMp4
     ) throws IOException, InterruptedException {
         deleteQuietly(expectedMp4);
+        String watchUrl = "https://www.youtube.com/watch?v=" + sourceVideoId;
         List<String> dlCmd = new ArrayList<>();
         dlCmd.add(ytDlp);
         dlCmd.add("--ffmpeg-location");
@@ -272,17 +288,39 @@ public class VideoCutService {
         dlCmd.add("--no-warnings");
         dlCmd.add("-o");
         dlCmd.add(templatePath.toString());
-        dlCmd.add("https://www.youtube.com/watch?v=" + sourceVideoId);
+        dlCmd.add(watchUrl);
 
+        boolean usedFullFallback = false;
         CommandResult dlRes = commandRunner.run(dlCmd, Duration.ofSeconds(120));
         if ((dlRes.exitCode() != 0 || !Files.exists(expectedMp4)) && isHttp403(dlRes.output())) {
-            log.warn("YouTube returned HTTP 403 for a segment download; retrying once with fallback player client");
-            List<String> retryCommand = new ArrayList<>(dlCmd);
-            retryCommand.add(retryCommand.size() - 1, "--force-overwrites");
-            retryCommand.add(retryCommand.size() - 1, "--no-continue");
-            retryCommand.add(retryCommand.size() - 1, "--extractor-args");
-            retryCommand.add(retryCommand.size() - 1, "youtube:player_client=android_vr,tv,web");
-            dlRes = commandRunner.run(retryCommand, Duration.ofSeconds(120));
+            log.warn("YouTube returned HTTP 403 for FFmpeg section download; retrying once via native yt-dlp stream");
+            deleteQuietly(expectedMp4);
+            List<String> retryCommand = new ArrayList<>();
+            retryCommand.add(ytDlp);
+            retryCommand.add("--ffmpeg-location");
+            retryCommand.add(ffmpeg);
+            resolveNodeExecutable().ifPresent(nodeBin -> {
+                retryCommand.add("--js-runtimes");
+                retryCommand.add("node:" + nodeBin);
+                retryCommand.add("--remote-components");
+                retryCommand.add("ejs:github");
+            });
+            retryCommand.add("-f");
+            retryCommand.add("b[height<=720][ext=mp4]/bv*[height<=720][ext=mp4]+ba[ext=m4a]/b[ext=mp4]/b");
+            retryCommand.add("--merge-output-format");
+            retryCommand.add("mp4");
+            retryCommand.add("--no-playlist");
+            retryCommand.add("--no-warnings");
+            retryCommand.add("--force-overwrites");
+            retryCommand.add("--no-continue");
+            retryCommand.add("--extractor-args");
+            retryCommand.add("youtube:player_client=android_vr,tv,web");
+            retryCommand.add("-o");
+            retryCommand.add(templatePath.toString());
+            retryCommand.add(watchUrl);
+
+            dlRes = commandRunner.run(retryCommand, Duration.ofSeconds(180));
+            usedFullFallback = dlRes.exitCode() == 0 && Files.exists(expectedMp4);
         }
         if (dlRes.exitCode() != 0 || !Files.exists(expectedMp4)) {
             String rawOut = dlRes.output() != null ? dlRes.output() : "";
@@ -290,6 +328,11 @@ public class VideoCutService {
             if (lowerOut.contains("sign in to confirm") || lowerOut.contains("not a bot") || lowerOut.contains("use --cookies")) {
                 throw new IllegalStateException(
                     "YouTube requires viewer verification to download this video on the server. Upload your original local video file (.mp4/.mov) using 'Cut from Local Video' to generate the 9:16 clip directly, or preview the timestamped parts in the browser."
+                );
+            }
+            if (lowerOut.contains("http error 429") || lowerOut.contains("too many requests")) {
+                throw new IllegalStateException(
+                    "YouTube temporarily rate-limited server download requests (HTTP 429). Wait a few minutes before retrying, or use 'Cut from Local Video' with your original file."
                 );
             }
             if (isHttp403(rawOut)) {
@@ -301,6 +344,7 @@ public class VideoCutService {
                 "Unable to fetch video segment via yt-dlp: " + safeYtDlpOutput(rawOut)
             );
         }
+        return usedFullFallback;
     }
 
     private void encodeVerticalShort(

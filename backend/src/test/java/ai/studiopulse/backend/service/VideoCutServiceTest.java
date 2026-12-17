@@ -190,6 +190,57 @@ class VideoCutServiceTest {
                 assertThat(error.getMessage()).doesNotContain("temporary-secret", "cdn.example");
             });
         assertThat(deniedAttempts).hasValue(2);
+
+        // Mix Short on HTTP 403 switches to single native stream download and reuses it across all Mix parts
+        UUID mixRetryId = UUID.randomUUID();
+        AtomicInteger mixYtDlpCalls = new AtomicInteger();
+        List<List<String>> mixFfmpegCmds = new ArrayList<>();
+        VideoCutService mixFallbackSvc = new VideoCutService(
+            tempDir,
+            (cmd, timeout) -> {
+                if (cmd.getFirst().contains("yt-dlp")) {
+                    if (mixYtDlpCalls.incrementAndGet() == 1) {
+                        assertThat(cmd).contains("--download-sections");
+                        return new CommandResult(1, "HTTP Error 403: Forbidden");
+                    }
+                    assertThat(cmd).doesNotContain("--download-sections");
+                    for (int i = 0; i < cmd.size() - 1; i++) {
+                        if ("-o".equals(cmd.get(i))) {
+                            Files.write(Path.of(cmd.get(i + 1).replace("%(ext)s", "mp4")), new byte[] {1, 2, 3});
+                            break;
+                        }
+                    }
+                    return new CommandResult(0, "full stream ok");
+                }
+                mixFfmpegCmds.add(List.copyOf(cmd));
+                Files.write(Path.of(cmd.getLast()), new byte[] {4, 5, 6});
+                return new CommandResult(0, "ok");
+            },
+            "/usr/bin/ffmpeg",
+            "/usr/bin/yt-dlp"
+        );
+        assertThat(mixFallbackSvc.cutYoutubeClipToShort(
+            mixRetryId,
+            "CoHMn6F2cQk",
+            "01:00 - 01:15, 02:30 - 02:45, 04:00 - 04:15",
+            "MIX HOOK"
+        )).exists();
+        assertThat(mixYtDlpCalls).hasValue(2);
+        long seekedEncodeCount = mixFfmpegCmds.stream()
+            .filter(c -> c.contains("-ss"))
+            .count();
+        assertThat(seekedEncodeCount).isEqualTo(3);
+
+        // HTTP 429 rate-limit reports clean guidance
+        VideoCutService rateLimitedSvc = new VideoCutService(
+            tempDir,
+            (cmd, timeout) -> new CommandResult(1, "HTTP Error 429: Too Many Requests"),
+            "/usr/bin/ffmpeg",
+            "/usr/bin/yt-dlp"
+        );
+        assertThatThrownBy(() -> rateLimitedSvc.cutYoutubeClipToShort(UUID.randomUUID(), "CoHMn6F2cQk", "00:10 - 00:30", "X"))
+            .isInstanceOf(IllegalStateException.class)
+            .hasMessageContaining("HTTP 429");
     }
 
     @Test
