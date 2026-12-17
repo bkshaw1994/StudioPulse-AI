@@ -17,9 +17,13 @@
 
   // Theme Toggle (Dusk / Paper matching the StudioPulse workspace)
   const themeBtn = document.getElementById("theme-toggle");
+  const themeColorMeta = document.querySelector('meta[name="theme-color"]');
   const applyTheme = (theme) => {
     const safeTheme = theme === "paper" ? "paper" : "dusk";
     document.documentElement.setAttribute("data-theme", safeTheme);
+    if (themeColorMeta) {
+      themeColorMeta.setAttribute("content", safeTheme === "dusk" ? "#0f172a" : "#f8fafc");
+    }
     if (themeBtn) {
       themeBtn.textContent = safeTheme === "dusk" ? "☀" : "☾";
       themeBtn.setAttribute(
@@ -118,7 +122,11 @@
     btn.addEventListener("click", () => {
       const mode = btn.getAttribute("data-compare-mode") === "before" ? "before" : "after";
       const s = COMPARE_STATES[mode];
-      compareBtns.forEach((b) => b.classList.toggle("active", b === btn));
+      compareBtns.forEach((b) => {
+        const isCurrent = b === btn;
+        b.classList.toggle("active", isCurrent);
+        b.setAttribute("aria-pressed", String(isCurrent));
+      });
       if (heroMetricA) heroMetricA.textContent = s.metricA;
       if (heroMetricASub) {
         heroMetricASub.textContent = s.metricASub;
@@ -158,9 +166,15 @@
         b.classList.toggle("active", active);
         b.setAttribute("aria-selected", String(active));
       });
-      tabPanels.forEach((p) =>
-        p.classList.toggle("active", p.getAttribute("data-tab-panel") === target)
-      );
+      tabPanels.forEach((p) => {
+        const isMatch = p.getAttribute("data-tab-panel") === target;
+        p.classList.toggle("active", isMatch);
+        if (isMatch) {
+          p.removeAttribute("hidden");
+        } else {
+          p.setAttribute("hidden", "");
+        }
+      });
     });
   });
 
@@ -218,7 +232,11 @@
   formatPills.forEach((pill) => {
     pill.addEventListener("click", () => {
       activeFormat = pill.getAttribute("data-title-format") || "long";
-      formatPills.forEach((p) => p.classList.toggle("active", p === pill));
+      formatPills.forEach((p) => {
+        const isCurrent = p === pill;
+        p.classList.toggle("active", isCurrent);
+        p.setAttribute("aria-pressed", String(isCurrent));
+      });
       updateTitleChecker();
     });
   });
@@ -240,9 +258,10 @@
     });
   });
 
-  // Scroll Reveal Animation
+  // Scroll Reveal Animation (progressive enhancement so crawlers & non-JS always see content)
   const revealEls = document.querySelectorAll("[data-reveal]");
   if ("IntersectionObserver" in window && revealEls.length > 0) {
+    document.documentElement.classList.add("js-reveal-ready");
     const observer = new IntersectionObserver(
       (entries) => {
         entries.forEach((entry) => {
