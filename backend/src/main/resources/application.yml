@@ -79,6 +79,12 @@ app:
     client-secret: ${YOUTUBE_OAUTH_CLIENT_SECRET:}
     redirect-uri: ${YOUTUBE_OAUTH_REDIRECT_URI:http://localhost:8080/api/youtube/oauth/callback}
     frontend-url: ${FRONTEND_URL:http://localhost:3000}
+  security:
+    swagger-enabled: ${SWAGGER_ENABLED:true}
+    rate-limit-enabled: ${RATE_LIMIT_ENABLED:true}
+    user-rate-limit-per-minute: ${USER_RATE_LIMIT_PER_MINUTE:180}
+    ai-rate-limit-per-minute: ${AI_RATE_LIMIT_PER_MINUTE:45}
+    auth-rate-limit-per-minute: ${AUTH_RATE_LIMIT_PER_MINUTE:30}
 
 springdoc:
   api-docs:

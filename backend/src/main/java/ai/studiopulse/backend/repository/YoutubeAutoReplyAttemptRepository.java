@@ -10,4 +10,6 @@ public interface YoutubeAutoReplyAttemptRepository extends JpaRepository<Youtube
     boolean existsByUserIdAndCommentId(UUID userId, String commentId);
 
     long countByUserIdAndStatus(UUID userId, String status);
+
+    void deleteAllByUserId(UUID userId);
 }

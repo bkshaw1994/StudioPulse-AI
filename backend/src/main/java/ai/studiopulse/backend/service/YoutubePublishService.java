@@ -19,6 +19,7 @@ import ai.studiopulse.backend.exception.BadRequestException;
 import ai.studiopulse.backend.exception.ResourceNotFoundException;
 import ai.studiopulse.backend.repository.UserRepository;
 import ai.studiopulse.backend.repository.VideoPublishRevisionRepository;
+import ai.studiopulse.backend.security.UploadSecurityValidator;
 import ai.studiopulse.backend.service.ApiKeyEncryptionService.EncryptedPayload;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
@@ -69,6 +70,7 @@ public class YoutubePublishService {
     private static final Duration STATE_TTL = Duration.ofMinutes(10);
     private static final String GOOGLE_AUTH_ENDPOINT = "https://accounts.google.com/o/oauth2/v2/auth";
     private static final String GOOGLE_TOKEN_ENDPOINT = "https://oauth2.googleapis.com/token";
+    private static final String GOOGLE_REVOKE_ENDPOINT = "https://oauth2.googleapis.com/revoke";
     private static final String YOUTUBE_CHANNELS_ENDPOINT = "https://www.googleapis.com/youtube/v3/channels";
     private static final String YOUTUBE_VIDEOS_ENDPOINT = "https://www.googleapis.com/youtube/v3/videos";
     private static final String YOUTUBE_COMMENT_THREADS_ENDPOINT = "https://www.googleapis.com/youtube/v3/commentThreads";
@@ -204,12 +206,33 @@ public class YoutubePublishService {
     @Transactional
     public YoutubeConnectionStatusResponse disconnect(UUID userId) {
         User user = findUser(userId);
+        StoredYoutubeOauth stored = decryptOauth(user);
+        if (stored != null) {
+            String tokenToRevoke = hasText(stored.refreshToken()) ? stored.refreshToken() : stored.accessToken();
+            if (hasText(tokenToRevoke)) {
+                revokeTokenBestEffort(tokenToRevoke);
+            }
+        }
         user.setEncryptedYoutubeOauth(null);
         user.setYoutubeOauthIv(null);
         user.setYoutubeOauthChannelTitle(null);
         userRepository.save(user);
         log.info("Disconnected YouTube OAuth credentials");
         return getStatus(userId);
+    }
+
+    private void revokeTokenBestEffort(String token) {
+        try {
+            HttpRequest revokeRequest = HttpRequest.newBuilder()
+                .uri(URI.create(GOOGLE_REVOKE_ENDPOINT))
+                .header("Content-Type", "application/x-www-form-urlencoded")
+                .timeout(Duration.ofSeconds(6))
+                .POST(HttpRequest.BodyPublishers.ofString("token=" + urlEncode(token)))
+                .build();
+            httpTransport.execute(revokeRequest);
+        } catch (Exception ex) {
+            log.debug("Google OAuth token revocation skipped: {}", ex.getClass().getSimpleName());
+        }
     }
 
     @Transactional(readOnly = true)
@@ -1253,10 +1276,13 @@ public class YoutubePublishService {
         }
         try {
             byte[] bytes = Base64.getDecoder().decode(trimmed.substring(comma + 1));
-            if (bytes.length == 0) {
-                throw new BadRequestException("Decoded thumbnail image is empty");
-            }
-            return new ParsedImageData(mimeType, bytes);
+            String verifiedMime = UploadSecurityValidator.validateImagePayload(
+                bytes,
+                mimeType,
+                UploadSecurityValidator.MAX_THUMBNAIL_BYTES,
+                false
+            );
+            return new ParsedImageData(verifiedMime, bytes);
         } catch (IllegalArgumentException ex) {
             throw new BadRequestException("Invalid base64 image payload");
         }

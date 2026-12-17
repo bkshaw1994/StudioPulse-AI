@@ -284,7 +284,7 @@ class YoutubePublishServiceTest {
         assertThat(updateRes.revisionId()).isNotNull();
 
         // 2. Direct thumbnail upload (thumbnails.set)
-        String dataUrl = "data:image/png;base64," + Base64.getEncoder().encodeToString(new byte[] {1, 2, 3, 4});
+        String dataUrl = "data:image/png;base64," + Base64.getEncoder().encodeToString(new byte[] {(byte) 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A});
         ThumbnailUploadResponse thumbRes = service.uploadThumbnail(
             "LvK_GMColPE",
             new ThumbnailUploadRequest(dataUrl),
@@ -369,6 +369,47 @@ class YoutubePublishServiceTest {
         YoutubeConnectionStatusResponse disconnected = service.disconnect(user.getId());
         assertThat(disconnected.connected()).isFalse();
         assertThat(disconnected.hasCustomClientCredentials()).isFalse();
+    }
+
+    @Test
+    void oauthStateIsSingleUseAndDisconnectRevokesGoogleToken() {
+        AppProperties props = new AppProperties();
+        props.getEncryption().setMasterKey("test-master-encryption-key-32bytes!");
+        props.getYoutubeOauth().setFrontendUrl("http://localhost:3000");
+
+        List<String> calledUrls = new java.util.ArrayList<>();
+        YoutubePublishService service = new YoutubePublishService(
+            userRepository, revisionRepository, youtubeIngestionService, encryptionService,
+            props, objectMapper, null, req -> {
+                String uri = req.uri().toString();
+                calledUrls.add(uri);
+                if (uri.contains("oauth2.googleapis.com/token")) {
+                    return new TransportResponse(200, """
+                        {"access_token":"ya29.sec","refresh_token":"1//sec","expires_in":3600}
+                        """);
+                }
+                if (uri.contains("youtube/v3/channels")) {
+                    return new TransportResponse(200, """
+                        {"items":[{"id":"UC_SEC","snippet":{"title":"Sec Channel"}}]}
+                        """);
+                }
+                return new TransportResponse(200, "{}");
+            }
+        );
+
+        service.saveOauthCredentials(user.getId(), new SaveYoutubeOauthCredentialsRequest("cid", "csec"));
+        String authUrl = service.createAuthorizeUrl(user.getId()).authorizeUrl();
+        String state = extractQueryParam(authUrl, "state");
+
+        String firstCallback = service.handleOauthCallback("auth-code", state, null);
+        assertThat(firstCallback).contains("connected=1");
+
+        String replayCallback = service.handleOauthCallback("auth-code", state, null);
+        assertThat(replayCallback).contains("oauthError=");
+
+        service.disconnect(user.getId());
+        assertThat(calledUrls).anyMatch(u -> u.contains("oauth2.googleapis.com/revoke"));
+        assertThat(service.getStatus(user.getId()).connected()).isFalse();
     }
 
     @Test
@@ -475,7 +516,7 @@ class YoutubePublishServiceTest {
             .hasMessageContaining("Quota exceeded");
 
         failThumb[0] = true;
-        String pngUrl = "data:image/jpeg;base64," + Base64.getEncoder().encodeToString(new byte[] {1, 2, 3});
+        String pngUrl = "data:image/jpeg;base64," + Base64.getEncoder().encodeToString(new byte[] {(byte) 0xFF, (byte) 0xD8, (byte) 0xFF, (byte) 0xE0});
         assertThatThrownBy(() -> service.uploadThumbnail("LvK_GMColPE", new ThumbnailUploadRequest(pngUrl), user.getId()))
             .isInstanceOf(AiServiceException.class)
             .hasMessageContaining("Invalid image frame");

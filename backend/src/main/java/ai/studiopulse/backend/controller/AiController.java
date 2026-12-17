@@ -171,8 +171,11 @@ public class AiController {
                     jobId, userId, request.projectId(), "DONE", "DONE", outcome.run(), null, Instant.now()
                 ));
             } catch (Exception ex) {
+                String safeError = ex instanceof ai.studiopulse.backend.exception.ApiException
+                    ? sanitizeJobError(ex.getMessage())
+                    : "AI generation failed. Please retry.";
                 aiJobService.save(new AiJobStatusResponse(
-                    jobId, userId, request.projectId(), "FAILED", "IDLE", null, ex.getMessage(), Instant.now()
+                    jobId, userId, request.projectId(), "FAILED", "IDLE", null, safeError, Instant.now()
                 ));
             }
         });
@@ -244,5 +247,14 @@ public class AiController {
 
     private void recordGeneratedRun(UUID userId, GenerationRunResponse run) {
         historyService.record(userId, "AI", "GENERATED");
+    }
+
+    private static String sanitizeJobError(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return "AI generation failed.";
+        }
+        String redacted = raw.replaceAll("https?://[^\\s\"'<>]+", "[URL redacted]")
+            .replaceAll("(?i)(AIza[0-9A-Za-z_-]{10,}|Bearer\\s+[A-Za-z0-9._-]+)", "[redacted]");
+        return redacted.length() > 300 ? redacted.substring(0, 300) : redacted;
     }
 }

@@ -399,7 +399,7 @@ class ShortsQueueServiceTest {
         assertThat(postedManual.publishedYoutubeVideoId()).isNull();
 
         // 2. Direct MP4 upload marks POSTED and saves live YouTube Shorts URL
-        MockMultipartFile mp4 = new MockMultipartFile("videoFile", "short.mp4", "video/mp4", new byte[] {1, 2, 3, 4});
+        MockMultipartFile mp4 = new MockMultipartFile("videoFile", "short.mp4", "video/mp4", new byte[] {0, 0, 0, 24, 'f', 't', 'y', 'p', 'i', 's', 'o', 'm'});
         QueuedShortResponse postedDirect = controller.postQueuedShortNow(queued.id(), mp4, false, "unlisted", principal).getBody();
         assertThat(postedDirect).isNotNull();
         assertThat(postedDirect.status()).isEqualTo("POSTED");
@@ -476,7 +476,7 @@ class ShortsQueueServiceTest {
         assertThat(published.status()).isEqualTo("POSTED");
 
         // Also test local file trim cut endpoint
-        MockMultipartFile longFile = new MockMultipartFile("videoFile", "long.mp4", "video/mp4", new byte[] {5, 4, 3, 2});
+        MockMultipartFile longFile = new MockMultipartFile("videoFile", "long.mp4", "video/mp4", new byte[] {0, 0, 0, 24, 'f', 't', 'y', 'p', 'i', 's', 'o', 'm'});
         QueuedShortResponse localTrim = controller.cutQueuedShortClipFromUpload(created.id(), longFile, principal).getBody();
         assertThat(localTrim).isNotNull();
         assertThat(localTrim.cutClipReady()).isTrue();

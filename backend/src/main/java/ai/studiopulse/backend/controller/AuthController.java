@@ -7,6 +7,7 @@ import ai.studiopulse.backend.dto.AuthDtos.RefreshTokenRequest;
 import ai.studiopulse.backend.dto.AuthDtos.RegisterRequest;
 import ai.studiopulse.backend.dto.AuthDtos.UserSummary;
 import ai.studiopulse.backend.security.CustomUserDetails;
+import ai.studiopulse.backend.service.AccountDeletionService;
 import ai.studiopulse.backend.service.AuthService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.security.SecurityRequirements;
@@ -16,6 +17,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -29,6 +31,7 @@ import org.springframework.web.bind.annotation.RestController;
 public class AuthController {
 
     private final AuthService authService;
+    private final AccountDeletionService accountDeletionService;
 
     @PostMapping("/register")
     @SecurityRequirements
@@ -63,5 +66,12 @@ public class AuthController {
     @Operation(summary = "Get the currently authenticated user")
     public ResponseEntity<UserSummary> currentUser(@AuthenticationPrincipal CustomUserDetails principal) {
         return ResponseEntity.ok(authService.getCurrentUser(principal.getId()));
+    }
+
+    @DeleteMapping("/account")
+    @Operation(summary = "Permanently delete the signed-in account, tokens, projects, and media artifacts")
+    public ResponseEntity<Void> deleteAccount(@AuthenticationPrincipal CustomUserDetails principal) {
+        accountDeletionService.deleteAccount(principal.getId());
+        return ResponseEntity.noContent().build();
     }
 }

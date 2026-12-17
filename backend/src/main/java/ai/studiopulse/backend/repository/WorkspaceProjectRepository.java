@@ -11,4 +11,5 @@ public interface WorkspaceProjectRepository extends JpaRepository<WorkspaceProje
     List<WorkspaceProject> findAllByUserIdOrderByUpdatedAtDesc(UUID userId);
     Optional<WorkspaceProject> findByIdAndUserId(UUID id, UUID userId);
     long countByUserId(UUID userId);
+    void deleteAllByUserId(UUID userId);
 }

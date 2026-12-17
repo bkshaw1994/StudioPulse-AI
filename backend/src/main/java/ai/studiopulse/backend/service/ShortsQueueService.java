@@ -14,6 +14,7 @@ import ai.studiopulse.backend.entity.QueuedShort;
 import ai.studiopulse.backend.exception.BadRequestException;
 import ai.studiopulse.backend.exception.ResourceNotFoundException;
 import ai.studiopulse.backend.repository.QueuedShortRepository;
+import ai.studiopulse.backend.security.UploadSecurityValidator;
 import ai.studiopulse.backend.service.SettingsService.ResolvedApiKey;
 import ai.studiopulse.backend.service.YoutubePublishService.UploadedYoutubeVideoResult;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -396,9 +397,15 @@ public class ShortsQueueService {
         try {
             Path cutPath;
             if (sourceFile != null && !sourceFile.isEmpty()) {
+                byte[] sourceBytes = sourceFile.getBytes();
+                UploadSecurityValidator.validateVideoPayload(
+                    sourceBytes,
+                    sourceFile.getContentType(),
+                    UploadSecurityValidator.MAX_VIDEO_UPLOAD_BYTES
+                );
                 cutPath = videoCutService.cutUploadedSourceToShort(
                     entity.getId(),
-                    sourceFile.getBytes(),
+                    sourceBytes,
                     entity.getClipTimeRange(),
                     entity.getOnScreenText()
                 );
@@ -429,7 +436,7 @@ public class ShortsQueueService {
         if (!hasText(entity.getCutClipPath())) {
             throw new ResourceNotFoundException("Cut video clip is not ready yet");
         }
-        Path p = Path.of(entity.getCutClipPath());
+        Path p = resolveClipPath(entity.getCutClipPath());
         if (!Files.isRegularFile(p)) {
             throw new ResourceNotFoundException("Cut video clip file was not found on disk");
         }
@@ -463,6 +470,11 @@ public class ShortsQueueService {
         if (videoFile != null && !videoFile.isEmpty()) {
             try {
                 clipBytes = videoFile.getBytes();
+                UploadSecurityValidator.validateVideoPayload(
+                    clipBytes,
+                    videoFile.getContentType(),
+                    UploadSecurityValidator.MAX_VIDEO_UPLOAD_BYTES
+                );
                 if (hasText(videoFile.getContentType())) {
                     clipMime = videoFile.getContentType();
                 }
@@ -470,11 +482,15 @@ public class ShortsQueueService {
                 throw new BadRequestException("Unable to read uploaded video clip: " + ex.getMessage());
             }
         } else if (useAutoCut) {
-            if (!hasText(entity.getCutClipPath()) || !Files.isRegularFile(Path.of(entity.getCutClipPath()))) {
+            if (!hasText(entity.getCutClipPath())) {
+                throw new BadRequestException("Auto-cut 9:16 video clip is not ready yet. Click Cut Video Now first.");
+            }
+            Path safeClipPath = resolveClipPath(entity.getCutClipPath());
+            if (!Files.isRegularFile(safeClipPath)) {
                 throw new BadRequestException("Auto-cut 9:16 video clip is not ready yet. Click Cut Video Now first.");
             }
             try {
-                clipBytes = Files.readAllBytes(Path.of(entity.getCutClipPath()));
+                clipBytes = Files.readAllBytes(safeClipPath);
             } catch (IOException ex) {
                 throw new BadRequestException("Unable to read cut video clip: " + ex.getMessage());
             }
@@ -514,6 +530,13 @@ public class ShortsQueueService {
         entity.setStatus("POSTED");
         entity.setScheduledFor(Instant.now());
         return toResponse(queuedShortRepository.save(entity));
+    }
+
+    private Path resolveClipPath(String rawPath) {
+        Path baseDir = videoCutService != null
+            ? videoCutService.getClipsDirectory()
+            : Path.of("data", "shorts-clips").toAbsolutePath().normalize();
+        return UploadSecurityValidator.resolveContainedPath(baseDir, rawPath);
     }
 
     private void updatePostProgress(UUID shortId, String status, int percent) {

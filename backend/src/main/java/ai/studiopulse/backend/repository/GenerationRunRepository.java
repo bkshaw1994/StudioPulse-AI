@@ -35,4 +35,6 @@ public interface GenerationRunRepository extends JpaRepository<GenerationRun, UU
 
     @Query("SELECT COALESCE(SUM(g.estimatedCostUsd), 0) FROM GenerationRun g WHERE g.project.id = :projectId AND g.user.id = :userId")
     BigDecimal sumEstimatedCostByProjectIdAndUserId(@Param("projectId") UUID projectId, @Param("userId") UUID userId);
+
+    void deleteAllByUserId(UUID userId);
 }

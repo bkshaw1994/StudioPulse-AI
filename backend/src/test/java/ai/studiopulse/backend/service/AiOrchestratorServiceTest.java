@@ -398,7 +398,7 @@ class AiOrchestratorServiceTest {
 
         // 2. YouTube URL + Uploaded media clip (miss)
         when(aiCacheService.getCachedResponse("cache-key")).thenReturn(Optional.empty());
-        MockMultipartFile clip = new MockMultipartFile("mediaClip", "clip.mp3", "audio/mp3", new byte[] {1, 2, 3, 4});
+        MockMultipartFile clip = new MockMultipartFile("mediaClip", "clip.mp3", "audio/mp3", new byte[] {0x49, 0x44, 0x33, 0x03});
         GenerationOutcome mediaOutcome = service.generatePublishingKitWithMedia(
             new GenerateRequest(projectId, SourceType.YOUTUBE_URL, "clip notes", "https://www.youtube.com/watch?v=LvK_GMColPE", "Bold", null, null),
             clip,
@@ -407,7 +407,7 @@ class AiOrchestratorServiceTest {
         assertThat(mediaOutcome.run().runType()).isEqualTo(GenerationRunType.YOUTUBE_URL);
 
         // 3. Thumbnail Critique (miss + hit)
-        MockMultipartFile thumb = new MockMultipartFile("image", "thumb.jpg", "image/jpg", new byte[] {5, 6, 7, 8});
+        MockMultipartFile thumb = new MockMultipartFile("image", "thumb.jpg", "image/jpg", new byte[] {(byte) 0xFF, (byte) 0xD8, (byte) 0xFF, (byte) 0xE0});
         GenerationOutcome thumbMiss = service.critiqueThumbnail(projectId, thumb, List.of("Candidate 1", "  "), "Hype", null, userId);
         assertThat(thumbMiss.run().runType()).isEqualTo(GenerationRunType.THUMBNAIL_CRITIQUE);
         assertThat(thumbMiss.run().publishingKit().thumbnailCritique().overallScore()).isEqualTo(87);
@@ -540,13 +540,12 @@ class AiOrchestratorServiceTest {
         MockMultipartFile badMime = new MockMultipartFile("image", "bad.gif", "image/gif", new byte[] {1, 2});
         assertThatThrownBy(() -> service.critiqueThumbnail(projectId, badMime, List.of("Title"), null, null, userId))
             .isInstanceOf(BadRequestException.class);
-        MockMultipartFile validImg = new MockMultipartFile("image", "ok.png", "image/png", new byte[] {1, 2});
+        MockMultipartFile validImg = new MockMultipartFile("image", "ok.png", "image/png", new byte[] {(byte) 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A});
         assertThatThrownBy(() -> service.critiqueThumbnail(projectId, validImg, List.of(" "), null, null, userId))
             .isInstanceOf(BadRequestException.class);
 
         org.springframework.web.multipart.MultipartFile brokenClip = mock(org.springframework.web.multipart.MultipartFile.class);
         when(brokenClip.isEmpty()).thenReturn(false);
-        when(brokenClip.getContentType()).thenReturn("audio/mp3");
         when(brokenClip.getBytes()).thenThrow(new IOException("read err"));
         when(aiCacheService.computeHash(any(UUID.class), anyString(), anyString(), anyString(), anyString())).thenReturn("hash-media");
         when(aiCacheService.getCachedResponse("hash-media")).thenReturn(Optional.empty());

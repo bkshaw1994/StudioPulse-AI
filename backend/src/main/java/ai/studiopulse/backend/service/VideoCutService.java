@@ -1,6 +1,7 @@
 package ai.studiopulse.backend.service;
 
 import ai.studiopulse.backend.exception.BadRequestException;
+import ai.studiopulse.backend.security.UploadSecurityValidator;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
@@ -225,10 +226,15 @@ public class VideoCutService {
         }
     }
 
+    public Path getClipsDirectory() {
+        return clipsDirectory.toAbsolutePath().normalize();
+    }
+
     public void deleteClipIfExists(String pathText) {
         if (pathText == null || pathText.isBlank()) return;
         try {
-            Files.deleteIfExists(Path.of(pathText));
+            Path safePath = UploadSecurityValidator.resolveContainedPath(clipsDirectory, pathText);
+            Files.deleteIfExists(safePath);
         } catch (Exception ignored) {
             // Best-effort cleanup
         }

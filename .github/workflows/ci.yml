@@ -39,3 +39,23 @@ jobs:
         env:
           NEXT_PUBLIC_API_URL: http://localhost:8080
         run: npm run test:coverage && npm run typecheck && npm run build
+
+  security:
+    name: Security & Dependency Scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Frontend Dependency Vulnerability Audit
+        working-directory: frontend
+        run: npm ci --ignore-scripts && npm audit --omit=dev --audit-level=critical
+      - name: Repository Secret & Key Pattern Scan
+        run: |
+          if git grep -nE 'AIza[0-9A-Za-z_-]{35}|-----BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY-----|GOCSPX-[0-9A-Za-z_-]{20,}' -- ':!*.md'; then
+            echo "Potential hardcoded secret detected!"
+            exit 1
+          fi

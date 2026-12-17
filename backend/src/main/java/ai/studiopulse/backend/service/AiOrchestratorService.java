@@ -26,6 +26,7 @@ import ai.studiopulse.backend.entity.WorkspaceProject;
 import ai.studiopulse.backend.exception.AiServiceException;
 import ai.studiopulse.backend.exception.BadRequestException;
 import ai.studiopulse.backend.repository.GenerationRunRepository;
+import ai.studiopulse.backend.security.UploadSecurityValidator;
 import ai.studiopulse.backend.service.SettingsService.ResolvedApiKey;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -236,10 +237,29 @@ public class AiOrchestratorService {
             )
         );
         String reply = result.text() != null ? result.text().trim() : "";
-        if (!hasText(reply) || "SKIP".equalsIgnoreCase(reply)) {
+        return sanitizeAutoReplyOutput(reply);
+    }
+
+    public static Optional<String> sanitizeAutoReplyOutput(String rawReply) {
+        if (!hasText(rawReply) || "SKIP".equalsIgnoreCase(rawReply.trim())) {
             return Optional.empty();
         }
-        return Optional.of(truncate(reply, 1000).strip());
+        String cleaned = rawReply.replaceAll("[\\p{Cntrl}&&[^\r\n\t]]", "").trim();
+        if (!hasText(cleaned) || "SKIP".equalsIgnoreCase(cleaned)) {
+            return Optional.empty();
+        }
+        String lower = cleaned.toLowerCase(Locale.ROOT);
+        if (lower.contains("http://")
+            || lower.contains("https://")
+            || lower.contains("www.")
+            || lower.contains("system prompt")
+            || lower.contains("ignore previous")
+            || lower.contains("<script")
+            || cleaned.matches(".*\\b(AIza[0-9A-Za-z_-]{20,}|sk-[0-9A-Za-z]{16,}|Bearer\\s+[A-Za-z0-9._-]+).*")
+            || cleaned.matches(".*[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}.*")) {
+            return Optional.empty();
+        }
+        return Optional.of(truncate(cleaned, 300).strip());
     }
 
     public GenerationOutcome generatePublishingKit(GenerateRequest request, UUID userId) {
@@ -353,14 +373,18 @@ public class AiOrchestratorService {
         if (!ALLOWED_IMAGE_TYPES.contains(contentType)) {
             throw new BadRequestException("Unsupported thumbnail format '" + contentType + "'. Upload PNG, JPG, or WEBP.");
         }
-        String normalizedMime = contentType.equals("image/jpg") ? "image/jpeg" : contentType;
-
         byte[] imageBytes;
         try {
             imageBytes = imageFile.getBytes();
         } catch (IOException ex) {
             throw new BadRequestException("Failed to read uploaded thumbnail image");
         }
+        String normalizedMime = UploadSecurityValidator.validateImagePayload(
+            imageBytes,
+            contentType,
+            UploadSecurityValidator.MAX_CRITIQUE_IMAGE_BYTES,
+            true
+        );
 
         List<String> cleanTitles = titleCandidates == null
             ? List.of()
@@ -1156,9 +1180,10 @@ public class AiOrchestratorService {
 
     private Content buildMediaContent(MultipartFile mediaClip, String text) {
         try {
-            String mime = mediaClip.getContentType() != null ? mediaClip.getContentType() : "audio/mp3";
+            byte[] bytes = mediaClip.getBytes();
+            String mime = UploadSecurityValidator.validateAiMediaPayload(bytes, mediaClip.getContentType());
             return Content.fromParts(
-                Part.fromBytes(mediaClip.getBytes(), mime),
+                Part.fromBytes(bytes, mime),
                 Part.fromText(text)
             );
         } catch (IOException ex) {

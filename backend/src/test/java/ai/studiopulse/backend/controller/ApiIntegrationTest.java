@@ -256,7 +256,7 @@ class ApiIntegrationTest {
         when(orchestratorService.critiqueThumbnail(any(), any(), any(), any(), any(), any()))
             .thenReturn(new GenerationOutcome(visionRun, false));
 
-        MockMultipartFile image = new MockMultipartFile("image", "thumb.png", "image/png", new byte[]{1, 2, 3, 4});
+        MockMultipartFile image = new MockMultipartFile("image", "thumb.png", "image/png", new byte[]{(byte) 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A});
         mockMvc.perform(multipart("/api/ai/thumbnail-critique")
                 .file(image)
                 .param("projectId", projectId.toString())
@@ -551,7 +551,7 @@ class ApiIntegrationTest {
             .andExpect(status().isCreated())
             .andExpect(header().string("X-Cache", "MISS"));
 
-        MockMultipartFile clip = new MockMultipartFile("mediaClip", "clip.mp3", "audio/mp3", new byte[] {1, 2, 3});
+        MockMultipartFile clip = new MockMultipartFile("mediaClip", "clip.mp3", "audio/mp3", new byte[] {0x49, 0x44, 0x33, 0x03});
         mockMvc.perform(multipart("/api/ai/generate-media")
                 .file(clip)
                 .param("projectId", channelProjId)
@@ -572,7 +572,7 @@ class ApiIntegrationTest {
         mockMvc.perform(get("/api/ai/jobs/" + jobId).header("Authorization", "Bearer " + token))
             .andExpect(status().isOk());
 
-        MockMultipartFile thumbImg = new MockMultipartFile("image", "thumb.png", "image/png", new byte[] {1, 2, 3, 4});
+        MockMultipartFile thumbImg = new MockMultipartFile("image", "thumb.png", "image/png", new byte[] {(byte) 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A});
         when(orchestratorService.critiqueThumbnail(any(), any(), any(), any(), any(), any()))
             .thenReturn(new GenerationOutcome(mockRun, false));
         mockMvc.perform(multipart("/api/ai/thumbnail-critique")

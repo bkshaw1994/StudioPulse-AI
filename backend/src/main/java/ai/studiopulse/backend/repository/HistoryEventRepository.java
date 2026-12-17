@@ -9,4 +9,6 @@ import java.util.UUID;
 public interface HistoryEventRepository extends JpaRepository<HistoryEvent, UUID> {
 
     List<HistoryEvent> findTop200ByUserIdOrderByCreatedAtDesc(UUID userId);
+
+    void deleteAllByUserId(UUID userId);
 }

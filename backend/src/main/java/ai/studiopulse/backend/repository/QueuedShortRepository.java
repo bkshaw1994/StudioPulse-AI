@@ -22,4 +22,6 @@ public interface QueuedShortRepository extends JpaRepository<QueuedShort, UUID> 
     );
 
     boolean existsByUserIdAndSourceVideoId(UUID userId, String sourceVideoId);
+
+    void deleteAllByUserId(UUID userId);
 }

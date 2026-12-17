@@ -2,20 +2,18 @@
 
 ## Prioritize before production use
 
-- [ ] **Authorization and tenant isolation:** Confirm every API checks that the signed-in user owns the requested project, settings, YouTube connection, history, and comment-reply data. Add tests for cross-account access attempts.
-- [ ] **OAuth security:** Verify YouTube OAuth uses a single-use `state` value, exact redirect URI matching, minimal scopes, and secure token storage. Test token refresh, revocation, and disconnect behavior.
-- [ ] **Secrets and credentials:** Ensure JWT signing keys, Gemini keys, OAuth secrets, and YouTube tokens never enter source control, browser bundles, logs, or error responses. Rotate any credentials that may have been exposed.
-- [ ] **Automatic replies:** Treat viewer comments and AI output as untrusted. Test prompt-injection attempts, duplicate processing, unsafe replies, and behavior when video visibility changes. Keep a clear disable switch and monitor API usage.
-- [ ] **Privacy:** Verify private and unlisted video content is excluded before it is displayed, sent to AI, or stored. Avoid logging comment text, tokens, or other sensitive data; define retention and account-deletion behavior.
+- [x] **Authorization and tenant isolation:** Every user-scoped endpoint checks `principal.getId()` ownership (`ProjectService`, `ShortsQueueService`, `AiJobService`, `SettingsService`, `HistoryService`, `YoutubeAutoReplyService`, `YoutubePublishService`), and `SecurityHardeningTest` verifies cross-account isolation returns `404` and `DELETE /api/auth/account` deletes account data cleanly.
+- [x] **OAuth security:** `YoutubePublishService` uses single-use Redis/local `state` (`getAndDelete`), fixed redirect URI matching, AES-256-GCM encrypted token storage, refresh-token rotation, and best-effort Google `oauth2.googleapis.com/revoke` on `disconnect()`. Verified in `YoutubePublishServiceTest`.
+- [ ] **Secrets and credentials:** Code/logs/error responses redact secrets (`GlobalExceptionHandler`, `VideoCutService`, `AiController`), and CI scans tracked files for key patterns. *Remaining before prod:* rotate any local/dev keys before deployment and provision production secrets via your secrets manager.
+- [x] **Automatic replies:** `AiOrchestratorService.generateYoutubeCommentReply` treats viewer comments as untrusted JSON strings, `sanitizeAutoReplyOutput` blocks links, emails, secret patterns, and prompt-leak strings, `YoutubeAutoReplyService` enforces idempotency and an enable/disable switch, and `YoutubePublishService.fetchNewPublicComments` verifies video visibility is `public`.
+- [x] **Privacy:** Private and unlisted videos are filtered out in `YoutubePublishService` (`enrichSnapshotWithOauthData` & `fetchNewPublicComments`) before display, AI processing, or storage; comment text is not persisted; and `DELETE /api/auth/account` (`AccountDeletionService`) deletes user data, tokens, and clip files on disk.
 
 ## Check before each release
 
-- [ ] **Web protections:** Check CORS allowlists, CSRF defenses where cookie authentication is used, secure cookie flags, output encoding, and security headers such as Content Security Policy (CSP).
-- [ ] **Input and upload validation:** Enforce size and type limits and validate uploaded content by its actual format. Test path traversal and unsafe URL handling.
-- [ ] **API resilience:** Add per-user rate limits, request timeouts, safe error responses, and validation for all API inputs.
-- [ ] **Database and infrastructure:** Use least-privilege database and cloud credentials; encrypt secrets and backups; review database access and migration permissions.
-- [ ] **Dependencies and CI:** Run dependency vulnerability and secret scans, plus static analysis in CI. Keep dependencies patched and lockfiles current.
-- [ ] **Security tests:** Include authentication and authorization, OAuth callback, upload validation, privacy filtering, and auto-reply safety and idempotency checks in the test suite.
+- [x] **Web protections:** `SecurityConfig` configures CORS allowlists, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy`, `Permissions-Policy`, and strict API CSP; `frontend/next.config.ts` adds matching browser security headers and CSP. *(Note: auth uses `Authorization: Bearer` tokens in headers; switch to `HttpOnly; Secure; SameSite` cookies + CSRF token if moving tokens into cookies.)*
+- [x] **Input and upload validation:** `UploadSecurityValidator` enforces byte size limits and actual magic-byte signatures for PNG/JPEG/WEBP images, MP4/MOV/WebM/AVI videos, and AI audio/video clips, plus `resolveContainedPath` path-traversal containment. Verified in `UploadSecurityValidatorTest`.
+- [x] **API resilience:** `ApiRateLimitFilter` enforces per-user and per-IP sliding-window rate limits returning RFC 7807 `429 Too Many Requests` + `Retry-After`; timeouts and Bean Validation apply across controllers and `GlobalExceptionHandler`.
+- [ ] **Database and infrastructure:** Parameterized JPA/Flyway migrations (`V1`–`V9`) and encrypted token/key columns are in place. *Remaining before prod:* provision least-privilege cloud DB roles, TLS DB connections, and encrypted automated backups.
+- [ ] **Dependencies and CI:** `.github/workflows/ci.yml` runs `npm audit --omit=dev --audit-level=critical` and repository secret-pattern scans. *Remaining before prod:* schedule upgrade from `next@15.5.x` to `next@16.5.3+` (breaking major upgrade) to resolve the upstream `postcss` `high` advisory.
+- [x] **Security tests:** `SecurityHardeningTest`, `UploadSecurityValidatorTest`, `YoutubePublishServiceTest`, `YoutubeAutoReplyServiceTest`, and `ApiIntegrationTest` cover auth/tenant isolation, OAuth replay/revocation, magic-byte upload validation, path traversal, privacy filtering, rate limiting, and auto-reply safety.
 - [ ] **Operations:** Review production logs and access, alert on unusual OAuth/API activity, document incident response, and periodically test restoring from backup.
-
-> This is a forward-looking checklist, not a security audit of the current code.

@@ -12,4 +12,6 @@ public interface YoutubeAutoReplySettingsRepository extends JpaRepository<Youtub
     Optional<YoutubeAutoReplySettings> findByUserId(UUID userId);
 
     List<YoutubeAutoReplySettings> findAllByEnabledTrue();
+
+    void deleteAllByUserId(UUID userId);
 }
