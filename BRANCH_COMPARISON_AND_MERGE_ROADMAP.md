@@ -180,7 +180,7 @@ Run the full verification suite before merging `docs/branch-merge-roadmap` (or y
    git branch --no-merged HEAD
    # Expected output: empty (all 10 branches fully integrated)
    ```
-2. **Backend build & tests (Java 21 + Maven + Flyway migrations `V1`–`V9`):**
+2. **Backend build & tests (Java 25 + Maven + Flyway migrations `V1`–`V9`):**
    ```bash
    cd backend
    ./mvnw test
