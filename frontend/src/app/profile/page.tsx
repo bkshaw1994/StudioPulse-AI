@@ -1,16 +1,20 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   Award,
   BadgeCheck,
+  Copy,
   Eye,
+  ExternalLink,
   Film,
   Loader2,
   Lock,
+  Send,
   RefreshCw,
   Stamp,
+  Sparkles,
   Tv,
   Users,
 } from "lucide-react";
@@ -21,6 +25,10 @@ import {
   type StampCategory,
   type StampTierTone,
 } from "@/lib/creatorRank";
+import {
+  buildCelebrationPost,
+  getShareableMilestones,
+} from "@/lib/milestoneCelebrations";
 import { formatLiveCount, formatSubscriberDisplay } from "@/lib/liveStats";
 import { useStudioWorkspace } from "@/store/useStudioWorkspace";
 
@@ -108,6 +116,10 @@ export default function ProfilePage() {
   } = useStudioWorkspace();
 
   const [localError, setLocalError] = useState<string | null>(null);
+  const [selectedMilestoneId, setSelectedMilestoneId] = useState("");
+  const [celebrationPost, setCelebrationPost] = useState("");
+  const [copyStatus, setCopyStatus] = useState<string | null>(null);
+  const [copyError, setCopyError] = useState<string | null>(null);
   const error = localError ?? workspaceError;
 
   const handleRefresh = async () => {
@@ -120,6 +132,28 @@ export default function ProfilePage() {
   };
 
   const rankSummary = useMemo(() => computeCreatorRankSummary(snapshot), [snapshot]);
+  const shareableMilestones = useMemo(() => getShareableMilestones(snapshot), [snapshot]);
+  const selectedMilestone = shareableMilestones.find(
+    (milestone) => milestone.id === selectedMilestoneId
+  ) ?? shareableMilestones[0] ?? null;
+
+  useEffect(() => {
+    if (!snapshot || shareableMilestones.length === 0) {
+      setSelectedMilestoneId("");
+      setCelebrationPost("");
+      setCopyStatus(null);
+      setCopyError(null);
+      return;
+    }
+
+    const milestone =
+      shareableMilestones.find((item) => item.id === selectedMilestoneId) ??
+      shareableMilestones[0];
+    setSelectedMilestoneId(milestone.id);
+    setCelebrationPost(buildCelebrationPost(snapshot, milestone));
+    setCopyStatus(null);
+    setCopyError(null);
+  }, [snapshot, shareableMilestones, selectedMilestoneId]);
 
   const groupedStamps = useMemo(() => {
     const groups: Record<StampCategory, MilestoneStamp[]> = {
@@ -145,6 +179,30 @@ export default function ProfilePage() {
   const subsText = formatSubscriberDisplay(snapshot?.subscriberText);
   const viewsText = formatLiveCount(rankSummary.views);
   const uploadsText = rankSummary.uploads != null ? formatLiveCount(rankSummary.uploads) : "—";
+  const communityUrl = snapshot?.channelId
+    ? `https://www.youtube.com/channel/${encodeURIComponent(snapshot.channelId)}/community`
+    : snapshot?.channelUrl || "https://www.youtube.com";
+
+  const handleMilestoneChange = (milestoneId: string) => {
+    setSelectedMilestoneId(milestoneId);
+    setCopyStatus(null);
+    setCopyError(null);
+    const milestone = shareableMilestones.find((item) => item.id === milestoneId);
+    if (snapshot && milestone) {
+      setCelebrationPost(buildCelebrationPost(snapshot, milestone));
+    }
+  };
+
+  const handleCopyCelebration = async () => {
+    setCopyStatus(null);
+    setCopyError(null);
+    try {
+      await navigator.clipboard.writeText(celebrationPost);
+      setCopyStatus("Post copied. Open YouTube and paste it into a Community post.");
+    } catch {
+      setCopyError("Could not copy to clipboard. Check browser clipboard permissions and try again.");
+    }
+  };
 
   return (
     <StudioShell
@@ -283,6 +341,123 @@ export default function ProfilePage() {
                   className="h-full rounded-full bg-studio-accent transition-all duration-300"
                   style={{ width: `${rankSummary.progressToNextPct}%` }}
                 />
+              </div>
+            </div>
+          )}
+        </section>
+
+        <section className="rounded-2xl border border-studio-amber/40 bg-studio-surface p-5 sm:p-6 space-y-4">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="flex items-start gap-3">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-studio-amber/40 bg-studio-amber/10 text-studio-amber">
+                <Sparkles className="h-5 w-5" />
+              </div>
+              <div>
+                <h3 className="text-sm sm:text-base font-bold text-studio-ink">
+                  Celebrate &amp; Share a Milestone
+                </h3>
+                <p className="mt-1 text-xs text-studio-muted">
+                  Detected from your channel snapshot. Edit the post, copy it, then paste it into a YouTube Community post.
+                </p>
+                <p className="mt-1 text-[11px] text-studio-muted">
+                  These are milestones already reached in the latest snapshot; they may not have been reached today.
+                </p>
+              </div>
+            </div>
+            {channel && (
+              <button
+                type="button"
+                onClick={handleRefresh}
+                disabled={refreshing}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-studio-border bg-studio-bg px-3 py-1.5 text-xs font-medium text-studio-ink hover:border-studio-accent disabled:opacity-60"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? "animate-spin" : ""}`} />
+                Refresh milestones
+              </button>
+            )}
+          </div>
+
+          {!channel ? (
+            <div className="rounded-xl border border-dashed border-studio-border bg-studio-bg p-4 text-xs text-studio-muted">
+              Connect a YouTube channel to detect subscriber, view, and like milestones.
+            </div>
+          ) : shareableMilestones.length === 0 ? (
+            <div className="rounded-xl border border-dashed border-studio-border bg-studio-bg p-4 text-xs text-studio-muted">
+              No shareable view, like, or subscriber milestones were found in the current snapshot. Refresh after YouTube metrics update.
+            </div>
+          ) : (
+            <div className="grid gap-4 lg:grid-cols-[minmax(0,0.8fr)_minmax(0,1.2fr)]">
+              <div className="space-y-2">
+                <label htmlFor="celebration-milestone" className="text-xs font-semibold text-studio-ink">
+                  Choose an achievement ({shareableMilestones.length} detected)
+                </label>
+                <select
+                  id="celebration-milestone"
+                  value={selectedMilestone?.id ?? ""}
+                  onChange={(event) => handleMilestoneChange(event.target.value)}
+                  className="w-full rounded-xl border border-studio-border bg-studio-bg px-3 py-2.5 text-sm text-studio-ink outline-none focus:border-studio-accent"
+                >
+                  {shareableMilestones.map((milestone) => (
+                    <option key={milestone.id} value={milestone.id}>
+                      {milestone.label}
+                    </option>
+                  ))}
+                </select>
+                {selectedMilestone && (
+                  <p className="rounded-xl border border-studio-emerald/30 bg-studio-emerald/5 px-3 py-2 text-xs text-studio-muted">
+                    Current count:{" "}
+                    <strong className="font-mono text-studio-ink">
+                      {selectedMilestone.value.toLocaleString("en-US")}
+                    </strong>
+                  </p>
+                )}
+              </div>
+
+              <div className="space-y-2">
+                <label htmlFor="celebration-post" className="text-xs font-semibold text-studio-ink">
+                  Your Community post
+                </label>
+                <textarea
+                  id="celebration-post"
+                  value={celebrationPost}
+                  onChange={(event) => {
+                    setCelebrationPost(event.target.value);
+                    setCopyStatus(null);
+                    setCopyError(null);
+                  }}
+                  rows={6}
+                  className="w-full resize-y rounded-xl border border-studio-border bg-studio-bg px-3 py-2.5 text-sm leading-relaxed text-studio-ink outline-none focus:border-studio-accent"
+                />
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleCopyCelebration}
+                    disabled={!celebrationPost.trim()}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-studio-accent px-3.5 py-2 text-xs font-semibold text-studio-accent-ink hover:opacity-90 disabled:opacity-50"
+                  >
+                    <Copy className="h-3.5 w-3.5" />
+                    Copy post
+                  </button>
+                  <a
+                    href={communityUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-studio-border bg-studio-bg px-3.5 py-2 text-xs font-semibold text-studio-ink hover:border-studio-accent"
+                  >
+                    <Send className="h-3.5 w-3.5" />
+                    Open YouTube Community
+                    <ExternalLink className="h-3 w-3" />
+                  </a>
+                </div>
+                {copyStatus && (
+                  <p role="status" className="text-xs text-studio-emerald">{copyStatus}</p>
+                )}
+                {copyError && (
+                  <p role="alert" className="text-xs text-studio-rose">{copyError}</p>
+                )}
+                <p className="text-[11px] text-studio-muted">
+                  YouTube posting is manual; this tool prepares and copies the post for you.
+                </p>
               </div>
             </div>
           )}
