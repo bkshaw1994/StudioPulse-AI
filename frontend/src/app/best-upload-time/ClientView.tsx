@@ -17,6 +17,7 @@ import {
   Zap,
 } from "lucide-react";
 import { CopyButton } from "@/components/CopyButton";
+import { GraphDateRangeToggle } from "@/components/GraphDateRangeToggle";
 import { StudioShell } from "@/components/StudioShell";
 import { StudioLoadingSkeleton } from "@/components/StudioLoadingSkeleton";
 import {
@@ -25,11 +26,25 @@ import {
   WEEKDAY_ORDER,
   type FormatScheduleRecommendation,
 } from "@/lib/uploadSchedule";
+import {
+  describeGraphDateRange,
+  filterVideosByDateRange,
+  type GraphDateRange,
+} from "@/lib/graphDateRange";
 import { useAppDispatch, useAppSelector } from "@/store/hooks";
 import { setPreferredTimeZone } from "@/store/uiSlice";
 import { useStudioWorkspace } from "@/store/useStudioWorkspace";
 
 type ScopeTab = "long" | "short" | "all";
+
+const COMPACT_TIME_WINDOW_LABELS: Record<string, string> = {
+  early_morning: "Early AM",
+  late_morning: "Late AM",
+  afternoon: "Afternoon",
+  evening_prime: "Evening",
+  night: "Night",
+  late_night: "Late Night",
+};
 
 const COMMON_TIMEZONES = [
   { value: "", label: "Browser Local Timezone" },
@@ -56,6 +71,7 @@ export default function BestUploadTimePage() {
   const selectedTz = useAppSelector((s) => s.ui.preferredTimeZone);
 
   const [scopeTab, setScopeTab] = useState<ScopeTab>("long");
+  const [graphDateRange, setGraphDateRange] = useState<GraphDateRange>(28);
   const [localError, setLocalError] = useState<string | null>(null);
   const error = localError ?? workspaceError;
 
@@ -82,9 +98,13 @@ export default function BestUploadTimePage() {
   };
 
   const videos = useMemo(() => snapshot?.videos ?? [], [snapshot]);
+  const chartVideos = useMemo(
+    () => filterVideosByDateRange(videos, graphDateRange),
+    [videos, graphDateRange]
+  );
   const schedule = useMemo(
-    () => analyzeUploadSchedule(videos, { timeZone: selectedTz || undefined }),
-    [videos, selectedTz]
+    () => analyzeUploadSchedule(chartVideos, { timeZone: selectedTz || undefined }),
+    [chartVideos, selectedTz]
   );
 
   const activeReport: FormatScheduleRecommendation = useMemo(() => {
@@ -248,7 +268,7 @@ export default function BestUploadTimePage() {
 
               <div className="flex flex-wrap items-center gap-2">
                 <span className="font-mono text-[11px] text-studio-muted">
-                  Timezone: {schedule.timeZone}
+                  Graphs: {describeGraphDateRange(graphDateRange)} • Timezone: {schedule.timeZone}
                 </span>
                 <CopyButton text={copySummaryText} label="Copy Upload Plan" />
               </div>
@@ -283,6 +303,7 @@ export default function BestUploadTimePage() {
                       Average views and upload volume per weekday in {schedule.timeZone}
                     </p>
                   </div>
+                  <GraphDateRangeToggle value={graphDateRange} onChange={setGraphDateRange} />
                 </div>
 
                 <div className="space-y-2.5">
@@ -341,14 +362,17 @@ export default function BestUploadTimePage() {
 
               {/* Time-of-Day Window Breakdown */}
               <section className="rounded-2xl border border-studio-border bg-studio-surface p-4 sm:p-5 space-y-4">
-                <div>
-                  <h2 className="text-sm font-semibold text-studio-ink inline-flex items-center gap-1.5">
-                    <Clock className="h-4 w-4 text-studio-amber" />
-                    Best Time-of-Day Window
-                  </h2>
-                  <p className="text-[11px] text-studio-muted">
-                    When your viewers click and engage fastest after publishing
-                  </p>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 className="text-sm font-semibold text-studio-ink inline-flex items-center gap-1.5">
+                      <Clock className="h-4 w-4 text-studio-amber" />
+                      Best Time-of-Day Window
+                    </h2>
+                    <p className="text-[11px] text-studio-muted">
+                      When your viewers click and engage fastest after publishing
+                    </p>
+                  </div>
+                  <GraphDateRangeToggle value={graphDateRange} onChange={setGraphDateRange} />
                 </div>
 
                 <div className="space-y-2.5">
@@ -409,10 +433,11 @@ export default function BestUploadTimePage() {
                     Highlights which day and time combinations drove peak views (dashed highlight = suggested next slot)
                   </p>
                 </div>
+                <GraphDateRangeToggle value={graphDateRange} onChange={setGraphDateRange} />
               </div>
 
-              <div className="overflow-x-auto pb-1">
-                <table className="w-full min-w-[640px] border-separate border-spacing-1.5 text-xs">
+              <div className="pb-1">
+                <table className="w-full table-fixed border-separate border-spacing-1 text-xs">
                   <thead>
                     <tr>
                       <th className="text-left font-mono text-[11px] text-studio-muted px-2 py-1">
@@ -421,10 +446,13 @@ export default function BestUploadTimePage() {
                       {TIME_WINDOWS.map((w) => (
                         <th
                           key={w.id}
-                          className="text-center font-mono text-[10px] text-studio-muted px-2 py-1"
+                          className="text-center font-mono text-[8px] leading-tight text-studio-muted px-0.5 sm:px-2 py-1 sm:text-[10px]"
                         >
-                          <div>{w.label}</div>
-                          <div className="font-normal opacity-80">{w.shortRange}</div>
+                          <div title={w.label}>
+                            <span className="sm:hidden">{COMPACT_TIME_WINDOW_LABELS[w.id]}</span>
+                            <span className="hidden sm:inline">{w.label}</span>
+                          </div>
+                          <div className="hidden font-normal opacity-80 sm:block">{w.shortRange}</div>
                         </th>
                       ))}
                     </tr>
@@ -458,15 +486,15 @@ export default function BestUploadTimePage() {
                           return (
                             <td
                               key={win.id}
-                              title={cell?.topTitle ? `Top in slot: ${cell.topTitle}` : "No uploads in slot"}
-                              className={`rounded-lg px-2 py-2 text-center font-mono text-[11px] ${bgClass} ${
+                              title={`${avg.toLocaleString()} average views • ${count} upload(s)${cell?.topTitle ? ` • Top: ${cell.topTitle}` : ""}`}
+                              className={`rounded-lg min-w-0 px-0.5 sm:px-2 py-2 text-center font-mono text-[9px] whitespace-nowrap sm:text-[11px] ${bgClass} ${
                                 isTarget ? "ring-2 ring-studio-amber border border-studio-amber" : "border border-studio-border/60"
                               }`}
                             >
                               {count > 0 ? (
                                 <div>
-                                  <div>{avg.toLocaleString()}</div>
-                                  <div className="text-[9px] opacity-80">{count}x</div>
+                                  <div>{avg.toLocaleString(undefined, { notation: "compact", maximumFractionDigits: 1 })}</div>
+                                  <div className="text-[8px] opacity-80">{count}x</div>
                                 </div>
                               ) : isTarget ? (
                                 <span className="text-[10px] text-studio-amber font-bold">TRY NEXT</span>

@@ -18,12 +18,20 @@ import {
   Wand2,
 } from "lucide-react";
 import { PaginationBar } from "@/components/PaginationBar";
+import { GraphDateRangeToggle } from "@/components/GraphDateRangeToggle";
 import {
   computeFormatMetrics,
   formatAvgDeltaPct,
   formatVideoDuration,
   getTitleLimitForVideo,
 } from "@/lib/formatMetrics";
+import {
+  describeGraphDateRange,
+  filterVideosByDateRange,
+  formatGraphDateRange,
+  type GraphDateRange,
+} from "@/lib/graphDateRange";
+import { groupVideosByPeriod } from "@/lib/graphSeries";
 import { paginateItems } from "@/lib/pagination";
 import { ChannelSnapshotDto, ChannelVideoDto } from "@/types/api";
 
@@ -51,13 +59,19 @@ export function ChannelAnalyticsDashboard({
   const [formatFilter, setFormatFilter] = useState<FormatFilter>("all");
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(6);
+  const [graphDateRange, setGraphDateRange] = useState<GraphDateRange>(28);
+
+  const chartVideos = useMemo(
+    () => filterVideosByDateRange(snapshot.videos, graphDateRange),
+    [snapshot.videos, graphDateRange]
+  );
 
   // Chronological order (oldest -> newest) for time-series charts
   const chronologicalVideos = useMemo(() => {
-    return [...snapshot.videos].sort((a, b) =>
+    return [...chartVideos].sort((a, b) =>
       (a.publishedAt || "").localeCompare(b.publishedAt || "")
     );
-  }, [snapshot.videos]);
+  }, [chartVideos]);
 
   // Cumulative views series (Total + Long-Form + Shorts)
   const cumulativeSeries = useMemo(() => {
@@ -80,29 +94,56 @@ export function ChannelAnalyticsDashboard({
     });
   }, [chronologicalVideos]);
 
+  const allTimePeriod = useMemo(() => {
+    const months = new Set(
+      chronologicalVideos.flatMap((video) => {
+        const publishedAt = Date.parse(video.publishedAt);
+        return Number.isFinite(publishedAt)
+          ? [new Date(publishedAt).toISOString().slice(0, 7)]
+          : [];
+      })
+    );
+    return months.size > 24 ? "year" as const : "month" as const;
+  }, [chronologicalVideos]);
+
+  const allTimeUploadGroups = useMemo(
+    () => groupVideosByPeriod(chronologicalVideos, allTimePeriod),
+    [chronologicalVideos, allTimePeriod]
+  );
+
+  const cumulativeChartSeries = useMemo(() => {
+    if (graphDateRange !== "all" || cumulativeSeries.length <= 24) {
+      return cumulativeSeries;
+    }
+    const step = Math.ceil((cumulativeSeries.length - 1) / 23);
+    return cumulativeSeries.filter(
+      (_, index) => index % step === 0 || index === cumulativeSeries.length - 1
+    );
+  }, [cumulativeSeries, graphDateRange]);
+
   // Top 5 performers
   const topVideos = useMemo(() => {
-    return [...snapshot.videos].sort((a, b) => b.views - a.views).slice(0, 5);
-  }, [snapshot.videos]);
+    return [...chartVideos].sort((a, b) => b.views - a.views).slice(0, 5);
+  }, [chartVideos]);
 
   // Format-separated metrics (Shorts vs Long-Form)
   const longMetrics = useMemo(
-    () => computeFormatMetrics(snapshot.videos.filter((v) => !v.shortVideo), "long"),
-    [snapshot.videos]
+    () => computeFormatMetrics(chartVideos.filter((v) => !v.shortVideo), "long"),
+    [chartVideos]
   );
   const shortMetrics = useMemo(
-    () => computeFormatMetrics(snapshot.videos.filter((v) => v.shortVideo), "short"),
-    [snapshot.videos]
+    () => computeFormatMetrics(chartVideos.filter((v) => v.shortVideo), "short"),
+    [chartVideos]
   );
 
   // Title length health (format-aware: <=60ch Long, <=50ch Shorts)
   const titleHealth = useMemo(() => {
-    const optimal = snapshot.videos.filter(
+    const optimal = chartVideos.filter(
       (v) => v.titleLength <= getTitleLimitForVideo(v)
     ).length;
-    const truncated = snapshot.videos.length - optimal;
+    const truncated = chartVideos.length - optimal;
     return { optimal, truncated };
-  }, [snapshot.videos]);
+  }, [chartVideos]);
 
   // Filtered & sorted table rows
   const filteredVideos = useMemo(() => {
@@ -129,12 +170,30 @@ export function ChannelAnalyticsDashboard({
     });
   }, [snapshot.videos, searchQuery, sortBy, formatFilter]);
 
-  const maxViews = Math.max(1, snapshot.maxViews);
+  const maxViews = Math.max(1, ...chartVideos.map((video) => video.views));
+  const maxUploadChartViews = Math.max(
+    1,
+    ...(graphDateRange === "all"
+      ? allTimeUploadGroups.map((group) =>
+          Math.max(group.longAverageViews, group.shortAverageViews)
+        )
+      : chartVideos.map((video) => video.views))
+  );
   const avgViews = Math.max(1, snapshot.averageViews);
-
+  const chartLongCount = chartVideos.filter((video) => !video.shortVideo).length;
+  const chartShortCount = chartVideos.length - chartLongCount;
+  const chartAverageViews =
+    chartVideos.length > 0
+      ? chartVideos.reduce((sum, video) => sum + video.views, 0) / chartVideos.length
+      : 0;
   useEffect(() => {
     setCurrentPage(1);
   }, [searchQuery, formatFilter, sortBy, snapshot.channelId, snapshot.videos.length]);
+
+  useEffect(() => {
+    setHoveredIdx(null);
+    setHoveredCumIdx(null);
+  }, [graphDateRange]);
 
   const pagedVideos = useMemo(
     () => paginateItems(filteredVideos, currentPage, pageSize),
@@ -168,8 +227,13 @@ export function ChannelAnalyticsDashboard({
                 {snapshot.channelTitle.slice(0, 2).toUpperCase()}
               </div>
             )}
+            {chartVideos.length === 0 && (
+              <p className="mt-2 text-center text-xs text-studio-muted">
+                No uploads published for {describeGraphDateRange(graphDateRange)}.
+              </p>
+            )}
             <div>
-              <div className="flex flex-wrap items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                 <h2 className="text-lg font-bold text-studio-ink">{snapshot.channelTitle}</h2>
                 {snapshot.subscriberText && (
                   <span className="inline-flex items-center gap-1 rounded-full border border-studio-accent/35 bg-studio-accent/10 px-2.5 py-0.5 text-[11px] font-semibold text-studio-accent">
@@ -286,38 +350,41 @@ export function ChannelAnalyticsDashboard({
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <h3 className="text-sm font-semibold text-studio-ink">
-                    Views per Upload (Chronological)
+                    Views per Upload ({formatGraphDateRange(graphDateRange)})
                   </h3>
                   <p className="text-[11px] text-studio-muted">
-                    Hover or tap any bar to compare against its own format average (Long vs Shorts)
+                    {graphDateRange === "all"
+                      ? `Average lifetime views per upload, grouped by ${allTimePeriod}.`
+                      : "Lifetime views for uploads published in this period. Compare each bar against its format average."}
                   </p>
                 </div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="inline-flex items-center gap-1.5 rounded-full border border-studio-border bg-studio-bg px-2.5 py-0.5 text-[11px] text-studio-ink">
-                      <span className="h-2.5 w-2.5 rounded-sm bg-studio-accent" />
-                      Long Video
+                <GraphDateRangeToggle value={graphDateRange} onChange={setGraphDateRange} />
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="inline-flex items-center gap-1.5 rounded-full border border-studio-border bg-studio-bg px-2.5 py-0.5 text-[11px] text-studio-ink">
+                    <span className="h-2.5 w-2.5 rounded-sm bg-studio-accent" />
+                    Long Video
+                  </span>
+                  <span className="inline-flex items-center gap-1.5 rounded-full border border-studio-border bg-studio-bg px-2.5 py-0.5 text-[11px] text-studio-ink">
+                    <span className="h-2.5 w-2.5 rounded-sm bg-studio-rose" />
+                    Short Video
+                  </span>
+                  <span className="inline-flex items-center gap-1.5 rounded-full border border-studio-amber/40 bg-studio-bg px-2.5 py-0.5 font-mono text-[11px] text-studio-amber">
+                    <span className="w-3 border-t-2 border-dashed border-studio-amber" />
+                    Overall Avg: {formatCompact(Math.round(chartAverageViews))}
+                  </span>
+                  {longMetrics.count > 0 && (
+                    <span className="inline-flex items-center gap-1.5 rounded-full border border-studio-accent/40 bg-studio-bg px-2.5 py-0.5 font-mono text-[11px] text-studio-accent">
+                      <span className="w-3 border-t-2 border-dashed border-studio-accent" />
+                      Long Avg: {formatCompact(Math.round(longMetrics.avgViews))}
                     </span>
-                    <span className="inline-flex items-center gap-1.5 rounded-full border border-studio-border bg-studio-bg px-2.5 py-0.5 text-[11px] text-studio-ink">
-                      <span className="h-2.5 w-2.5 rounded-sm bg-studio-rose" />
-                      Short Video
+                  )}
+                  {shortMetrics.count > 0 && (
+                    <span className="inline-flex items-center gap-1.5 rounded-full border border-studio-rose/40 bg-studio-bg px-2.5 py-0.5 font-mono text-[11px] text-studio-rose">
+                      <span className="w-3 border-t-2 border-dotted border-studio-rose" />
+                      Short Avg: {formatCompact(Math.round(shortMetrics.avgViews))}
                     </span>
-                    <span className="inline-flex items-center gap-1.5 rounded-full border border-studio-amber/40 bg-studio-bg px-2.5 py-0.5 font-mono text-[11px] text-studio-amber">
-                      <span className="w-3 border-t-2 border-dashed border-studio-amber" />
-                      Overall Avg: {formatCompact(Math.round(snapshot.averageViews))}
-                    </span>
-                    {longMetrics.count > 0 && (
-                      <span className="inline-flex items-center gap-1.5 rounded-full border border-studio-accent/40 bg-studio-bg px-2.5 py-0.5 font-mono text-[11px] text-studio-accent">
-                        <span className="w-3 border-t-2 border-dashed border-studio-accent" />
-                        Long Avg: {formatCompact(Math.round(longMetrics.avgViews))}
-                      </span>
-                    )}
-                    {shortMetrics.count > 0 && (
-                      <span className="inline-flex items-center gap-1.5 rounded-full border border-studio-rose/40 bg-studio-bg px-2.5 py-0.5 font-mono text-[11px] text-studio-rose">
-                        <span className="w-3 border-t-2 border-dotted border-studio-rose" />
-                        Short Avg: {formatCompact(Math.round(shortMetrics.avgViews))}
-                      </span>
-                    )}
-                  </div>
+                  )}
+                </div>
               </div>
 
               <div className="relative h-44 sm:h-52 w-full pt-2">
@@ -343,7 +410,7 @@ export function ChannelAnalyticsDashboard({
                           fontSize="10"
                           fontFamily="monospace"
                         >
-                          {formatCompact(Math.round(maxViews * pct))}
+                          {formatCompact(Math.round(maxUploadChartViews * pct))}
                         </text>
                       </g>
                     );
@@ -354,12 +421,12 @@ export function ChannelAnalyticsDashboard({
                     {
                       key: "overall",
                       label: "Overall",
-                      value: snapshot.averageViews,
+                      value: chartAverageViews,
                       color: "rgb(var(--studio-amber))",
                       dash: "5 4",
                       anchorX: 40,
                       anchor: "start" as const,
-                      show: snapshot.videoCount > 0,
+                      show: chartVideos.length > 0,
                     },
                     {
                       key: "long",
@@ -384,7 +451,7 @@ export function ChannelAnalyticsDashboard({
                   ]
                     .filter((ref) => ref.show)
                     .map((ref) => {
-                      const rawY = 160 - (ref.value / maxViews) * 140;
+                      const rawY = 160 - (ref.value / maxUploadChartViews) * 140;
                       const y = Math.max(18, Math.min(158, rawY));
                       return (
                         <g key={ref.key}>
@@ -413,53 +480,104 @@ export function ChannelAnalyticsDashboard({
                     })}
 
                   {/* Bars */}
-                  {chronologicalVideos.map((v, idx) => {
-                    const slotWidth = 548 / chronologicalVideos.length;
-                    const barW = Math.max(10, Math.min(30, slotWidth * 0.68));
-                    const x = 40 + idx * slotWidth + (slotWidth - barW) / 2;
-                    const barH = Math.max(4, (v.views / maxViews) * 140);
-                    const y = 160 - barH;
-                    const fmtAvg = v.shortVideo ? shortMetrics.avgViews : longMetrics.avgViews;
-                    const aboveFmtAvg = v.views >= fmtAvg;
-                    const isHovered = hoveredIdx === idx;
+                  {graphDateRange === "all"
+                    ? allTimeUploadGroups.map((group, idx) => {
+                        const slotWidth = 548 / allTimeUploadGroups.length;
+                        const barWidth = Math.max(3, Math.min(12, slotWidth * 0.32));
+                        const gap = Math.min(3, slotWidth * 0.08);
+                        const groupWidth = barWidth * 2 + gap;
+                        const x = 40 + idx * slotWidth + (slotWidth - groupWidth) / 2;
+                        const longHeight = Math.max(2, (group.longAverageViews / maxUploadChartViews) * 140);
+                        const shortHeight = Math.max(2, (group.shortAverageViews / maxUploadChartViews) * 140);
+                        const showLabel =
+                          allTimeUploadGroups.length <= 12 || idx % 2 === 0;
+                        return (
+                          <g key={group.key}>
+                            <title>
+                              {`${group.label}: Long avg ${Math.round(group.longAverageViews).toLocaleString()} (${group.longCount}), Shorts avg ${Math.round(group.shortAverageViews).toLocaleString()} (${group.shortCount})`}
+                            </title>
+                            {group.longCount > 0 && (
+                              <rect
+                                x={x}
+                                y={160 - longHeight}
+                                width={barWidth}
+                                height={longHeight}
+                                rx={2}
+                                fill="rgb(var(--studio-accent))"
+                              />
+                            )}
+                            {group.shortCount > 0 && (
+                              <rect
+                                x={x + barWidth + gap}
+                                y={160 - shortHeight}
+                                width={barWidth}
+                                height={shortHeight}
+                                rx={2}
+                                fill="rgb(var(--studio-rose))"
+                              />
+                            )}
+                            {showLabel && (
+                              <text
+                                x={x + groupWidth / 2}
+                                y={176}
+                                textAnchor="middle"
+                                fill="rgb(var(--studio-muted))"
+                                fontSize="8"
+                                fontFamily="monospace"
+                              >
+                                {group.label}
+                              </text>
+                            )}
+                          </g>
+                        );
+                      })
+                    : chronologicalVideos.map((v, idx) => {
+                        const slotWidth = 548 / chronologicalVideos.length;
+                        const barW = Math.max(10, Math.min(30, slotWidth * 0.68));
+                        const x = 40 + idx * slotWidth + (slotWidth - barW) / 2;
+                        const barH = Math.max(4, (v.views / maxUploadChartViews) * 140);
+                        const y = 160 - barH;
+                        const fmtAvg = v.shortVideo ? shortMetrics.avgViews : longMetrics.avgViews;
+                        const aboveFmtAvg = v.views >= fmtAvg;
+                        const isHovered = hoveredIdx === idx;
 
-                    return (
-                      <g
-                        key={v.videoId || idx}
-                        onMouseEnter={() => setHoveredIdx(idx)}
-                        onMouseLeave={() => setHoveredIdx(null)}
-                        onClick={() => setHoveredIdx(idx)}
-                        className="cursor-pointer"
-                      >
-                        <rect
-                          x={x}
-                          y={y}
-                          width={barW}
-                          height={barH}
-                          rx={4}
-                          fill={
-                            v.shortVideo
-                              ? "rgb(var(--studio-rose))"
-                              : "rgb(var(--studio-accent))"
-                          }
-                          opacity={hoveredIdx === null ? (aboveFmtAvg ? 0.95 : 0.65) : isHovered ? 1 : 0.35}
-                        />
-                        <text
-                          x={x + barW / 2}
-                          y={176}
-                          textAnchor="middle"
-                          fill="rgb(var(--studio-muted))"
-                          fontSize="9"
-                          fontFamily="monospace"
-                        >
-                          {v.publishedAt ? v.publishedAt.slice(5, 10) : `#${idx + 1}`}
-                        </text>
-                      </g>
-                    );
-                  })}
+                        return (
+                          <g
+                            key={v.videoId || idx}
+                            onMouseEnter={() => setHoveredIdx(idx)}
+                            onMouseLeave={() => setHoveredIdx(null)}
+                            onClick={() => setHoveredIdx(idx)}
+                            className="cursor-pointer"
+                          >
+                            <rect
+                              x={x}
+                              y={y}
+                              width={barW}
+                              height={barH}
+                              rx={4}
+                              fill={
+                                v.shortVideo
+                                  ? "rgb(var(--studio-rose))"
+                                  : "rgb(var(--studio-accent))"
+                              }
+                              opacity={hoveredIdx === null ? (aboveFmtAvg ? 0.95 : 0.65) : isHovered ? 1 : 0.35}
+                            />
+                            <text
+                              x={x + barW / 2}
+                              y={176}
+                              textAnchor="middle"
+                              fill="rgb(var(--studio-muted))"
+                              fontSize="9"
+                              fontFamily="monospace"
+                            >
+                              {v.publishedAt ? v.publishedAt.slice(5, 10) : `#${idx + 1}`}
+                            </text>
+                          </g>
+                        );
+                      })}
                 </svg>
 
-                {hoveredVideo && (() => {
+                {graphDateRange !== "all" && hoveredVideo && (() => {
                   const fmtAvg = hoveredVideo.shortVideo
                     ? shortMetrics.avgViews
                     : longMetrics.avgViews;
@@ -486,6 +604,11 @@ export function ChannelAnalyticsDashboard({
                     </div>
                   );
                 })()}
+                {chartVideos.length === 0 && (
+                  <p className="mt-2 text-center text-xs text-studio-muted">
+                    No uploads published for {describeGraphDateRange(graphDateRange)}.
+                  </p>
+                )}
               </div>
             </section>
 
@@ -494,16 +617,19 @@ export function ChannelAnalyticsDashboard({
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <h3 className="text-sm font-semibold text-studio-ink">
-                    Cumulative View Trajectory
+                    Cumulative Views ({formatGraphDateRange(graphDateRange)})
                   </h3>
                   <p className="text-[11px] text-studio-muted">
-                    Total, Long-Form, and Shorts catalog growth curves from oldest to latest upload
+                    {graphDateRange === "all"
+                      ? "Full-history lifetime views, sampled across uploads for a clear trend."
+                      : "Lifetime views accumulated across uploads published in this period."}
                   </p>
                 </div>
+                <GraphDateRangeToggle value={graphDateRange} onChange={setGraphDateRange} />
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="inline-flex items-center gap-1.5 rounded-full border border-studio-emerald/35 bg-studio-emerald/10 px-2.5 py-0.5 font-mono text-[11px] text-studio-emerald">
                     <span className="w-3 border-t-2 border-studio-emerald" />
-                    Total: {snapshot.totalViews.toLocaleString()}
+                    Total: {(cumulativeSeries.at(-1)?.cumulative ?? 0).toLocaleString()}
                   </span>
                   {longMetrics.count > 0 && (
                     <span className="inline-flex items-center gap-1.5 rounded-full border border-studio-accent/35 bg-studio-bg px-2.5 py-0.5 font-mono text-[11px] text-studio-accent">
@@ -554,9 +680,9 @@ export function ChannelAnalyticsDashboard({
                     );
                   })}
 
-                  {cumulativeSeries.length > 1 && (() => {
-                    const pts = cumulativeSeries.map((item, idx) => {
-                      const x = 46 + (idx / (cumulativeSeries.length - 1)) * 538;
+                  {cumulativeChartSeries.length > 1 && (() => {
+                    const pts = cumulativeChartSeries.map((item, idx) => {
+                      const x = 46 + (idx / (cumulativeChartSeries.length - 1)) * 538;
                       return {
                         x,
                         yTotal: 160 - (item.cumulative / maxCumulative) * 140,
@@ -644,23 +770,23 @@ export function ChannelAnalyticsDashboard({
                   })()}
                 </svg>
 
-                {hoveredCumIdx !== null && cumulativeSeries[hoveredCumIdx] && (
+                {hoveredCumIdx !== null && cumulativeChartSeries[hoveredCumIdx] && (
                   <div className="mt-1 rounded-xl border border-studio-border bg-studio-bg px-3 py-2 text-xs flex flex-wrap items-center justify-between gap-2">
                     <span className="font-medium text-studio-ink truncate max-w-[300px]">
-                      {cumulativeSeries[hoveredCumIdx].video.title}
+                      {cumulativeChartSeries[hoveredCumIdx].video.title}
                     </span>
                     <div className="flex flex-wrap items-center gap-3 font-mono text-[11px]">
                       <span className="text-studio-emerald">
-                        Total: {cumulativeSeries[hoveredCumIdx].cumulative.toLocaleString()}
+                        Total: {cumulativeChartSeries[hoveredCumIdx].cumulative.toLocaleString()}
                       </span>
                       {longMetrics.count > 0 && (
                         <span className="text-studio-accent">
-                          Long: {cumulativeSeries[hoveredCumIdx].cumulativeLong.toLocaleString()}
+                          Long: {cumulativeChartSeries[hoveredCumIdx].cumulativeLong.toLocaleString()}
                         </span>
                       )}
                       {shortMetrics.count > 0 && (
                         <span className="text-studio-rose">
-                          Shorts: {cumulativeSeries[hoveredCumIdx].cumulativeShort.toLocaleString()}
+                          Shorts: {cumulativeChartSeries[hoveredCumIdx].cumulativeShort.toLocaleString()}
                         </span>
                       )}
                     </div>
@@ -671,9 +797,15 @@ export function ChannelAnalyticsDashboard({
 
             {/* Graph 3: Top Performers Comparison */}
             <section className="rounded-2xl border border-studio-border bg-studio-surface p-5 space-y-3">
-              <h3 className="text-sm font-semibold text-studio-ink">
-                Top 5 Performing Uploads
-              </h3>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-semibold text-studio-ink">
+                    Top 5 Uploads ({formatGraphDateRange(graphDateRange)})
+                  </h3>
+                  <p className="text-[11px] text-studio-muted">Ranked by lifetime views</p>
+                </div>
+                <GraphDateRangeToggle value={graphDateRange} onChange={setGraphDateRange} />
+              </div>
               <div className="space-y-2.5">
                 {topVideos.map((v, idx) => {
                   const pct = Math.max(6, Math.round((v.views / maxViews) * 100));
@@ -696,21 +828,34 @@ export function ChannelAnalyticsDashboard({
                     </div>
                   );
                 })}
+                {topVideos.length === 0 && (
+                  <p className="text-xs text-studio-muted">
+                    No uploads published for {describeGraphDateRange(graphDateRange)}.
+                  </p>
+                )}
               </div>
             </section>
 
             {/* Graph 4: Format Donut & Title Length Packaging Health */}
             <section className="rounded-2xl border border-studio-border bg-studio-surface p-5 space-y-4">
-              <h3 className="text-sm font-semibold text-studio-ink">
-                Format Mix &amp; Title Length Health
-              </h3>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-sm font-semibold text-studio-ink">
+                  Format Mix &amp; Title Health ({formatGraphDateRange(graphDateRange)})
+                </h3>
+                <GraphDateRangeToggle value={graphDateRange} onChange={setGraphDateRange} />
+              </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-center">
+                {chartVideos.length === 0 && (
+                  <p className="text-xs text-studio-muted sm:col-span-2">
+                    No uploads published for {describeGraphDateRange(graphDateRange)}.
+                  </p>
+                )}
                 {/* Donut Chart */}
                 <div className="flex items-center gap-4">
                   {(() => {
-                    const total = Math.max(1, snapshot.videoCount);
-                    const longPct = (snapshot.longFormCount / total) * 100;
+                    const total = Math.max(1, chartVideos.length);
+                    const longPct = (chartLongCount / total) * 100;
                     const r = 34;
                     const circ = 2 * Math.PI * r;
                     const longDash = (longPct / 100) * circ;
@@ -742,7 +887,7 @@ export function ChannelAnalyticsDashboard({
                           fontSize="12"
                           fontWeight="bold"
                         >
-                          {snapshot.videoCount}
+                          {chartVideos.length}
                         </text>
                       </svg>
                     );
@@ -751,7 +896,7 @@ export function ChannelAnalyticsDashboard({
                     <div className="flex items-center gap-2">
                       <span className="h-2.5 w-2.5 rounded-full bg-studio-accent shrink-0" />
                       <span className="text-studio-ink">
-                        Long-Form: <strong>{snapshot.longFormCount}</strong>
+                        Long-Form: <strong>{chartLongCount}</strong>
                         {longMetrics.count > 0 && (
                           <span className="ml-1.5 font-mono text-[11px] text-studio-muted">
                             (avg {formatCompact(Math.round(longMetrics.avgViews))}, {longMetrics.avgEngagementPct}% eng)
@@ -762,7 +907,7 @@ export function ChannelAnalyticsDashboard({
                     <div className="flex items-center gap-2">
                       <span className="h-2.5 w-2.5 rounded-full bg-studio-rose shrink-0" />
                       <span className="text-studio-ink">
-                        Shorts: <strong>{snapshot.shortsCount}</strong>
+                        Shorts: <strong>{chartShortCount}</strong>
                         {shortMetrics.count > 0 && (
                           <span className="ml-1.5 font-mono text-[11px] text-studio-muted">
                             (avg {formatCompact(Math.round(shortMetrics.avgViews))}, {shortMetrics.avgEngagementPct}% eng)
@@ -783,7 +928,7 @@ export function ChannelAnalyticsDashboard({
                       className="bg-studio-emerald"
                       style={{
                         width: `${Math.round(
-                          (titleHealth.optimal / Math.max(1, snapshot.videoCount)) * 100
+                          (titleHealth.optimal / Math.max(1, chartVideos.length)) * 100
                         )}%`,
                       }}
                     />
@@ -791,7 +936,7 @@ export function ChannelAnalyticsDashboard({
                       className="bg-studio-amber"
                       style={{
                         width: `${Math.round(
-                          (titleHealth.truncated / Math.max(1, snapshot.videoCount)) * 100
+                          (titleHealth.truncated / Math.max(1, chartVideos.length)) * 100
                         )}%`,
                       }}
                     />

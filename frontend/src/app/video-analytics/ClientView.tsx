@@ -25,6 +25,7 @@ import {
   Wand2,
 } from "lucide-react";
 import { PaginationBar } from "@/components/PaginationBar";
+import { GraphDateRangeToggle } from "@/components/GraphDateRangeToggle";
 import { StudioShell } from "@/components/StudioShell";
 import { StudioLoadingSkeleton } from "@/components/StudioLoadingSkeleton";
 import { api } from "@/lib/api";
@@ -39,6 +40,11 @@ import {
   type FormatMetrics,
 } from "@/lib/formatMetrics";
 import { paginateItems } from "@/lib/pagination";
+import {
+  describeGraphDateRange,
+  filterVideosByDateRange,
+  type GraphDateRange,
+} from "@/lib/graphDateRange";
 import { useAppDispatch } from "@/store/hooks";
 import { useStudioWorkspace } from "@/store/useStudioWorkspace";
 import { refreshProjectRuns, upsertRun } from "@/store/workspaceSlice";
@@ -80,6 +86,7 @@ export default function VideoAnalyticsPage() {
   const [sectionView, setSectionView] = useState<SectionView>("both");
   const [filterMode, setFilterMode] = useState<FilterMode>("all");
   const [sortBy, setSortBy] = useState<SortKey>("newest");
+  const [graphDateRange, setGraphDateRange] = useState<GraphDateRange>(28);
 
   const refreshVideos = useCallback(async () => {
     setLocalError(null);
@@ -152,6 +159,10 @@ export default function VideoAnalyticsPage() {
     if (sectionView === "short") return rawShortVideos;
     return videos;
   }, [sectionView, rawLongVideos, rawShortVideos, videos]);
+  const graphVideos = useMemo(
+    () => filterVideosByDateRange(scopedVideos, graphDateRange),
+    [scopedVideos, graphDateRange]
+  );
 
   const activeFormatMetrics = useMemo(() => {
     if (sectionView === "long") return longMetrics;
@@ -232,8 +243,8 @@ export default function VideoAnalyticsPage() {
   );
 
   const maxRatings = useMemo(
-    () => Math.max(1, ...scopedVideos.map((v) => v.ratingCount)),
-    [scopedVideos]
+    () => Math.max(1, ...graphVideos.map((v) => v.ratingCount)),
+    [graphVideos]
   );
 
   const handleGenerateReachPlan = async () => {
@@ -684,21 +695,23 @@ export default function VideoAnalyticsPage() {
             {scopedVideos.length > 0 && (
               <div className="grid gap-5 lg:grid-cols-2">
                 <section className="rounded-2xl border border-studio-border bg-studio-surface p-4 sm:p-5 space-y-3">
-                  <div>
-                    <h2 className="text-sm font-semibold text-studio-ink">
-                      {sectionView === "short"
-                        ? "Shorts Engagement (Likes/Ratings)"
-                        : sectionView === "long"
-                        ? "Long-Form Engagement (Ratings)"
-                        : "Engagement (Ratings) by Video"}
-                    </h2>
-                    <p className="text-[11px] text-studio-muted">
-                      Compares viewer rating volume and like-to-view rate within{" "}
-                      {sectionView === "both" ? "your recent uploads" : `your ${sectionView} catalog`}
-                    </p>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h2 className="text-sm font-semibold text-studio-ink">
+                        {sectionView === "short"
+                          ? "Shorts Engagement (Likes/Ratings)"
+                          : sectionView === "long"
+                          ? "Long-Form Engagement (Ratings)"
+                          : "Engagement (Ratings) by Video"}
+                      </h2>
+                      <p className="text-[11px] text-studio-muted">
+                        Lifetime ratings for uploads published in {describeGraphDateRange(graphDateRange)}
+                      </p>
+                    </div>
+                    <GraphDateRangeToggle value={graphDateRange} onChange={setGraphDateRange} />
                   </div>
                   <div className="space-y-2.5">
-                    {[...scopedVideos]
+                    {[...graphVideos]
                       .sort((a, b) => b.ratingCount - a.ratingCount)
                       .slice(0, 6)
                       .map((v) => {
@@ -738,6 +751,11 @@ export default function VideoAnalyticsPage() {
                           </Link>
                         );
                       })}
+                    {graphVideos.length === 0 && (
+                      <p className="text-xs text-studio-muted">
+                        No uploads published for {describeGraphDateRange(graphDateRange)}.
+                      </p>
+                    )}
                   </div>
                 </section>
 
