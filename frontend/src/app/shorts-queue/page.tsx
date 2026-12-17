@@ -30,6 +30,10 @@ import {
 import { CopyButton } from "@/components/CopyButton";
 import { PaginationBar } from "@/components/PaginationBar";
 import { StudioShell } from "@/components/StudioShell";
+import {
+  DataLoadingSkeleton,
+  StudioLoadingSkeleton,
+} from "@/components/StudioLoadingSkeleton";
 import { api } from "@/lib/api";
 import { formatVideoDuration } from "@/lib/formatMetrics";
 import { paginateItems } from "@/lib/pagination";
@@ -540,11 +544,7 @@ export default function ShortsQueuePage() {
   );
 
   if (loading) {
-    return (
-      <div className="min-h-screen bg-studio-bg flex items-center justify-center">
-        <Loader2 className="h-7 w-7 animate-spin text-studio-accent" />
-      </div>
-    );
+    return <StudioLoadingSkeleton />;
   }
 
   return (
@@ -739,9 +739,7 @@ export default function ShortsQueuePage() {
               </div>
 
               {loadingQueue ? (
-                <div className="py-10 flex items-center justify-center">
-                  <Loader2 className="h-6 w-6 animate-spin text-studio-accent" />
-                </div>
+                <DataLoadingSkeleton count={3} />
               ) : filteredQueue.length === 0 ? (
                 <div className="rounded-xl border border-dashed border-studio-border bg-studio-bg p-8 text-center text-xs text-studio-muted">
                   No Shorts in this filter yet. Pick any Long Video below to generate a crisp future Short!

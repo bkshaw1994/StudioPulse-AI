@@ -26,6 +26,7 @@ import {
 } from "lucide-react";
 import { PaginationBar } from "@/components/PaginationBar";
 import { StudioShell } from "@/components/StudioShell";
+import { StudioLoadingSkeleton } from "@/components/StudioLoadingSkeleton";
 import { api } from "@/lib/api";
 import {
   computeFormatMetrics,
@@ -419,11 +420,7 @@ export default function VideoAnalyticsPage() {
   }, [videos.length, sectionView, rawLongVideos, rawShortVideos, longMetrics, shortMetrics]);
 
   if (loading) {
-    return (
-      <div className="min-h-screen bg-studio-bg flex items-center justify-center">
-        <Loader2 className="h-7 w-7 animate-spin text-studio-accent" />
-      </div>
-    );
+    return <StudioLoadingSkeleton />;
   }
 
   return (

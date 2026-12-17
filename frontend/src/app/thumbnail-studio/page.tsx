@@ -1,8 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Loader2 } from "lucide-react";
 import { StudioShell } from "@/components/StudioShell";
+import { StudioLoadingSkeleton } from "@/components/StudioLoadingSkeleton";
 import { ThumbnailStudioPanel } from "@/components/ThumbnailStudioPanel";
 import { useStudioWorkspace } from "@/store/useStudioWorkspace";
 
@@ -25,11 +25,7 @@ export default function ThumbnailStudioPage() {
     : availableVideos[0] ?? null;
 
   if (loading) {
-    return (
-      <div className="min-h-screen bg-studio-bg flex items-center justify-center">
-        <Loader2 className="h-7 w-7 animate-spin text-studio-accent" />
-      </div>
-    );
+    return <StudioLoadingSkeleton />;
   }
 
   return (

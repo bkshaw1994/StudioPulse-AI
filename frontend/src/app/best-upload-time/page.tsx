@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import { CopyButton } from "@/components/CopyButton";
 import { StudioShell } from "@/components/StudioShell";
+import { StudioLoadingSkeleton } from "@/components/StudioLoadingSkeleton";
 import {
   analyzeUploadSchedule,
   TIME_WINDOWS,
@@ -116,11 +117,7 @@ export default function BestUploadTimePage() {
   }, [schedule]);
 
   if (loading) {
-    return (
-      <div className="min-h-screen bg-studio-bg flex items-center justify-center">
-        <Loader2 className="h-7 w-7 animate-spin text-studio-accent" />
-      </div>
-    );
+    return <StudioLoadingSkeleton />;
   }
 
   return (

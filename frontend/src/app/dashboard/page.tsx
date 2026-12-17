@@ -28,6 +28,7 @@ import {
 } from "lucide-react";
 import { PaginationBar } from "@/components/PaginationBar";
 import { StudioShell } from "@/components/StudioShell";
+import { StudioLoadingSkeleton } from "@/components/StudioLoadingSkeleton";
 import { StudioOutputCards } from "@/components/StudioOutputCards";
 import { VersionDiffDrawer } from "@/components/VersionDiffDrawer";
 import { api } from "@/lib/api";
@@ -288,11 +289,7 @@ export default function ChannelDashboardPage() {
   };
 
   if (loading) {
-    return (
-      <div className="min-h-screen bg-studio-bg flex items-center justify-center">
-        <Loader2 className="h-7 w-7 animate-spin text-studio-accent" />
-      </div>
-    );
+    return <StudioLoadingSkeleton />;
   }
 
   // Onboarding: User hasn't connected their YouTube channel yet

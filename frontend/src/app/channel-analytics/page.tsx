@@ -17,6 +17,10 @@ import {
 import { ChannelAnalyticsDashboard } from "@/components/ChannelAnalyticsDashboard";
 import { ChannelAuditCard } from "@/components/ChannelAuditCard";
 import { StudioShell } from "@/components/StudioShell";
+import {
+  DataLoadingSkeleton,
+  StudioLoadingSkeleton,
+} from "@/components/StudioLoadingSkeleton";
 import { api } from "@/lib/api";
 import { computeFormatMetrics, getTitleLimitForVideo } from "@/lib/formatMetrics";
 import { useAppDispatch } from "@/store/hooks";
@@ -189,11 +193,7 @@ export default function ChannelAnalyticsPage() {
   }, [snapshot]);
 
   if (loading) {
-    return (
-      <div className="min-h-screen bg-studio-bg flex items-center justify-center">
-        <Loader2 className="h-7 w-7 animate-spin text-studio-accent" />
-      </div>
-    );
+    return <StudioLoadingSkeleton />;
   }
 
   return (
@@ -306,9 +306,7 @@ export default function ChannelAnalyticsPage() {
             {activeTab === "overview" && (
               <>
                 {loadingSnapshot && !snapshot ? (
-                  <div className="flex min-h-[300px] items-center justify-center rounded-2xl border border-studio-border bg-studio-surface">
-                    <Loader2 className="h-7 w-7 animate-spin text-studio-accent" />
-                  </div>
+                  <DataLoadingSkeleton variant="cards" count={3} />
                 ) : snapshot ? (
                   <ChannelAnalyticsDashboard
                     snapshot={snapshot}

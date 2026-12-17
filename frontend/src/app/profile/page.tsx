@@ -9,7 +9,6 @@ import {
   Eye,
   ExternalLink,
   Film,
-  Loader2,
   Lock,
   Send,
   RefreshCw,
@@ -19,6 +18,7 @@ import {
   Users,
 } from "lucide-react";
 import { StudioShell } from "@/components/StudioShell";
+import { StudioLoadingSkeleton } from "@/components/StudioLoadingSkeleton";
 import {
   computeCreatorRankSummary,
   type MilestoneStamp,
@@ -168,11 +168,7 @@ export default function ProfilePage() {
   }, [rankSummary.stamps]);
 
   if (loading) {
-    return (
-      <div className="min-h-screen bg-studio-bg flex items-center justify-center">
-        <Loader2 className="h-7 w-7 animate-spin text-studio-accent" />
-      </div>
-    );
+    return <StudioLoadingSkeleton />;
   }
 
   const activeTone = TONE_STYLES[rankSummary.currentRank?.tone ?? "muted"];
