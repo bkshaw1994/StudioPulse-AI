@@ -12,8 +12,8 @@ FROM eclipse-temurin:21-jre-jammy AS runtime
 WORKDIR /app
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ffmpeg python3 curl ca-certificates \
-    && curl -fsSL -o /usr/local/bin/yt-dlp https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp \
+    && apt-get install -y --no-install-recommends ca-certificates curl ffmpeg python3 \
+    && curl --proto '=https' --tlsv1.2 -fsSL -o /usr/local/bin/yt-dlp https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp \
     && chmod 0755 /usr/local/bin/yt-dlp \
     && rm -rf /var/lib/apt/lists/* \
     && groupadd --system studiopulse \

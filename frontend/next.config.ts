@@ -1,12 +1,15 @@
 import type { NextConfig } from "next";
 import path from "path";
 
-const rawApiOrigin = (process.env.NEXT_PUBLIC_API_URL || "http://localhost:8080").replace(/\/+$/, "");
-let apiOrigin = rawApiOrigin;
+const rawApiInput = (process.env.NEXT_PUBLIC_API_URL || "http://localhost:8080").trim();
+let apiOrigin = rawApiInput;
+while (apiOrigin.endsWith("/")) {
+  apiOrigin = apiOrigin.slice(0, -1);
+}
 try {
-  apiOrigin = new URL(rawApiOrigin).origin;
+  apiOrigin = new URL(apiOrigin).origin;
 } catch {
-  apiOrigin = rawApiOrigin;
+  // Keep trimmed fallback string if URL parsing fails
 }
 
 const isDev = process.env.NODE_ENV !== "production";
@@ -21,8 +24,8 @@ const nextConfig: NextConfig = {
       { protocol: "https", hostname: "yt3.ggpht.com" },
     ],
   },
-  async headers() {
-    return [
+  headers() {
+    return Promise.resolve([
       {
         source: "/:path*",
         headers: [
@@ -46,7 +49,7 @@ const nextConfig: NextConfig = {
           },
         ],
       },
-    ];
+    ]);
   },
 };
 
