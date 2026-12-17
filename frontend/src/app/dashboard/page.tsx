@@ -456,7 +456,6 @@ export default function ChannelDashboardPage() {
                 )}
               </div>
             </div>
-
             <button
               type="button"
               disabled={loadingSnapshot}
@@ -728,7 +727,6 @@ export default function ChannelDashboardPage() {
                   {error}
                 </div>
               )}
-
               <button
                 type="button"
                 disabled={running}

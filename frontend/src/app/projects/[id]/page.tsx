@@ -406,7 +406,7 @@ export default function ProjectStudioPage() {
       }
     >
       {/* Split-Pane Studio */}
-      <div className="mx-auto grid w-full max-w-[1600px] flex-1 gap-6 px-4 sm:px-6 py-4 sm:py-5 lg:h-full lg:min-h-0 lg:grid-cols-12 lg:overflow-hidden">
+      <div className="mx-auto grid w-full max-w-[1600px] flex-1 gap-4 sm:gap-6 px-3 sm:px-6 py-4 sm:py-5 lg:h-full lg:min-h-0 lg:grid-cols-12 lg:overflow-hidden">
         {/* Left Pane */}
         <div className="lg:col-span-5 space-y-5 lg:h-full lg:min-h-0 lg:overflow-y-auto lg:pr-2">
           {/* Mode Tabs */}
@@ -706,7 +706,7 @@ export default function ProjectStudioPage() {
             <p className="text-xs font-semibold uppercase tracking-wider text-studio-muted">
               Live Pipeline Stepper
             </p>
-            <div className="grid grid-cols-3 gap-2">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
               <PipelineStep
                 label="1. Extracting Facts"
                 active={pipelineStage === "STAGE:EXTRACTING"}
@@ -758,7 +758,7 @@ export default function ProjectStudioPage() {
                       }}
                       className="min-w-0 flex-1 text-left focus:outline-none"
                     >
-                      <div className="flex items-center gap-1.5">
+                      <div className="flex flex-wrap items-center gap-1.5">
                         <span className="font-semibold text-studio-accent">{run.runType}</span>
                         {run.cacheHit && (
                           <span className="rounded bg-studio-emerald/15 px-1.5 py-0.5 text-[10px] text-studio-emerald">
@@ -779,7 +779,7 @@ export default function ProjectStudioPage() {
                       type="button"
                       aria-label="Delete snapshot"
                       onClick={() => handleDeleteRun(run.id)}
-                      className="rounded p-1 text-studio-muted opacity-0 group-hover:opacity-100 focus:opacity-100 hover:bg-studio-rose/15 hover:text-studio-rose"
+                      className="rounded p-1.5 text-studio-muted opacity-80 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 hover:bg-studio-rose/15 hover:text-studio-rose"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
                     </button>
@@ -795,7 +795,7 @@ export default function ProjectStudioPage() {
           {/* Right Pane View Tabs (Analytics & Videos | AI Growth Audit | Publishing Kit) */}
           {(channelSnapshot || loadingSnapshot || activeRun?.channelAudit || activeRun?.publishingKit) && (
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="inline-flex rounded-xl border border-studio-border bg-studio-surface p-1 gap-1">
+              <div className="flex flex-wrap sm:inline-flex w-full sm:w-auto rounded-xl border border-studio-border bg-studio-surface p-1 gap-1">
                 {(channelSnapshot || loadingSnapshot || mode === "CHANNEL_AUDIT") && (
                   <button
                     type="button"
