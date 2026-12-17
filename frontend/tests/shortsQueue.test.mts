@@ -6,6 +6,7 @@ import {
   findUnqueuedLongVideos,
   formatQueuedShortCopyBundle,
   getLongFormVideos,
+  isShortPublishedToYoutube,
   parseClipSegments,
   parseClipTimeRangeSeconds,
   toDatetimeLocalValue,
@@ -116,6 +117,14 @@ describe("shortsQueue helpers", () => {
     );
     assert.deepEqual(parseClipSegments(""), []);
     assert.deepEqual(parseClipSegments("custom"), ["custom"]);
+  });
+
+  it("keeps a manually marked Short postable until YouTube returns a published URL", () => {
+    const markedOnly = makeQueued("q1", "v1", null, "POSTED");
+    const uploaded = { ...markedOnly, publishedYoutubeUrl: "https://youtube.com/shorts/live123" };
+
+    assert.equal(isShortPublishedToYoutube(markedOnly), false);
+    assert.equal(isShortPublishedToYoutube(uploaded), true);
   });
 
   it("parses clip ranges and builds YouTube cut preview URLs", () => {

@@ -17,6 +17,13 @@ export interface UserSummary {
   createdAt: string;
 }
 
+export interface HistoryEventResponse {
+  id: string;
+  category: string;
+  action: string;
+  createdAt: string;
+}
+
 export interface AuthResponse {
   token: string;
   refreshToken: string;
@@ -257,6 +264,14 @@ export interface YoutubeConnectionStatusResponse {
   redirectUri: string;
 }
 
+export interface YoutubeAutoReplySettingsResponse {
+  enabled: boolean;
+  instructions: string;
+  lastCheckedAt: string | null;
+  totalReplies: number;
+  failedReplies: number;
+}
+
 export interface OauthUrlResponse {
   authorizeUrl: string;
 }
@@ -396,6 +411,11 @@ export interface QueuedShortResponse {
   cutClipError: string | null;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface PostProgressResponse {
+  status: "IDLE" | "UPLOADING" | "COMPLETE" | "FAILED";
+  percent: number;
 }
 
 export interface SyncNewLongUploadsResponse {

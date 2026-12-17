@@ -77,6 +77,38 @@ class AiOrchestratorServiceTest {
     }
 
     @Test
+    void generatesShortYoutubeCommentRepliesAndSkipsUnsafeComments() {
+        UUID userId = UUID.randomUUID();
+        when(settingsService.resolveKeyForExecution(userId, true))
+            .thenReturn(new ResolvedApiKey("byok-key", true));
+        GenAiCaller caller = (apiKey, model, content, config) ->
+            new GenAiResult("  Thanks for watching!  ", TokenUsage.ZERO);
+        AiOrchestratorService service = new AiOrchestratorService(
+            appProperties, projectService, settingsService, aiCacheService,
+            youtubeIngestionService, chapterValidator, generationRunRepository,
+            objectMapper, directExecutor, caller
+        );
+
+        assertThat(service.generateYoutubeCommentReply(
+            userId,
+            "This helped a lot.",
+            "Friendly and concise."
+        )).contains("Thanks for watching!");
+
+        AiOrchestratorService skipService = new AiOrchestratorService(
+            appProperties, projectService, settingsService, aiCacheService,
+            youtubeIngestionService, chapterValidator, generationRunRepository,
+            objectMapper, directExecutor,
+            (apiKey, model, content, config) -> new GenAiResult("SKIP", TokenUsage.ZERO)
+        );
+        assertThat(skipService.generateYoutubeCommentReply(
+            userId,
+            "Please share your phone number.",
+            "Friendly and concise."
+        )).isEmpty();
+    }
+
+    @Test
     void executesThreeStepChainedPipelineAndValidatesChapters() {
         UUID userId = UUID.randomUUID();
         UUID projectId = UUID.randomUUID();
@@ -89,7 +121,7 @@ class AiOrchestratorServiceTest {
             .build();
 
         when(projectService.requireOwnedProject(projectId, userId)).thenReturn(project);
-        when(aiCacheService.computeHash(anyString(), anyString(), anyString(), anyString())).thenReturn("sha256-test");
+        when(aiCacheService.computeHash(any(UUID.class), anyString(), anyString(), anyString(), anyString())).thenReturn("sha256-test");
         when(aiCacheService.getCachedResponse("sha256-test")).thenReturn(Optional.empty());
         when(settingsService.resolveKeyForExecution(userId, true)).thenReturn(new ResolvedApiKey("byok-key", true));
         when(generationRunRepository.save(any(GenerationRun.class))).thenAnswer(inv -> {
@@ -252,7 +284,7 @@ class AiOrchestratorServiceTest {
             .build();
 
         when(projectService.requireOwnedProject(projectId, userId)).thenReturn(project);
-        when(aiCacheService.computeHash(anyString(), anyString(), anyString(), anyString())).thenReturn("cache-key");
+        when(aiCacheService.computeHash(any(UUID.class), anyString(), anyString(), anyString(), anyString())).thenReturn("cache-key");
         when(settingsService.resolveKeyForExecution(userId, true)).thenReturn(new ResolvedApiKey("byok-key", true));
         when(settingsService.isServerFallbackAvailable()).thenReturn(true);
         when(generationRunRepository.save(any(GenerationRun.class))).thenAnswer(inv -> {
@@ -516,7 +548,7 @@ class AiOrchestratorServiceTest {
         when(brokenClip.isEmpty()).thenReturn(false);
         when(brokenClip.getContentType()).thenReturn("audio/mp3");
         when(brokenClip.getBytes()).thenThrow(new IOException("read err"));
-        when(aiCacheService.computeHash(anyString(), anyString(), anyString(), anyString())).thenReturn("hash-media");
+        when(aiCacheService.computeHash(any(UUID.class), anyString(), anyString(), anyString(), anyString())).thenReturn("hash-media");
         when(aiCacheService.getCachedResponse("hash-media")).thenReturn(Optional.empty());
         assertThatThrownBy(() -> service.generatePublishingKitWithMedia(
             new GenerateRequest(projectId, SourceType.TEXT, "Valid twenty plus character transcript content.", null, null, null, null),
@@ -587,7 +619,7 @@ class AiOrchestratorServiceTest {
         when(youtubeIngestionService.isChannelInput("https://www.youtube.com/shorts/4OB80xxHKO0")).thenReturn(false);
         when(youtubeIngestionService.buildIngestionPayload("https://www.youtube.com/shorts/4OB80xxHKO0", "Format: YouTube Short"))
             .thenReturn("YouTube Video URL: https://www.youtube.com/shorts/4OB80xxHKO0\nFormat: YouTube Short");
-        when(aiCacheService.computeHash(anyString(), anyString(), anyString(), anyString())).thenReturn("sha256-short");
+        when(aiCacheService.computeHash(any(UUID.class), anyString(), anyString(), anyString(), anyString())).thenReturn("sha256-short");
         when(aiCacheService.getCachedResponse("sha256-short")).thenReturn(Optional.empty());
         when(settingsService.resolveKeyForExecution(userId, true)).thenReturn(new ResolvedApiKey("byok-key", true));
         when(generationRunRepository.save(any(GenerationRun.class))).thenAnswer(inv -> {

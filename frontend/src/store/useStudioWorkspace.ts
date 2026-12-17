@@ -49,18 +49,26 @@ export function useStudioWorkspace() {
   ]);
 
   useEffect(() => {
-    if (!state.bootstrapped || !state.channel || !state.snapshot?.videos?.length || autoSyncDoneRef.current) {
+    if (
+      !state.bootstrapped ||
+      !state.user ||
+      !state.channel ||
+      !state.snapshot?.videos?.length ||
+      autoSyncDoneRef.current
+    ) {
       return;
     }
+    const userAutoQueueKey = `${AUTO_QUEUE_KEY}:${state.user.id}`;
+    const userSeenIdsKey = `${SEEN_LONG_IDS_KEY}:${state.user.id}`;
     try {
-      if (window.localStorage.getItem(AUTO_QUEUE_KEY) === "0") {
+      if (window.localStorage.getItem(userAutoQueueKey) === "0") {
         return;
       }
       autoSyncDoneRef.current = true;
       const longVideos = getLongFormVideos(state.snapshot.videos);
       if (longVideos.length === 0) return;
 
-      const rawSeen = window.localStorage.getItem(SEEN_LONG_IDS_KEY);
+      const rawSeen = window.localStorage.getItem(userSeenIdsKey);
       const seenIds = new Set<string>(rawSeen ? (JSON.parse(rawSeen) as string[]) : []);
       const candidates =
         seenIds.size === 0
@@ -68,7 +76,7 @@ export function useStudioWorkspace() {
           : longVideos.filter((v) => !seenIds.has(v.videoId));
 
       window.localStorage.setItem(
-        SEEN_LONG_IDS_KEY,
+        userSeenIdsKey,
         JSON.stringify(longVideos.map((v) => v.videoId))
       );
 
@@ -90,7 +98,7 @@ export function useStudioWorkspace() {
     } catch {
       // Ignore storage/parse errors
     }
-  }, [state.bootstrapped, state.channel, state.snapshot]);
+  }, [state.bootstrapped, state.user, state.channel, state.snapshot]);
 
   const forceRefreshSnapshot = useCallback(async () => {
     if (!state.channel) return;

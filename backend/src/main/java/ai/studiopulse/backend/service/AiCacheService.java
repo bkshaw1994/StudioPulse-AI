@@ -13,6 +13,7 @@ import java.time.Duration;
 import java.util.HexFormat;
 import java.util.Locale;
 import java.util.Optional;
+import java.util.UUID;
 
 @Slf4j
 @Service
@@ -24,13 +25,13 @@ public class AiCacheService {
     private final StringRedisTemplate redisTemplate;
     private final AppProperties appProperties;
 
-    public String computeHash(String rawInput, String mode, String model, String tone) {
+    public String computeHash(UUID userId, String rawInput, String mode, String model, String tone) {
         String normalizedInput = normalize(rawInput);
         String normalizedMode = normalize(mode).toUpperCase(Locale.ROOT);
         String normalizedModel = normalize(model).toLowerCase(Locale.ROOT);
         String normalizedTone = normalize(tone).toLowerCase(Locale.ROOT);
 
-        String composite = normalizedInput + "|" + normalizedMode + "|" + normalizedModel + "|" + normalizedTone;
+        String composite = userId + "|" + normalizedInput + "|" + normalizedMode + "|" + normalizedModel + "|" + normalizedTone;
         try {
             byte[] digest = MessageDigest.getInstance("SHA-256")
                 .digest(composite.getBytes(StandardCharsets.UTF_8));
@@ -48,7 +49,7 @@ public class AiCacheService {
             String cached = redisTemplate.opsForValue().get(KEY_PREFIX + sha256Key);
             return Optional.ofNullable(cached);
         } catch (Exception ex) {
-            log.warn("Redis cache read failed (continuing without cache): {}", ex.getMessage());
+            log.warn("Redis cache read failed: {}", ex.getClass().getSimpleName());
             return Optional.empty();
         }
     }
@@ -61,7 +62,7 @@ public class AiCacheService {
         try {
             redisTemplate.opsForValue().set(KEY_PREFIX + sha256Key, jsonPayload, Duration.ofHours(ttlHours));
         } catch (Exception ex) {
-            log.warn("Redis cache write failed (non-fatal): {}", ex.getMessage());
+            log.warn("Redis cache write failed: {}", ex.getClass().getSimpleName());
         }
     }
 

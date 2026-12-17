@@ -175,6 +175,7 @@ public class ThumbnailStudioService {
         String focus = hasText(request.customFocus()) ? request.customFocus().trim() : "";
 
         String cacheKey = aiCacheService.computeHash(
+            userId,
             videoId + "|" + thumbDigest + "|" + video.title() + "|" + focus,
             "THUMBNAIL_RECOMMENDATIONS_V1",
             model,
@@ -282,7 +283,7 @@ public class ThumbnailStudioService {
                 refMime
             );
         } catch (Exception ex) {
-            log.warn("Upstream AI image generation fell back to HD Studio composite for {}: {}", videoId, ex.getMessage());
+            log.warn("Upstream AI image generation fell back to HD Studio composite: {}", ex.getClass().getSimpleName());
         }
 
         if (upstream.isPresent()) {
@@ -621,7 +622,7 @@ public class ThumbnailStudioService {
             try {
                 client.close();
             } catch (Exception ex) {
-                log.debug("Error closing thumbnail Gemini Client: {}", ex.getMessage());
+                log.debug("Error closing thumbnail Gemini Client: {}", ex.getClass().getSimpleName());
             }
         });
         clientCache.clear();
@@ -684,7 +685,7 @@ public class ThumbnailStudioService {
                         }
                     }
                 } catch (Exception ex) {
-                    log.debug("Gemini image model {} skipped: {}", imageModel, ex.getMessage());
+                    log.debug("Gemini image model {} skipped: {}", imageModel, ex.getClass().getSimpleName());
                 }
             }
 

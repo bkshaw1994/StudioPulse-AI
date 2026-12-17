@@ -59,7 +59,7 @@ class ThumbnailStudioServiceTest {
 
         when(settingsService.resolveKeyForExecution(eq(userId), anyBoolean()))
             .thenReturn(new ResolvedApiKey("dummy-key", false));
-        when(aiCacheService.computeHash(any(), any(), any(), any())).thenReturn("hash123");
+        when(aiCacheService.computeHash(any(UUID.class), any(), any(), any(), any())).thenReturn("hash123");
         when(aiCacheService.getCachedResponse("hash123")).thenReturn(Optional.empty());
         when(projectService.getPrimaryChannelWorkspace(userId)).thenReturn(
             new ProjectResponse(

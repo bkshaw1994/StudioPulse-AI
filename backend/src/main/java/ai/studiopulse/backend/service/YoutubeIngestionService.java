@@ -311,7 +311,7 @@ public class YoutubeIngestionService {
                     );
                 }
             } catch (Exception ex) {
-                log.debug("Channel snapshot lookup failed for video {}: {}", videoId, ex.getMessage());
+                log.debug("Channel snapshot lookup failed: {}", ex.getClass().getSimpleName());
             }
         }
 
@@ -942,7 +942,7 @@ public class YoutubeIngestionService {
             }
             return null;
         } catch (Exception ex) {
-            log.debug("Failed parsing ytInitialData JSON: {}", ex.getMessage());
+            log.debug("Failed parsing YouTube metadata: {}", ex.getClass().getSimpleName());
             return null;
         }
     }
@@ -1013,7 +1013,7 @@ public class YoutubeIngestionService {
             }
             return parseRssXml(response.body(), forceShort, knownShortIds);
         } catch (Exception ex) {
-            log.debug("YouTube channel RSS fetch skipped for {}: {}", feedUrl, ex.getMessage());
+            log.debug("YouTube channel RSS fetch skipped: {}", ex.getClass().getSimpleName());
             return List.of();
         }
     }
@@ -1070,7 +1070,7 @@ public class YoutubeIngestionService {
                 ));
             }
         } catch (Exception ex) {
-            log.debug("YouTube RSS XML parse skipped: {}", ex.getMessage());
+            log.debug("YouTube RSS XML parse skipped: {}", ex.getClass().getSimpleName());
         }
         return results;
     }
@@ -1090,7 +1090,7 @@ public class YoutubeIngestionService {
             HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
             return response.statusCode() == 200 ? response.body() : null;
         } catch (Exception ex) {
-            log.debug("HTML fetch skipped for {}: {}", url, ex.getMessage());
+            log.debug("HTML fetch skipped: {}", ex.getClass().getSimpleName());
             return null;
         }
     }
@@ -1114,7 +1114,7 @@ public class YoutubeIngestionService {
                 }
             }
         } catch (Exception ex) {
-            log.debug("YouTube oEmbed lookup skipped for {}: {}", canonicalUrl, ex.getMessage());
+            log.debug("YouTube oEmbed lookup skipped: {}", ex.getClass().getSimpleName());
         }
     }
 
@@ -1161,7 +1161,7 @@ public class YoutubeIngestionService {
 
             return parseTimedTextXml(xmlRes.body(), maxChars);
         } catch (Exception ex) {
-            log.debug("TimedText transcript extraction skipped: {}", ex.getMessage());
+            log.debug("TimedText transcript extraction skipped: {}", ex.getClass().getSimpleName());
             return Optional.empty();
         }
     }
@@ -1197,7 +1197,7 @@ public class YoutubeIngestionService {
             }
             return sb.isEmpty() ? Optional.empty() : Optional.of(sb.toString().trim());
         } catch (Exception ex) {
-            log.debug("Failed to parse TimedText XML: {}", ex.getMessage());
+            log.debug("Failed to parse TimedText XML: {}", ex.getClass().getSimpleName());
             return Optional.empty();
         }
     }
@@ -1288,7 +1288,7 @@ public class YoutubeIngestionService {
             ));
             return enriched;
         } catch (Exception ex) {
-            log.debug("Public video comment enrichment skipped: {}", ex.getMessage());
+            log.debug("Public video comment enrichment skipped: {}", ex.getClass().getSimpleName());
             return videos;
         }
     }

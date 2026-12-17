@@ -10,6 +10,7 @@ import ai.studiopulse.backend.dto.YoutubePublishDtos.UpdateYoutubeVideoResponse;
 import ai.studiopulse.backend.dto.YoutubePublishDtos.VideoRevisionResponse;
 import ai.studiopulse.backend.dto.YoutubePublishDtos.YoutubeConnectionStatusResponse;
 import ai.studiopulse.backend.security.CustomUserDetails;
+import ai.studiopulse.backend.service.HistoryService;
 import ai.studiopulse.backend.service.YoutubePublishService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -42,6 +43,7 @@ import java.util.UUID;
 public class YoutubePublishController {
 
     private final YoutubePublishService youtubePublishService;
+    private final HistoryService historyService;
 
     @GetMapping("/status")
     @Operation(summary = "Get the signed-in user's YouTube Direct Publish (Beta) OAuth connection status")
@@ -57,7 +59,10 @@ public class YoutubePublishController {
         @Valid @RequestBody SaveYoutubeOauthCredentialsRequest request,
         @AuthenticationPrincipal CustomUserDetails principal
     ) {
-        return ResponseEntity.ok(youtubePublishService.saveOauthCredentials(principal.getId(), request));
+        YoutubeConnectionStatusResponse status =
+            youtubePublishService.saveOauthCredentials(principal.getId(), request);
+        historyService.record(principal.getId(), "SETTINGS", "YOUTUBE_CREDENTIALS_SAVED");
+        return ResponseEntity.ok(status);
     }
 
     @PostMapping("/oauth/authorize-url")
@@ -86,7 +91,9 @@ public class YoutubePublishController {
     public ResponseEntity<YoutubeConnectionStatusResponse> disconnect(
         @AuthenticationPrincipal CustomUserDetails principal
     ) {
-        return ResponseEntity.ok(youtubePublishService.disconnect(principal.getId()));
+        YoutubeConnectionStatusResponse status = youtubePublishService.disconnect(principal.getId());
+        historyService.record(principal.getId(), "SETTINGS", "YOUTUBE_DISCONNECTED");
+        return ResponseEntity.ok(status);
     }
 
     @GetMapping("/videos/{videoId}/live")
@@ -105,7 +112,10 @@ public class YoutubePublishController {
         @Valid @RequestBody UpdateYoutubeVideoRequest request,
         @AuthenticationPrincipal CustomUserDetails principal
     ) {
-        return ResponseEntity.ok(youtubePublishService.updateYoutubeVideo(videoId, request, principal.getId()));
+        UpdateYoutubeVideoResponse updated =
+            youtubePublishService.updateYoutubeVideo(videoId, request, principal.getId());
+        historyService.record(principal.getId(), "YOUTUBE", "VIDEO_UPDATED");
+        return ResponseEntity.ok(updated);
     }
 
     @PostMapping("/videos/{videoId}/thumbnail")
@@ -115,7 +125,9 @@ public class YoutubePublishController {
         @Valid @RequestBody ThumbnailUploadRequest request,
         @AuthenticationPrincipal CustomUserDetails principal
     ) {
-        return ResponseEntity.ok(youtubePublishService.uploadThumbnail(videoId, request, principal.getId()));
+        ThumbnailUploadResponse uploaded = youtubePublishService.uploadThumbnail(videoId, request, principal.getId());
+        historyService.record(principal.getId(), "YOUTUBE", "THUMBNAIL_UPLOADED");
+        return ResponseEntity.ok(uploaded);
     }
 
     @PostMapping("/videos/{videoId}/rollback/{revisionId}")
@@ -125,7 +137,10 @@ public class YoutubePublishController {
         @PathVariable UUID revisionId,
         @AuthenticationPrincipal CustomUserDetails principal
     ) {
-        return ResponseEntity.ok(youtubePublishService.rollbackRevision(videoId, revisionId, principal.getId()));
+        UpdateYoutubeVideoResponse restored =
+            youtubePublishService.rollbackRevision(videoId, revisionId, principal.getId());
+        historyService.record(principal.getId(), "YOUTUBE", "REVISION_ROLLED_BACK");
+        return ResponseEntity.ok(restored);
     }
 
     @GetMapping("/revisions")

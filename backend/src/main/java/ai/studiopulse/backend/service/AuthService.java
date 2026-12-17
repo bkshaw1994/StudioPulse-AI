@@ -103,7 +103,7 @@ public class AuthService {
         if (existing.isRevoked()) {
             // Reuse detection: revoke all active sessions for the account.
             refreshTokenRepository.revokeAllActiveByUserId(existing.getUser().getId(), now);
-            log.warn("Detected reuse of revoked refresh token for user {}; revoking active sessions", existing.getUser().getId());
+            log.warn("Detected reuse of revoked refresh token; revoking active sessions");
             throw new ApiException(
                 HttpStatus.UNAUTHORIZED,
                 "Refresh Token Revoked",

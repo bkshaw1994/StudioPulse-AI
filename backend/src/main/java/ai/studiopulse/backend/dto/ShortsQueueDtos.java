@@ -139,6 +139,8 @@ public final class ShortsQueueDtos {
         Instant updatedAt
     ) {}
 
+    public record PostProgressResponse(String status, int percent) {}
+
     public record SyncNewLongUploadsResponse(
         int createdCount,
         int skippedExistingCount,
