@@ -325,6 +325,42 @@ class InstagramPublishServiceTest {
         assertThatThrownBy(() -> service.uploadReelVideo(user.getId(), "cap", new byte[] {1}, "video/mp4", null))
             .isInstanceOf(AiServiceException.class)
             .hasMessageContaining("transcoding");
+
+        // Verify connected_instagram_account + manual ID lookup + diagnostic error for unlinked Facebook Pages
+        HttpTransport extraDiagTransport = req -> {
+            String u = req.uri().toString();
+            if (u.contains("/IG_MAN_1?fields=id,username")) {
+                return new TransportResponse(200, "{\"id\":\"IG_MAN_1\",\"username\":\"resolved_handle\"}");
+            }
+            if (u.contains("/me/accounts") && stage.get() == 10) {
+                return new TransportResponse(200, "{\"data\":[{\"id\":\"PG_2\",\"name\":\"Gaming Page\",\"connected_instagram_account\":{\"id\":\"IG_CONN_2\",\"username\":\"gaming_reels\"}}]}");
+            }
+            if (u.contains("/me/accounts") && stage.get() == 11) {
+                return new TransportResponse(200, "{\"data\":[{\"id\":\"PG_3\",\"name\":\"Unlinked Page\"}]}");
+            }
+            return new TransportResponse(404, "{}");
+        };
+        InstagramPublishService diagSvc = new InstagramPublishService(
+            userRepository, encryptionService, appProperties, objectMapper, (StringRedisTemplate) null, extraDiagTransport, ms -> {}
+        );
+        InstagramConnectionStatusResponse manualResolved = diagSvc.connectWithToken(
+            user.getId(), new ConnectInstagramTokenRequest("EAAB_VALID_MAN_TOKEN", "IG_MAN_1", null)
+        );
+        assertThat(manualResolved.connectedUsername()).isEqualTo("resolved_handle");
+
+        stage.set(10);
+        InstagramConnectionStatusResponse connectedViaField = diagSvc.connectWithToken(
+            user.getId(), new ConnectInstagramTokenRequest("EAAB_VALID_CONN_TOKEN", null, null)
+        );
+        assertThat(connectedViaField.igUserId()).isEqualTo("IG_CONN_2");
+        assertThat(connectedViaField.connectedUsername()).isEqualTo("gaming_reels");
+
+        stage.set(11);
+        assertThatThrownBy(() -> diagSvc.connectWithToken(
+            user.getId(), new ConnectInstagramTokenRequest("EAAB_VALID_UNLINKED_TOKEN", null, null)
+        ))
+            .isInstanceOf(BadRequestException.class)
+            .hasMessageContaining("Unlinked Page");
     }
 
     private static String extractQueryParam(String url, String key) {

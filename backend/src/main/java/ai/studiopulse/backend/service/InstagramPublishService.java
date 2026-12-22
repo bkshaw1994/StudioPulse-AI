@@ -30,6 +30,8 @@ import java.net.http.HttpRequest;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
@@ -286,10 +288,7 @@ public class InstagramPublishService {
         StoredInstagramOauth existing = decryptOauth(user);
         String token = request.accessToken().trim();
         InstagramAccountIdentity identity = hasText(request.igUserId())
-            ? new InstagramAccountIdentity(
-                request.igUserId().trim(),
-                hasText(request.username()) ? request.username().trim() : "instagram_creator"
-            )
+            ? resolveManualInstagramIdentity(token, request.igUserId().trim(), request.username())
             : resolveInstagramBusinessAccount(token);
 
         StoredInstagramOauth updated = new StoredInstagramOauth(
@@ -515,34 +514,76 @@ public class InstagramPublishService {
             : "https://www.instagram.com/reels/";
     }
 
+    private InstagramAccountIdentity resolveManualInstagramIdentity(
+        String accessToken,
+        String igUserId,
+        String requestedUsername
+    ) {
+        if (hasText(requestedUsername)) {
+            return new InstagramAccountIdentity(igUserId, requestedUsername.trim());
+        }
+        try {
+            HttpRequest req = HttpRequest.newBuilder()
+                .uri(URI.create(META_GRAPH_BASE + "/" + urlEncode(igUserId) + "?fields=id,username"))
+                .header("Authorization", "Bearer " + accessToken)
+                .timeout(Duration.ofSeconds(10))
+                .GET()
+                .build();
+            TransportResponse res = httpTransport.execute(req);
+            if (res.statusCode() >= 200 && res.statusCode() < 300) {
+                String username = parseJson(res.body(), "Instagram user lookup").path("username").asText("");
+                if (hasText(username)) {
+                    return new InstagramAccountIdentity(igUserId, username);
+                }
+            }
+        } catch (Exception ignored) {
+            // Best-effort handle lookup only
+        }
+        return new InstagramAccountIdentity(igUserId, "instagram_creator");
+    }
+
     private InstagramAccountIdentity resolveInstagramBusinessAccount(String accessToken) {
         HttpRequest pagesReq = HttpRequest.newBuilder()
             .uri(URI.create(
                 META_GRAPH_BASE + "/me/accounts?fields="
-                    + urlEncode("id,name,instagram_business_account{id,username}")
+                    + urlEncode("id,name,instagram_business_account{id,username},connected_instagram_account{id,username}")
             ))
             .header("Authorization", "Bearer " + accessToken)
             .timeout(Duration.ofSeconds(12))
             .GET()
             .build();
         TransportResponse pagesRes = httpTransport.execute(pagesReq);
+        String pagesDiagnosis = null;
         if (pagesRes.statusCode() >= 200 && pagesRes.statusCode() < 300) {
             JsonNode data = parseJson(pagesRes.body(), "Meta Pages lookup").path("data");
-            if (data.isArray()) {
+            if (data.isArray() && !data.isEmpty()) {
+                List<String> unlinkedPages = new ArrayList<>();
                 for (JsonNode page : data) {
                     JsonNode ig = page.path("instagram_business_account");
                     String igId = ig.path("id").asText("");
+                    if (!hasText(igId)) {
+                        ig = page.path("connected_instagram_account");
+                        igId = ig.path("id").asText("");
+                    }
                     if (hasText(igId)) {
                         String username = ig.path("username").asText(page.path("name").asText("instagram_creator"));
                         return new InstagramAccountIdentity(igId, username);
                     }
+                    String pageName = page.path("name").asText(page.path("id").asText("unnamed page"));
+                    unlinkedPages.add(pageName);
                 }
+                pagesDiagnosis = "Facebook Page(s) visible [" + String.join(", ", unlinkedPages)
+                    + "], but none have an Instagram Professional (Business/Creator) account linked or instagram_basic permission.";
+            } else {
+                pagesDiagnosis = "Meta /me/accounts returned 0 Facebook Pages for this token (grant pages_show_list + select your Page when generating the token).";
             }
+        } else {
+            pagesDiagnosis = "Meta /me/accounts HTTP " + pagesRes.statusCode() + ": " + extractMetaError(pagesRes.body());
         }
 
-        // Fallback: direct Instagram User token via graph.instagram.com/me
+        // Fallback: direct Instagram User token via graph.instagram.com/v22.0/me
         HttpRequest igMeReq = HttpRequest.newBuilder()
-            .uri(URI.create(IG_GRAPH_ME_ENDPOINT + "?fields=id,username"))
+            .uri(URI.create(IG_GRAPH_ME_ENDPOINT + "?fields=user_id,id,username"))
             .header("Authorization", "Bearer " + accessToken)
             .timeout(Duration.ofSeconds(10))
             .GET()
@@ -550,14 +591,18 @@ public class InstagramPublishService {
         TransportResponse igMeRes = httpTransport.execute(igMeReq);
         if (igMeRes.statusCode() >= 200 && igMeRes.statusCode() < 300) {
             JsonNode igMe = parseJson(igMeRes.body(), "Instagram me lookup");
-            String igId = igMe.path("id").asText("");
+            String igId = igMe.path("user_id").asText("");
+            if (!hasText(igId)) {
+                igId = igMe.path("id").asText("");
+            }
             if (hasText(igId)) {
                 return new InstagramAccountIdentity(igId, igMe.path("username").asText("instagram_creator"));
             }
         }
 
         throw new BadRequestException(
-            "No Instagram Professional (Business/Creator) account linked to a Facebook Page was found for this Meta login."
+            "No Instagram Professional (Business/Creator) account linked to a Facebook Page was found for this Meta login. "
+                + pagesDiagnosis
         );
     }
 
