@@ -111,18 +111,30 @@ class InstagramPublishServiceTest {
         assertThat(initial.configId()).isEqualTo("2255617182006059");
 
         InstagramConnectionStatusResponse afterSave = controller.saveOauthCredentials(
-            new SaveInstagramOauthCredentialsRequest("1234567890", "meta-app-secret-123", ""),
+            new SaveInstagramOauthCredentialsRequest(
+                "1234567890",
+                "meta-app-secret-123",
+                "",
+                "https://studio.example.com/api/instagram/oauth/callback"
+            ),
             principal
         ).getBody();
         assertThat(afterSave).isNotNull();
         assertThat(afterSave.oauthConfigured()).isTrue();
         assertThat(afterSave.appIdMasked()).isEqualTo("1234...7890");
         assertThat(afterSave.configId()).isEqualTo("2255617182006059");
+        assertThat(afterSave.redirectUri()).isEqualTo("https://studio.example.com/api/instagram/oauth/callback");
+
+        assertThatThrownBy(() -> controller.saveOauthCredentials(
+            new SaveInstagramOauthCredentialsRequest("1234567890", "meta-app-secret-123", "", "https://localhost:8080/api/instagram/oauth/callback"),
+            principal
+        )).isInstanceOf(BadRequestException.class);
 
         String authorizeUrl = controller.createAuthorizeUrl(principal).getBody().authorizeUrl();
         assertThat(authorizeUrl).contains("https://www.facebook.com/v22.0/dialog/oauth");
         assertThat(authorizeUrl).contains("config_id=2255617182006059");
         assertThat(authorizeUrl).contains("client_id=1234567890");
+        assertThat(authorizeUrl).contains("redirect_uri=https%3A%2F%2Fstudio.example.com%2Fapi%2Finstagram%2Foauth%2Fcallback");
 
         String state = extractQueryParam(authorizeUrl, "state");
         var callbackRes = controller.handleOauthCallback("meta-code-1", state, null);

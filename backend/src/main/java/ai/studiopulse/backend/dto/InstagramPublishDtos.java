@@ -28,8 +28,15 @@ public final class InstagramPublishDtos {
         String appSecret,
 
         @Size(max = 64, message = "Configuration ID must not exceed 64 characters")
-        String configId
-    ) {}
+        String configId,
+
+        @Size(max = 512, message = "Redirect URI must not exceed 512 characters")
+        String redirectUri
+    ) {
+        public SaveInstagramOauthCredentialsRequest(String appId, String appSecret, String configId) {
+            this(appId, appSecret, configId, null);
+        }
+    }
 
     public record ConnectInstagramTokenRequest(
         @NotBlank(message = "Instagram Graph access token is required")

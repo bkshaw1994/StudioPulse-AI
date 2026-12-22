@@ -714,7 +714,12 @@ export const api = {
       method: "GET",
     }),
 
-  saveInstagramCredentials: (payload: { appId: string; appSecret: string; configId?: string }) =>
+  saveInstagramCredentials: (payload: {
+    appId: string;
+    appSecret: string;
+    configId?: string;
+    redirectUri?: string;
+  }) =>
     request<InstagramConnectionStatusResponse>("/api/instagram/oauth/credentials", {
       method: "PUT",
       body: JSON.stringify(payload),

@@ -69,6 +69,7 @@ public class InstagramPublishService {
         String appId,
         String appSecret,
         String configId,
+        String redirectUri,
         String accessToken,
         Instant expiresAt,
         String igUserId,
@@ -142,7 +143,7 @@ public class InstagramPublishService {
             effectiveConfigId,
             username,
             stored != null ? stored.igUserId() : null,
-            getRedirectUri()
+            resolveRedirectUri(stored)
         );
     }
 
@@ -156,11 +157,16 @@ public class InstagramPublishService {
         String trimmedConfig = hasText(request.configId())
             ? request.configId().trim()
             : (existing != null && hasText(existing.configId()) ? existing.configId() : resolveDefaultConfigId());
+        String normalizedRedirect = normalizeCustomRedirectUri(
+            request.redirectUri(),
+            existing != null ? existing.redirectUri() : null
+        );
 
         StoredInstagramOauth updated = new StoredInstagramOauth(
             request.appId().trim(),
             request.appSecret().trim(),
             trimmedConfig,
+            normalizedRedirect,
             existing != null ? existing.accessToken() : null,
             existing != null ? existing.expiresAt() : null,
             existing != null ? existing.igUserId() : null,
@@ -180,7 +186,7 @@ public class InstagramPublishService {
 
         String url = META_DIALOG_ENDPOINT
             + "?client_id=" + urlEncode(creds.appId())
-            + "&redirect_uri=" + urlEncode(getRedirectUri())
+            + "&redirect_uri=" + urlEncode(resolveRedirectUri(existing))
             + "&config_id=" + urlEncode(creds.configId())
             + "&response_type=code"
             + "&state=" + urlEncode(state);
@@ -211,7 +217,7 @@ public class InstagramPublishService {
 
             String tokenUrl = META_GRAPH_BASE + "/oauth/access_token"
                 + "?client_id=" + urlEncode(creds.appId())
-                + "&redirect_uri=" + urlEncode(getRedirectUri())
+                + "&redirect_uri=" + urlEncode(resolveRedirectUri(existing))
                 + "&client_secret=" + urlEncode(creds.appSecret())
                 + "&code=" + urlEncode(code);
 
@@ -254,6 +260,7 @@ public class InstagramPublishService {
                 creds.appId(),
                 creds.appSecret(),
                 creds.configId(),
+                existing != null ? existing.redirectUri() : null,
                 effectiveToken,
                 Instant.now().plusSeconds(Math.max(300L, effectiveExpiresIn)),
                 identity.igUserId(),
@@ -289,6 +296,7 @@ public class InstagramPublishService {
             existing != null ? existing.appId() : null,
             existing != null ? existing.appSecret() : null,
             existing != null && hasText(existing.configId()) ? existing.configId() : resolveDefaultConfigId(),
+            existing != null ? existing.redirectUri() : null,
             token,
             Instant.now().plusSeconds(5_184_000L),
             identity.igUserId(),
@@ -584,6 +592,36 @@ public class InstagramPublishService {
             return appProperties.getInstagramOauth().getConfigId().trim();
         }
         return DEFAULT_META_CONFIG_ID;
+    }
+
+    private String resolveRedirectUri(StoredInstagramOauth stored) {
+        if (stored != null && hasText(stored.redirectUri())) {
+            return stored.redirectUri().trim();
+        }
+        return getRedirectUri();
+    }
+
+    private String normalizeCustomRedirectUri(String requestedRedirectUri, String existingRedirectUri) {
+        if (!hasText(requestedRedirectUri)) {
+            return hasText(existingRedirectUri) ? existingRedirectUri.trim() : null;
+        }
+        String trimmed = requestedRedirectUri.trim();
+        URI parsed;
+        try {
+            parsed = URI.create(trimmed);
+        } catch (IllegalArgumentException ex) {
+            throw new BadRequestException("Invalid Redirect URI format.");
+        }
+        String host = parsed.getHost() != null ? parsed.getHost().toLowerCase() : "";
+        if (!"https".equalsIgnoreCase(parsed.getScheme())
+            || !hasText(host)
+            || "localhost".equals(host)
+            || "127.0.0.1".equals(host)) {
+            throw new BadRequestException(
+                "Meta requires a public HTTPS OAuth Redirect URI (localhost and plain http:// are rejected by Meta). Example: https://your-domain.com/api/instagram/oauth/callback"
+            );
+        }
+        return trimmed;
     }
 
     private String getRedirectUri() {

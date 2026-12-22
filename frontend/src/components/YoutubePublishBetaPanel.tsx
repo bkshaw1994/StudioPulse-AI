@@ -79,6 +79,7 @@ export function YoutubePublishBetaPanel({
   const [igAppId, setIgAppId] = useState("");
   const [igAppSecret, setIgAppSecret] = useState("");
   const [igConfigId, setIgConfigId] = useState("2255617182006059");
+  const [igRedirectUri, setIgRedirectUri] = useState("");
   const [igToken, setIgToken] = useState("");
   const [igUserIdInput, setIgUserIdInput] = useState("");
   const [savingIgCreds, setSavingIgCreds] = useState(false);
@@ -142,6 +143,13 @@ export function YoutubePublishBetaPanel({
         setIgStatus(instagram);
         if (instagram.configId) {
           setIgConfigId(instagram.configId);
+        }
+        if (
+          instagram.redirectUri &&
+          instagram.redirectUri.startsWith("https://") &&
+          !instagram.redirectUri.includes("localhost")
+        ) {
+          setIgRedirectUri(instagram.redirectUri);
         }
         if (!instagram.oauthConfigured && !instagram.connected) {
           setShowIgCredForm(true);
@@ -305,6 +313,7 @@ export function YoutubePublishBetaPanel({
         appId: igAppId.trim(),
         appSecret: igAppSecret.trim(),
         configId: igConfigId.trim() || "2255617182006059",
+        redirectUri: igRedirectUri.trim() || undefined,
       });
       setIgStatus(updated);
       setIgAppSecret("");
@@ -1162,15 +1171,16 @@ export function YoutubePublishBetaPanel({
                 <div className="space-y-1.5 text-xs text-studio-muted">
                   <p className="font-semibold text-studio-ink">Meta Developer Console Setup (Facebook Login for Business):</p>
                   <ol className="list-decimal pl-4 space-y-1">
-                    <li>Open your Meta App Dashboard &rarr; <strong className="text-studio-ink">Facebook Login for Business &rarr; Settings</strong>.</li>
-                    <li>Add this Valid OAuth Redirect URI:</li>
+                    <li>Meta strictly rejects <code className="font-mono text-studio-ink">localhost</code> &amp; <code className="font-mono text-studio-ink">http://</code> for Valid OAuth Redirect URIs and requires a <strong className="text-studio-ink">public HTTPS URL</strong>.</li>
+                    <li>For local dev, expose backend port <code className="font-mono text-studio-ink">8080</code> over HTTPS (for example <code className="font-mono text-studio-ink">ngrok http 8080</code> or <code className="font-mono text-studio-ink">cloudflared tunnel --url http://localhost:8080</code>) and enter <code className="font-mono text-studio-ink">https://&lt;your-domain&gt;/api/instagram/oauth/callback</code> below, OR skip Meta OAuth locally using <strong className="text-studio-ink">Paste Meta Graph Token</strong>.</li>
+                    <li>Paste the exact same HTTPS URI into <strong className="text-studio-ink">Facebook Login for Business &rarr; Settings &rarr; Valid OAuth Redirect URIs</strong>:</li>
                   </ol>
                   <div className="flex flex-wrap items-center gap-2 pt-1">
                     <code className="rounded-lg border border-studio-border bg-studio-surface px-2.5 py-1 font-mono text-[11px] text-studio-ink">
-                      {igStatus?.redirectUri || "http://localhost:8080/api/instagram/oauth/callback"}
+                      {igRedirectUri.trim() || igStatus?.redirectUri || "https://your-domain.com/api/instagram/oauth/callback"}
                     </code>
                     <CopyButton
-                      text={igStatus?.redirectUri || "http://localhost:8080/api/instagram/oauth/callback"}
+                      text={igRedirectUri.trim() || igStatus?.redirectUri || "https://your-domain.com/api/instagram/oauth/callback"}
                       label="Copy URI"
                     />
                   </div>
@@ -1181,7 +1191,7 @@ export function YoutubePublishBetaPanel({
                   )}
                 </div>
 
-                <form onSubmit={handleSaveIgCredentials} className="grid gap-3 sm:grid-cols-3">
+                <form onSubmit={handleSaveIgCredentials} className="grid gap-3 sm:grid-cols-2">
                   <div>
                     <label className="block text-[11px] font-medium uppercase tracking-wider text-studio-muted mb-1">
                       Meta App ID
@@ -1221,7 +1231,19 @@ export function YoutubePublishBetaPanel({
                       className="w-full rounded-xl border border-studio-border bg-studio-surface px-3 py-2 font-mono text-xs text-studio-ink focus:border-fuchsia-400 focus:outline-none"
                     />
                   </div>
-                  <div className="sm:col-span-3 flex justify-end">
+                  <div>
+                    <label className="block text-[11px] font-medium uppercase tracking-wider text-studio-muted mb-1">
+                      Public HTTPS OAuth Redirect URI
+                    </label>
+                    <input
+                      type="url"
+                      value={igRedirectUri}
+                      onChange={(e) => setIgRedirectUri(e.target.value)}
+                      placeholder="https://your-domain.com/api/instagram/oauth/callback"
+                      className="w-full rounded-xl border border-studio-border bg-studio-surface px-3 py-2 font-mono text-xs text-studio-ink focus:border-fuchsia-400 focus:outline-none"
+                    />
+                  </div>
+                  <div className="sm:col-span-2 flex justify-end">
                     <button
                       type="submit"
                       disabled={savingIgCreds}
