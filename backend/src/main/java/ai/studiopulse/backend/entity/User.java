@@ -65,6 +65,15 @@ public class User {
     @Column(name = "youtube_oauth_channel_title", length = 160)
     private String youtubeOauthChannelTitle;
 
+    @Column(name = "encrypted_instagram_oauth", columnDefinition = "TEXT")
+    private String encryptedInstagramOauth;
+
+    @Column(name = "instagram_oauth_iv", length = 64)
+    private String instagramOauthIv;
+
+    @Column(name = "instagram_account_username", length = 160)
+    private String instagramAccountUsername;
+
     @Column(name = "youtube_channel_url", length = 500)
     private String youtubeChannelUrl;
 

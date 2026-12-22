@@ -1,0 +1,328 @@
+package ai.studiopulse.backend.service;
+
+import ai.studiopulse.backend.config.AppProperties;
+import ai.studiopulse.backend.controller.InstagramPublishController;
+import ai.studiopulse.backend.dto.InstagramPublishDtos.ConnectInstagramTokenRequest;
+import ai.studiopulse.backend.dto.InstagramPublishDtos.InstagramConnectionStatusResponse;
+import ai.studiopulse.backend.dto.InstagramPublishDtos.SaveInstagramOauthCredentialsRequest;
+import ai.studiopulse.backend.dto.InstagramPublishDtos.UploadedInstagramReelResult;
+import ai.studiopulse.backend.entity.User;
+import ai.studiopulse.backend.exception.AiServiceException;
+import ai.studiopulse.backend.exception.BadRequestException;
+import ai.studiopulse.backend.repository.UserRepository;
+import ai.studiopulse.backend.security.CustomUserDetails;
+import ai.studiopulse.backend.service.YoutubePublishService.HttpTransport;
+import ai.studiopulse.backend.service.YoutubePublishService.TransportResponse;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.mockito.Mockito;
+import org.springframework.data.redis.core.StringRedisTemplate;
+
+import java.net.URLDecoder;
+import java.net.http.HttpRequest;
+import java.nio.charset.StandardCharsets;
+import java.util.Optional;
+import java.util.UUID;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.when;
+
+class InstagramPublishServiceTest {
+
+    private UserRepository userRepository;
+    private ApiKeyEncryptionService encryptionService;
+    private AppProperties appProperties;
+    private ObjectMapper objectMapper;
+    private User user;
+
+    @BeforeEach
+    void setUp() {
+        userRepository = Mockito.mock(UserRepository.class);
+        appProperties = new AppProperties();
+        appProperties.getEncryption().setMasterKey("studiopulse-test-master-key-32bytes!");
+        appProperties.getInstagramOauth().setConfigId("2255617182006059");
+        encryptionService = new ApiKeyEncryptionService(appProperties);
+        objectMapper = new ObjectMapper().findAndRegisterModules();
+        user = User.builder()
+            .id(UUID.randomUUID())
+            .email("creator@studiopulse.ai")
+            .fullName("Creator")
+            .passwordHash("hash")
+            .build();
+        when(userRepository.findById(user.getId())).thenReturn(Optional.of(user));
+        when(userRepository.save(any(User.class))).thenAnswer(inv -> inv.getArgument(0));
+    }
+
+    @Test
+    void oauthFlowResumableReelsUploadAndControllerEndpointsWork() {
+        AtomicInteger statusPollCalls = new AtomicInteger(0);
+        AtomicReference<HttpRequest> binaryUploadReq = new AtomicReference<>();
+
+        HttpTransport transport = request -> {
+            String url = request.uri().toString();
+            String method = request.method();
+            if (url.contains("graph.facebook.com/v22.0/oauth/access_token")) {
+                if (url.contains("fb_exchange_token")) {
+                    return new TransportResponse(200, "{\"access_token\":\"IG_LONG_TOKEN\",\"expires_in\":5184000}");
+                }
+                return new TransportResponse(200, "{\"access_token\":\"IG_SHORT_TOKEN\",\"expires_in\":3600}");
+            }
+            if (url.contains("/me/accounts")) {
+                return new TransportResponse(200, """
+                    {"data":[{"id":"PAGE_1","name":"BK Page","instagram_business_account":{"id":"IG_USER_99","username":"bk_creator"}}]}
+                    """);
+            }
+            if (url.contains("/IG_USER_99/media_publish") && "POST".equals(method)) {
+                return new TransportResponse(200, "{\"id\":\"IG_MEDIA_555\"}");
+            }
+            if (url.contains("/IG_USER_99/media") && "POST".equals(method)) {
+                return new TransportResponse(200, "{\"id\":\"IG_CONTAINER_123\",\"uri\":\"https://rupload.facebook.com/ig-api-upload/v22.0/IG_CONTAINER_123\"}");
+            }
+            if (url.contains("rupload.facebook.com/ig-api-upload") && "POST".equals(method)) {
+                binaryUploadReq.set(request);
+                return new TransportResponse(200, "{\"success\":true}");
+            }
+            if (url.contains("/IG_CONTAINER_123") && "GET".equals(method)) {
+                String code = statusPollCalls.incrementAndGet() >= 2 ? "FINISHED" : "IN_PROGRESS";
+                return new TransportResponse(200, "{\"status_code\":\"" + code + "\"}");
+            }
+            if (url.contains("/IG_MEDIA_555") && url.contains("fields=permalink")) {
+                return new TransportResponse(200, "{\"permalink\":\"https://www.instagram.com/reel/C9ABC123/\"}");
+            }
+            return new TransportResponse(404, "{}");
+        };
+
+        InstagramPublishService service = new InstagramPublishService(
+            userRepository, encryptionService, appProperties, objectMapper, (StringRedisTemplate) null, transport, ms -> {}
+        );
+        InstagramPublishController controller =
+            new InstagramPublishController(service, Mockito.mock(HistoryService.class));
+        CustomUserDetails principal = new CustomUserDetails(user);
+
+        InstagramConnectionStatusResponse initial = controller.getStatus(principal).getBody();
+        assertThat(initial).isNotNull();
+        assertThat(initial.connected()).isFalse();
+        assertThat(initial.oauthConfigured()).isFalse();
+        assertThat(initial.configId()).isEqualTo("2255617182006059");
+
+        InstagramConnectionStatusResponse afterSave = controller.saveOauthCredentials(
+            new SaveInstagramOauthCredentialsRequest("1234567890", "meta-app-secret-123", ""),
+            principal
+        ).getBody();
+        assertThat(afterSave).isNotNull();
+        assertThat(afterSave.oauthConfigured()).isTrue();
+        assertThat(afterSave.appIdMasked()).isEqualTo("1234...7890");
+        assertThat(afterSave.configId()).isEqualTo("2255617182006059");
+
+        String authorizeUrl = controller.createAuthorizeUrl(principal).getBody().authorizeUrl();
+        assertThat(authorizeUrl).contains("https://www.facebook.com/v22.0/dialog/oauth");
+        assertThat(authorizeUrl).contains("config_id=2255617182006059");
+        assertThat(authorizeUrl).contains("client_id=1234567890");
+
+        String state = extractQueryParam(authorizeUrl, "state");
+        var callbackRes = controller.handleOauthCallback("meta-code-1", state, null);
+        assertThat(callbackRes.getHeaders().getLocation().toString())
+            .contains("/shorts-queue?ig_oauth=connected");
+
+        InstagramConnectionStatusResponse connected = controller.getStatus(principal).getBody();
+        assertThat(connected.connected()).isTrue();
+        assertThat(connected.connectedUsername()).isEqualTo("bk_creator");
+        assertThat(connected.igUserId()).isEqualTo("IG_USER_99");
+
+        UploadedInstagramReelResult uploaded = service.uploadReelVideo(
+            user.getId(),
+            "Amazing clutch highlight!",
+            new byte[] {0, 0, 0, 24, 'f', 't', 'y', 'p', 'm', 'p', '4', '2'},
+            "video/mp4",
+            p -> {}
+        );
+        assertThat(uploaded.mediaId()).isEqualTo("IG_MEDIA_555");
+        assertThat(uploaded.permalink()).isEqualTo("https://www.instagram.com/reel/C9ABC123/");
+        assertThat(statusPollCalls.get()).isEqualTo(2);
+        assertThat(binaryUploadReq.get()).isNotNull();
+        assertThat(binaryUploadReq.get().headers().firstValue("Authorization"))
+            .contains("OAuth IG_LONG_TOKEN");
+        assertThat(binaryUploadReq.get().headers().firstValue("file_offset")).contains("0");
+
+        // Direct token connect + disconnect
+        InstagramConnectionStatusResponse tokenConn = controller.connectWithToken(
+            new ConnectInstagramTokenRequest("EAAB_DIRECT_TOKEN_123456", null, null),
+            principal
+        ).getBody();
+        assertThat(tokenConn.connected()).isTrue();
+        assertThat(tokenConn.connectedUsername()).isEqualTo("bk_creator");
+
+        InstagramConnectionStatusResponse disconnected = controller.disconnect(principal).getBody();
+        assertThat(disconnected.connected()).isFalse();
+        assertThat(disconnected.connectedUsername()).isNull();
+    }
+
+    @Test
+    void handlesCallbackErrorsProcessingFailuresAndMissingConnection() {
+        HttpTransport failingTransport = request -> {
+            String url = request.uri().toString();
+            if (url.contains("/IG_USER_1/media") && "POST".equals(request.method())) {
+                return new TransportResponse(200, "{\"id\":\"CONT_ERR\"}");
+            }
+            if (url.contains("rupload.facebook.com")) {
+                return new TransportResponse(200, "{\"success\":true}");
+            }
+            if (url.contains("/CONT_ERR")) {
+                return new TransportResponse(200, "{\"status_code\":\"ERROR\",\"status\":\"Unsupported audio codec\"}");
+            }
+            return new TransportResponse(400, "{\"error\":{\"message\":\"Bad Meta request\"}}");
+        };
+
+        InstagramPublishService service = new InstagramPublishService(
+            userRepository, encryptionService, appProperties, objectMapper, (StringRedisTemplate) null, failingTransport, ms -> {}
+        );
+
+        assertThat(service.handleOauthCallback(null, null, "access_denied"))
+            .contains("ig_oauth=error");
+        assertThat(service.handleOauthCallback("code", "invalid-state", null))
+            .contains("OAuth+state+expired");
+
+        assertThatThrownBy(() -> service.uploadReelVideo(user.getId(), "hi", new byte[] {1, 2}, "video/mp4", null))
+            .isInstanceOf(BadRequestException.class)
+            .hasMessageContaining("Instagram account is not connected");
+
+        service.connectWithToken(user.getId(), new ConnectInstagramTokenRequest("EAAB_TOKEN_VALID_9999", "IG_USER_1", "creator_ig"));
+        assertThatThrownBy(() -> service.uploadReelVideo(user.getId(), "Caption", new byte[] {1, 2, 3}, "video/mp4", null))
+            .isInstanceOf(AiServiceException.class)
+            .hasMessageContaining("Unsupported audio codec");
+
+        // Empty video rejected & missing credentials rejected
+        assertThatThrownBy(() -> service.uploadReelVideo(user.getId(), "Caption", new byte[0], "video/mp4", null))
+            .isInstanceOf(BadRequestException.class);
+        assertThatThrownBy(() -> service.createAuthorizeUrl(user.getId()))
+            .isInstanceOf(BadRequestException.class)
+            .hasMessageContaining("Meta App ID");
+    }
+
+    @Test
+    void coversRedisStateFallbacksServerDefaultsAndUpstreamFailureBranches() {
+        StringRedisTemplate redis = Mockito.mock(StringRedisTemplate.class);
+        @SuppressWarnings("unchecked")
+        org.springframework.data.redis.core.ValueOperations<String, String> valueOps =
+            Mockito.mock(org.springframework.data.redis.core.ValueOperations.class);
+        when(redis.opsForValue()).thenReturn(valueOps);
+        when(valueOps.getAndDelete(any())).thenReturn(user.getId().toString());
+
+        appProperties.getInstagramOauth().setAppId("server-app-id-99");
+        appProperties.getInstagramOauth().setAppSecret("server-app-secret-99");
+
+        AtomicInteger stage = new AtomicInteger(0);
+        HttpTransport branchTransport = request -> {
+            String url = request.uri().toString();
+            if (url.contains("oauth/access_token")) {
+                if (url.contains("fb_exchange_token")) {
+                    return new TransportResponse(500, "exchange skip");
+                }
+                if (stage.get() == 1) {
+                    return new TransportResponse(400, "{\"error\":{\"message\":\"Invalid code\"}}");
+                }
+                if (stage.get() == 2) {
+                    return new TransportResponse(200, "{}");
+                }
+                return new TransportResponse(200, "{\"access_token\":\"SHORT_TOK\",\"expires_in\":3600}");
+            }
+            if (url.contains("/me/accounts")) {
+                return new TransportResponse(200, "{\"data\":[]}");
+            }
+            if (url.contains("graph.instagram.com")) {
+                if (stage.get() == 3) {
+                    return new TransportResponse(404, "{}");
+                }
+                return new TransportResponse(200, "{\"id\":\"IG_DIRECT_7\",\"username\":\"ig_direct\"}");
+            }
+            if (url.contains("/IG_DIRECT_7/media_publish")) {
+                return stage.get() == 7
+                    ? new TransportResponse(500, "publish boom")
+                    : new TransportResponse(200, "{\"id\":\"MED_1\"}");
+            }
+            if (url.contains("/IG_DIRECT_7/media")) {
+                return stage.get() == 4
+                    ? new TransportResponse(500, "init boom")
+                    : new TransportResponse(200, "{\"id\":\"CONT_9\"}");
+            }
+            if (url.contains("rupload.facebook.com")) {
+                return stage.get() == 5
+                    ? new TransportResponse(500, "upload boom")
+                    : new TransportResponse(200, "{\"success\":true}");
+            }
+            if (url.contains("/CONT_9")) {
+                if (stage.get() == 6) {
+                    return new TransportResponse(500, "poll boom");
+                }
+                if (stage.get() == 8) {
+                    return new TransportResponse(200, "{\"status_code\":\"IN_PROGRESS\"}");
+                }
+                return new TransportResponse(200, "{\"status_code\":\"FINISHED\"}");
+            }
+            if (url.contains("/MED_1")) {
+                return new TransportResponse(500, "no permalink");
+            }
+            return new TransportResponse(404, "{}");
+        };
+
+        InstagramPublishService service = new InstagramPublishService(
+            userRepository, encryptionService, appProperties, objectMapper, redis, branchTransport, ms -> {}
+        );
+
+        assertThat(service.getStatus(user.getId()).serverDefaultAvailable()).isTrue();
+        assertThat(service.handleOauthCallback("", "", null)).contains("Missing+authorization+code");
+
+        stage.set(1);
+        assertThat(service.handleOauthCallback("code", "s1", null)).contains("Invalid+code");
+
+        stage.set(2);
+        assertThat(service.handleOauthCallback("code", "s2", null)).contains("did+not+return+an+access+token");
+
+        stage.set(3);
+        assertThat(service.handleOauthCallback("code", "s3", null)).contains("No+Instagram+Professional");
+
+        stage.set(0);
+        String url = service.createAuthorizeUrl(user.getId()).authorizeUrl();
+        assertThat(url).contains("client_id=server-app-id-99");
+        assertThat(service.handleOauthCallback("code", "s4", null)).contains("ig_oauth=connected");
+
+        // Permalink lookup fails -> clean profile fallback URL
+        UploadedInstagramReelResult fallbackLink = service.uploadReelVideo(
+            user.getId(), "A".repeat(2300), new byte[] {1, 2, 3}, null, p -> {}
+        );
+        assertThat(fallbackLink.permalink()).isEqualTo("https://www.instagram.com/ig_direct/reels/");
+
+        stage.set(4);
+        assertThatThrownBy(() -> service.uploadReelVideo(user.getId(), "cap", new byte[] {1}, "video/mp4", null))
+            .isInstanceOf(AiServiceException.class);
+        stage.set(5);
+        assertThatThrownBy(() -> service.uploadReelVideo(user.getId(), "cap", new byte[] {1}, "video/mp4", null))
+            .isInstanceOf(AiServiceException.class);
+        stage.set(6);
+        assertThatThrownBy(() -> service.uploadReelVideo(user.getId(), "cap", new byte[] {1}, "video/mp4", null))
+            .isInstanceOf(AiServiceException.class);
+        stage.set(7);
+        assertThatThrownBy(() -> service.uploadReelVideo(user.getId(), "cap", new byte[] {1}, "video/mp4", null))
+            .isInstanceOf(AiServiceException.class);
+        stage.set(8);
+        assertThatThrownBy(() -> service.uploadReelVideo(user.getId(), "cap", new byte[] {1}, "video/mp4", null))
+            .isInstanceOf(AiServiceException.class)
+            .hasMessageContaining("transcoding");
+    }
+
+    private static String extractQueryParam(String url, String key) {
+        String query = url.substring(url.indexOf('?') + 1);
+        for (String pair : query.split("&")) {
+            int idx = pair.indexOf('=');
+            if (idx > 0 && pair.substring(0, idx).equals(key)) {
+                return URLDecoder.decode(pair.substring(idx + 1), StandardCharsets.UTF_8);
+            }
+        }
+        throw new AssertionError("Missing query param: " + key);
+    }
+}

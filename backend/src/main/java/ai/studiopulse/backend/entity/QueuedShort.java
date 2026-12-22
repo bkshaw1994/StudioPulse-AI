@@ -112,6 +112,12 @@ public class QueuedShort {
     @Column(name = "published_youtube_url", length = 500)
     private String publishedYoutubeUrl;
 
+    @Column(name = "published_instagram_media_id", length = 64)
+    private String publishedInstagramMediaId;
+
+    @Column(name = "published_instagram_url", length = 500)
+    private String publishedInstagramUrl;
+
     @Column(name = "cut_clip_status", nullable = false, length = 24)
     @Builder.Default
     private String cutClipStatus = "PENDING";

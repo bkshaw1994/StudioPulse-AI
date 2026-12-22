@@ -81,6 +81,12 @@ app:
     client-secret: ${YOUTUBE_OAUTH_CLIENT_SECRET:}
     redirect-uri: ${YOUTUBE_OAUTH_REDIRECT_URI:http://localhost:8080/api/youtube/oauth/callback}
     frontend-url: ${FRONTEND_URL:http://localhost:3000}
+  instagram-oauth:
+    app-id: ${INSTAGRAM_APP_ID:}
+    app-secret: ${INSTAGRAM_APP_SECRET:}
+    config-id: ${INSTAGRAM_CONFIG_ID:2255617182006059}
+    redirect-uri: ${INSTAGRAM_REDIRECT_URI:http://localhost:8080/api/instagram/oauth/callback}
+    frontend-url: ${FRONTEND_URL:http://localhost:3000}
   security:
     swagger-enabled: ${SWAGGER_ENABLED:true}
     rate-limit-enabled: ${RATE_LIMIT_ENABLED:true}

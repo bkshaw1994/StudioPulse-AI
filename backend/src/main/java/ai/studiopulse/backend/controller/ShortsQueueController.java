@@ -167,6 +167,33 @@ public class ShortsQueueController {
         return ResponseEntity.ok(result);
     }
 
+    @PostMapping(value = "/{shortId}/post-instagram", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    @Operation(summary = "Publish a queued Short directly to Instagram Reels")
+    public ResponseEntity<QueuedShortResponse> postQueuedShortToInstagramMultipart(
+        @PathVariable UUID shortId,
+        @RequestPart(value = "videoFile", required = false) MultipartFile videoFile,
+        @RequestParam(value = "useAutoCut", required = false, defaultValue = "false") boolean useAutoCut,
+        @AuthenticationPrincipal CustomUserDetails principal
+    ) {
+        QueuedShortResponse result =
+            shortsQueueService.postToInstagramReel(shortId, videoFile, useAutoCut, principal.getId());
+        historyService.record(principal.getId(), "SHORTS", "INSTAGRAM_REEL_POSTED");
+        return ResponseEntity.ok(result);
+    }
+
+    @PostMapping("/{shortId}/post-instagram")
+    @Operation(summary = "Publish an auto-cut queued Short directly to Instagram Reels")
+    public ResponseEntity<QueuedShortResponse> postQueuedShortToInstagramAutoCut(
+        @PathVariable UUID shortId,
+        @RequestParam(value = "useAutoCut", required = false, defaultValue = "false") boolean useAutoCut,
+        @AuthenticationPrincipal CustomUserDetails principal
+    ) {
+        QueuedShortResponse result =
+            shortsQueueService.postToInstagramReel(shortId, null, useAutoCut, principal.getId());
+        historyService.record(principal.getId(), "SHORTS", "INSTAGRAM_REEL_POSTED");
+        return ResponseEntity.ok(result);
+    }
+
     @DeleteMapping("/{shortId}")
     @Operation(summary = "Delete a queued Short")
     public ResponseEntity<Void> deleteQueuedShort(

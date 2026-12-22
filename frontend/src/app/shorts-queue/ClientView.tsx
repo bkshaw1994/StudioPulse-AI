@@ -10,6 +10,7 @@ import {
   Eye,
   Film,
   Heart,
+  Instagram,
   Layers,
   Link2,
   Loader2,
@@ -49,7 +50,7 @@ import {
   toDatetimeLocalValue,
 } from "@/lib/shortsQueue";
 import { useStudioWorkspace } from "@/store/useStudioWorkspace";
-import { ChannelVideoDto, QueuedShortResponse, QueuedShortStatus, ShortCutMode, YoutubeConnectionStatusResponse } from "@/types/api";
+import { ChannelVideoDto, InstagramConnectionStatusResponse, QueuedShortResponse, QueuedShortStatus, ShortCutMode, YoutubeConnectionStatusResponse } from "@/types/api";
 
 const AUTO_QUEUE_KEY = "studiopulse_auto_queue_shorts";
 const SEEN_LONG_IDS_KEY = "studiopulse_seen_long_video_ids";
@@ -93,6 +94,16 @@ export default function ShortsQueuePage() {
   const [loadingClipBlob, setLoadingClipBlob] = useState(false);
   const [youtubeStatus, setYoutubeStatus] = useState<YoutubeConnectionStatusResponse | null>(null);
   const [connectingYoutube, setConnectingYoutube] = useState(false);
+  const [instagramStatus, setInstagramStatus] = useState<InstagramConnectionStatusResponse | null>(null);
+  const [showInstagramPanel, setShowInstagramPanel] = useState(false);
+  const [igAppId, setIgAppId] = useState("");
+  const [igAppSecret, setIgAppSecret] = useState("");
+  const [igConfigId, setIgConfigId] = useState("2255617182006059");
+  const [igAccessToken, setIgAccessToken] = useState("");
+  const [igUserIdInput, setIgUserIdInput] = useState("");
+  const [savingIgCreds, setSavingIgCreds] = useState(false);
+  const [connectingInstagram, setConnectingInstagram] = useState(false);
+  const [postingInstagramId, setPostingInstagramId] = useState<string | null>(null);
   const [statusFilter, setStatusFilter] = useState<"ALL" | QueuedShortStatus>("ALL");
   const [longSearch, setLongSearch] = useState("");
   const [longPage, setLongPage] = useState(1);
@@ -176,19 +187,49 @@ export default function ShortsQueuePage() {
   const loadQueue = useCallback(async (silent = false) => {
     if (!silent) setLoadingQueue(true);
     try {
-      const [items, ytStatus] = await Promise.all([
+      const [items, ytStatus, igStatus] = await Promise.all([
         api.listQueuedShorts(),
         api.getYoutubePublishStatus().catch(() => null),
+        api.getInstagramStatus().catch(() => null),
       ]);
       setQueuedShorts(items);
       if (ytStatus) {
         setYoutubeStatus(ytStatus);
+      }
+      if (igStatus) {
+        setInstagramStatus(igStatus);
+        if (igStatus.configId) {
+          setIgConfigId(igStatus.configId);
+        }
       }
     } catch (err) {
       setLocalError(err instanceof Error ? err.message : "Failed to load Shorts Queue");
     } finally {
       setLoadingQueue(false);
     }
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    const igOauth = params.get("ig_oauth");
+    if (!igOauth) return;
+    const igMessage = params.get("ig_message");
+    if (igOauth === "connected") {
+      setNotice("Instagram Reels publishing connected via Meta OAuth!");
+      setShowInstagramPanel(true);
+    } else if (igOauth === "error") {
+      setLocalError(igMessage || "Instagram OAuth failed. Check App ID, Secret, and Redirect URI.");
+      setShowInstagramPanel(true);
+    }
+    params.delete("ig_oauth");
+    params.delete("ig_message");
+    const nextSearch = params.toString();
+    window.history.replaceState(
+      {},
+      "",
+      window.location.pathname + (nextSearch ? `?${nextSearch}` : "")
+    );
   }, []);
 
   useAutoRefreshRequest((source) => {
@@ -204,6 +245,119 @@ export default function ShortsQueuePage() {
     } catch (err) {
       setLocalError(err instanceof Error ? err.message : "Failed to start YouTube OAuth flow");
       setConnectingYoutube(false);
+    }
+  };
+
+  const handleSaveInstagramCredentials = async () => {
+    setLocalError(null);
+    setSavingIgCreds(true);
+    try {
+      const status = await api.saveInstagramCredentials({
+        appId: igAppId.trim(),
+        appSecret: igAppSecret.trim(),
+        configId: igConfigId.trim() || "2255617182006059",
+      });
+      setInstagramStatus(status);
+      setIgAppSecret("");
+      setNotice(
+        `Saved Meta App credentials (${status.appIdMasked ?? "configured"}) with Configuration ID ${status.configId ?? "2255617182006059"}. Click Connect Instagram OAuth next.`
+      );
+    } catch (err) {
+      setLocalError(err instanceof Error ? err.message : "Failed to save Meta App credentials");
+    } finally {
+      setSavingIgCreds(false);
+    }
+  };
+
+  const handleConnectInstagramOauth = async () => {
+    setLocalError(null);
+    setConnectingInstagram(true);
+    try {
+      const res = await api.getInstagramAuthorizeUrl();
+      window.location.href = res.authorizeUrl;
+    } catch (err) {
+      setLocalError(err instanceof Error ? err.message : "Failed to start Instagram OAuth flow");
+      setConnectingInstagram(false);
+    }
+  };
+
+  const handleConnectInstagramToken = async () => {
+    setLocalError(null);
+    setConnectingInstagram(true);
+    try {
+      const status = await api.connectInstagramWithToken({
+        accessToken: igAccessToken.trim(),
+        igUserId: igUserIdInput.trim() || undefined,
+      });
+      setInstagramStatus(status);
+      setIgAccessToken("");
+      setNotice(
+        `Connected Instagram Reels${status.connectedUsername ? ` (@${status.connectedUsername})` : ""}!`
+      );
+    } catch (err) {
+      setLocalError(err instanceof Error ? err.message : "Failed to connect Instagram access token");
+    } finally {
+      setConnectingInstagram(false);
+    }
+  };
+
+  const handleDisconnectInstagram = async () => {
+    setLocalError(null);
+    try {
+      const status = await api.disconnectInstagram();
+      setInstagramStatus(status);
+      setNotice("Disconnected Instagram Reels account.");
+    } catch (err) {
+      setLocalError(err instanceof Error ? err.message : "Failed to disconnect Instagram");
+    }
+  };
+
+  const handlePostToInstagram = async (
+    item: QueuedShortResponse,
+    mode: "file" | "autocut"
+  ) => {
+    setLocalError(null);
+    if (mode === "file" && !postFile) {
+      setLocalError("Choose your rendered MP4/MOV clip first to upload to Instagram Reels.");
+      return;
+    }
+    setPostingInstagramId(item.id);
+    setNotice(null);
+    setPostProgress(
+      mode === "file"
+        ? { mode: "file", phase: "uploading", percent: 0 }
+        : { mode: "autocut", phase: "publishing", percent: null }
+    );
+    try {
+      const updated = await api.postQueuedShortToInstagram(item.id, {
+        videoFile: mode === "file" ? postFile : null,
+        useAutoCut: mode === "autocut",
+        onUploadProgress:
+          mode === "file"
+            ? (loaded, total) => {
+                const percent = total > 0 ? Math.min(100, Math.round((loaded / total) * 100)) : 0;
+                setPostProgress(
+                  percent >= 100
+                    ? { mode: "file", phase: "publishing", percent: null }
+                    : { mode: "file", phase: "uploading", percent }
+                );
+              }
+            : undefined,
+      });
+      setQueuedShorts((prev) => prev.map((s) => (s.id === item.id ? updated : s)));
+      setPreviewShort((cur) => (cur?.id === item.id ? updated : cur));
+      setPostDrawerId(null);
+      setPostFile(null);
+      setNotice(
+        updated.publishedInstagramUrl
+          ? `Published Reel live to Instagram: ${updated.publishedInstagramUrl}`
+          : `Published "${updated.shortTitle}" to Instagram Reels!`
+      );
+    } catch (err) {
+      setLocalError(err instanceof Error ? err.message : "Failed to publish Short to Instagram Reels");
+    } finally {
+      setPostingInstagramId(null);
+      setPostProgress(null);
     }
   };
 
@@ -600,6 +754,20 @@ export default function ShortsQueuePage() {
                 Setup YouTube OAuth
               </Link>
             )}
+            <button
+              type="button"
+              onClick={() => setShowInstagramPanel((prev) => !prev)}
+              className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
+                instagramStatus?.connected
+                  ? "border-fuchsia-500/40 bg-fuchsia-500/15 text-fuchsia-300"
+                  : "border-fuchsia-500/45 bg-fuchsia-500/10 text-fuchsia-200 hover:bg-fuchsia-500/20"
+              }`}
+            >
+              <Instagram className="h-3.5 w-3.5" />
+              {instagramStatus?.connected
+                ? `Reels Ready${instagramStatus.connectedUsername ? ` (@${instagramStatus.connectedUsername})` : ""}`
+                : "Connect Instagram Reels"}
+            </button>
           </div>
         ) : undefined
       }
@@ -639,6 +807,147 @@ export default function ShortsQueuePage() {
               </div>
             )}
           </div>
+        )}
+
+        {showInstagramPanel && (
+          <section className="rounded-2xl border border-fuchsia-500/35 bg-studio-surface p-5 space-y-4">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <h2 className="text-sm font-bold text-studio-ink inline-flex items-center gap-2">
+                  <Instagram className="h-4 w-4 text-fuchsia-400" />
+                  Instagram Reels Publishing Setup (Meta Login for Business)
+                </h2>
+                <p className="text-xs text-studio-muted mt-0.5">
+                  Configuration ID <span className="font-mono text-studio-ink">{instagramStatus?.configId || igConfigId}</span> is pre-loaded. Save your Meta App ID &amp; Secret (AES-256-GCM encrypted) to connect via Facebook Login for Business, or connect with an existing Graph API token.
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                {instagramStatus?.connected && (
+                  <button
+                    type="button"
+                    onClick={() => void handleDisconnectInstagram()}
+                    className="rounded-lg border border-studio-rose/40 bg-studio-rose/10 px-2.5 py-1 text-[11px] font-semibold text-studio-rose hover:bg-studio-rose/20"
+                  >
+                    Disconnect Instagram
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setShowInstagramPanel(false)}
+                  className="rounded-lg border border-studio-border p-1 text-studio-muted hover:text-studio-ink"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+            </div>
+
+            {instagramStatus?.connected && (
+              <div className="rounded-xl border border-studio-emerald/40 bg-studio-emerald/10 px-3.5 py-2.5 text-xs text-studio-emerald flex flex-wrap items-center justify-between gap-2">
+                <span className="font-semibold">
+                  Connected: {instagramStatus.connectedUsername ? `@${instagramStatus.connectedUsername}` : "Instagram Business Account"}
+                  {instagramStatus.igUserId ? ` (IG ID: ${instagramStatus.igUserId})` : ""}
+                </span>
+                <span className="text-[11px] text-studio-muted">
+                  Ready for direct 9:16 MP4 Reels upload via Post Options
+                </span>
+              </div>
+            )}
+
+            <div className="rounded-xl border border-studio-border bg-studio-bg px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+              <div>
+                <span className="text-studio-muted">Meta Valid OAuth Redirect URI: </span>
+                <code className="font-mono text-studio-ink">
+                  {instagramStatus?.redirectUri || "http://localhost:8080/api/instagram/oauth/callback"}
+                </code>
+              </div>
+              <CopyButton
+                text={instagramStatus?.redirectUri || "http://localhost:8080/api/instagram/oauth/callback"}
+                label="Copy Redirect URI"
+              />
+            </div>
+
+            <div className="grid gap-4 lg:grid-cols-2">
+              <div className="rounded-xl border border-studio-border bg-studio-bg p-3.5 space-y-2.5">
+                <p className="text-xs font-semibold text-studio-ink">
+                  Option 1: Meta App Credentials + Business OAuth (Recommended)
+                </p>
+                <div className="grid gap-2 sm:grid-cols-2">
+                  <input
+                    type="text"
+                    placeholder={instagramStatus?.appIdMasked ? `Saved (${instagramStatus.appIdMasked})` : "Meta App ID"}
+                    value={igAppId}
+                    onChange={(e) => setIgAppId(e.target.value)}
+                    className="rounded-lg border border-studio-border bg-studio-surface px-3 py-1.5 text-xs text-studio-ink focus:border-fuchsia-400 focus:outline-none"
+                  />
+                  <input
+                    type="password"
+                    placeholder="Meta App Secret"
+                    value={igAppSecret}
+                    onChange={(e) => setIgAppSecret(e.target.value)}
+                    className="rounded-lg border border-studio-border bg-studio-surface px-3 py-1.5 text-xs text-studio-ink focus:border-fuchsia-400 focus:outline-none"
+                  />
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    type="text"
+                    placeholder="Configuration ID"
+                    value={igConfigId}
+                    onChange={(e) => setIgConfigId(e.target.value)}
+                    className="flex-1 min-w-[180px] rounded-lg border border-studio-border bg-studio-surface px-3 py-1.5 font-mono text-xs text-studio-ink focus:border-fuchsia-400 focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    disabled={savingIgCreds || !igAppId.trim() || !igAppSecret.trim()}
+                    onClick={() => void handleSaveInstagramCredentials()}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-studio-border bg-studio-surface px-3 py-1.5 text-xs font-semibold text-studio-ink hover:border-fuchsia-400 disabled:opacity-50"
+                  >
+                    {savingIgCreds ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
+                    Save App Credentials
+                  </button>
+                  <button
+                    type="button"
+                    disabled={connectingInstagram || !instagramStatus?.oauthConfigured}
+                    onClick={() => void handleConnectInstagramOauth()}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-fuchsia-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-fuchsia-500 disabled:opacity-50"
+                  >
+                    {connectingInstagram ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Link2 className="h-3.5 w-3.5" />}
+                    Connect Instagram OAuth
+                  </button>
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-studio-border bg-studio-bg p-3.5 space-y-2.5">
+                <p className="text-xs font-semibold text-studio-ink">
+                  Option 2: Direct Meta Graph Token (Fast Test / System User)
+                </p>
+                <div className="grid gap-2 sm:grid-cols-2">
+                  <input
+                    type="password"
+                    placeholder="Instagram / Meta Graph Access Token"
+                    value={igAccessToken}
+                    onChange={(e) => setIgAccessToken(e.target.value)}
+                    className="rounded-lg border border-studio-border bg-studio-surface px-3 py-1.5 text-xs text-studio-ink focus:border-fuchsia-400 focus:outline-none"
+                  />
+                  <input
+                    type="text"
+                    placeholder="Optional IG Business User ID"
+                    value={igUserIdInput}
+                    onChange={(e) => setIgUserIdInput(e.target.value)}
+                    className="rounded-lg border border-studio-border bg-studio-surface px-3 py-1.5 font-mono text-xs text-studio-ink focus:border-fuchsia-400 focus:outline-none"
+                  />
+                </div>
+                <button
+                  type="button"
+                  disabled={connectingInstagram || !igAccessToken.trim()}
+                  onClick={() => void handleConnectInstagramToken()}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-fuchsia-500/45 bg-fuchsia-500/15 px-3 py-1.5 text-xs font-semibold text-fuchsia-200 hover:bg-fuchsia-500/25 disabled:opacity-50"
+                >
+                  {connectingInstagram ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Instagram className="h-3.5 w-3.5" />}
+                  Verify &amp; Connect Token
+                </button>
+              </div>
+            </div>
+          </section>
         )}
 
         {postProgress && (
@@ -992,17 +1301,28 @@ export default function ShortsQueuePage() {
                                   Live Short
                                 </a>
                               )}
-                              {!isShortPublishedToYoutube(item) && (
+                              {item.publishedInstagramUrl && (
+                                <a
+                                  href={item.publishedInstagramUrl}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="inline-flex items-center gap-1 rounded-lg border border-fuchsia-500/45 bg-fuchsia-500/15 px-2.5 py-1 text-[11px] font-semibold text-fuchsia-300 hover:bg-fuchsia-500/25"
+                                >
+                                  <Instagram className="h-3 w-3" />
+                                  Live Reel
+                                </a>
+                              )}
+                              {(!isShortPublishedToYoutube(item) || !item.publishedInstagramUrl) && (
                                 <button
                                   type="button"
-                                  disabled={busy || postingId === item.id}
+                                  disabled={busy || postingId === item.id || postingInstagramId === item.id}
                                   onClick={() => {
                                     setPostFile(null);
                                     setPostDrawerId((cur) => (cur === item.id ? null : item.id));
                                   }}
                                   className="inline-flex items-center gap-1 rounded-lg bg-studio-emerald px-2.5 py-1 text-[11px] font-semibold text-studio-accent-ink hover:opacity-90 disabled:opacity-50"
                                 >
-                                  {postingId === item.id ? (
+                                  {postingId === item.id || postingInstagramId === item.id ? (
                                     <Loader2 className="h-3 w-3 animate-spin" />
                                   ) : (
                                     <Send className="h-3 w-3" />
@@ -1085,14 +1405,43 @@ export default function ShortsQueuePage() {
                                   Preview Short First
                                 </button>
                                 {item.cutClipReady && (
+                                  <>
+                                    {!isShortPublishedToYoutube(item) && (
+                                      <button
+                                        type="button"
+                                        disabled={postingId === item.id || !youtubeStatus?.connected}
+                                        onClick={() => void handlePostNow(item, "autocut")}
+                                        className="inline-flex items-center gap-1.5 rounded-lg bg-studio-emerald px-3 py-1.5 text-[11px] font-semibold text-studio-accent-ink hover:opacity-90 disabled:opacity-50"
+                                      >
+                                        <Upload className="h-3 w-3" />
+                                        Publish Auto-Cut 9:16 MP4 to YouTube
+                                      </button>
+                                    )}
+                                    {!item.publishedInstagramUrl && (
+                                      <button
+                                        type="button"
+                                        disabled={postingInstagramId === item.id || !instagramStatus?.connected}
+                                        onClick={() => void handlePostToInstagram(item, "autocut")}
+                                        className="inline-flex items-center gap-1.5 rounded-lg bg-fuchsia-600 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-fuchsia-500 disabled:opacity-50"
+                                      >
+                                        {postingInstagramId === item.id ? (
+                                          <Loader2 className="h-3 w-3 animate-spin" />
+                                        ) : (
+                                          <Instagram className="h-3 w-3" />
+                                        )}
+                                        Publish Auto-Cut MP4 to Instagram Reels
+                                      </button>
+                                    )}
+                                  </>
+                                )}
+                                {!instagramStatus?.connected && (
                                   <button
                                     type="button"
-                                    disabled={postingId === item.id || !youtubeStatus?.connected}
-                                    onClick={() => void handlePostNow(item, "autocut")}
-                                    className="inline-flex items-center gap-1.5 rounded-lg bg-studio-emerald px-3 py-1.5 text-[11px] font-semibold text-studio-accent-ink hover:opacity-90 disabled:opacity-50"
+                                    onClick={() => setShowInstagramPanel(true)}
+                                    className="inline-flex items-center gap-1 rounded-lg border border-fuchsia-500/45 bg-fuchsia-500/15 px-2.5 py-1.5 text-[11px] font-semibold text-fuchsia-200 hover:bg-fuchsia-500/25"
                                   >
-                                    <Upload className="h-3 w-3" />
-                                    Publish Auto-Cut 9:16 MP4 to YouTube
+                                    <Instagram className="h-3 w-3" />
+                                    Setup Instagram Reels
                                   </button>
                                 )}
                                 <button
@@ -1141,6 +1490,19 @@ export default function ShortsQueuePage() {
                                       <Upload className="h-3 w-3" />
                                     )}
                                     Upload &amp; Publish to YouTube
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={!postFile || postingInstagramId === item.id || !instagramStatus?.connected}
+                                    onClick={() => void handlePostToInstagram(item, "file")}
+                                    className="inline-flex items-center gap-1.5 rounded-lg bg-fuchsia-600 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-fuchsia-500 disabled:opacity-50"
+                                  >
+                                    {postingInstagramId === item.id ? (
+                                      <Loader2 className="h-3 w-3 animate-spin" />
+                                    ) : (
+                                      <Instagram className="h-3 w-3" />
+                                    )}
+                                    Upload &amp; Publish to Instagram Reels
                                   </button>
                                 </div>
                               </div>
@@ -1635,6 +1997,38 @@ export default function ShortsQueuePage() {
                             >
                               <Upload className="h-3.5 w-3.5" />
                               Upload Selected File
+                            </button>
+                          )}
+                        </>
+                      )}
+                      {!previewShort.publishedInstagramUrl && (
+                        <>
+                          {previewShort.cutClipReady && (
+                            <button
+                              type="button"
+                              disabled={postingInstagramId === previewShort.id || !instagramStatus?.connected}
+                              onClick={async () => {
+                                await handlePostToInstagram(previewShort, "autocut");
+                                setPreviewShort(null);
+                              }}
+                              className="inline-flex items-center gap-1.5 rounded-lg bg-fuchsia-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-fuchsia-500 disabled:opacity-50"
+                            >
+                              <Instagram className="h-3.5 w-3.5" />
+                              Post Auto-Cut to Instagram Reels
+                            </button>
+                          )}
+                          {postFile && (
+                            <button
+                              type="button"
+                              disabled={postingInstagramId === previewShort.id || !instagramStatus?.connected}
+                              onClick={async () => {
+                                await handlePostToInstagram(previewShort, "file");
+                                setPreviewShort(null);
+                              }}
+                              className="inline-flex items-center gap-1.5 rounded-lg bg-fuchsia-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-fuchsia-500 disabled:opacity-50"
+                            >
+                              <Instagram className="h-3.5 w-3.5" />
+                              Upload File to Instagram Reels
                             </button>
                           )}
                         </>

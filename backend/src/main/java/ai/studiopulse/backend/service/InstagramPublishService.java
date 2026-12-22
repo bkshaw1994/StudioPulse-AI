@@ -1,0 +1,717 @@
+package ai.studiopulse.backend.service;
+
+import ai.studiopulse.backend.config.AppProperties;
+import ai.studiopulse.backend.dto.InstagramPublishDtos.ConnectInstagramTokenRequest;
+import ai.studiopulse.backend.dto.InstagramPublishDtos.InstagramConnectionStatusResponse;
+import ai.studiopulse.backend.dto.InstagramPublishDtos.InstagramOauthUrlResponse;
+import ai.studiopulse.backend.dto.InstagramPublishDtos.SaveInstagramOauthCredentialsRequest;
+import ai.studiopulse.backend.dto.InstagramPublishDtos.UploadedInstagramReelResult;
+import ai.studiopulse.backend.entity.User;
+import ai.studiopulse.backend.exception.AiServiceException;
+import ai.studiopulse.backend.exception.BadRequestException;
+import ai.studiopulse.backend.exception.ResourceNotFoundException;
+import ai.studiopulse.backend.repository.UserRepository;
+import ai.studiopulse.backend.service.ApiKeyEncryptionService.EncryptedPayload;
+import ai.studiopulse.backend.service.YoutubePublishService.HttpTransport;
+import ai.studiopulse.backend.service.YoutubePublishService.TransportResponse;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.net.URI;
+import java.net.URLEncoder;
+import java.net.http.HttpRequest;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.IntConsumer;
+
+@Slf4j
+@Service
+public class InstagramPublishService {
+
+    public static final String DEFAULT_META_CONFIG_ID = "2255617182006059";
+    private static final String META_DIALOG_ENDPOINT = "https://www.facebook.com/v22.0/dialog/oauth";
+    private static final String META_GRAPH_BASE = "https://graph.facebook.com/v22.0";
+    private static final String META_RUPLOAD_BASE = "https://rupload.facebook.com/ig-api-upload/v22.0";
+    private static final String IG_GRAPH_ME_ENDPOINT = "https://graph.instagram.com/v22.0/me";
+    private static final String OAUTH_STATE_PREFIX = "studiopulse:ig:oauth:state:";
+    private static final Duration STATE_TTL = Duration.ofMinutes(10);
+    private static final int MAX_STATUS_POLLS = 24;
+    private static final long POLL_INTERVAL_MS = 2_500L;
+
+    private final UserRepository userRepository;
+    private final ApiKeyEncryptionService encryptionService;
+    private final AppProperties appProperties;
+    private final ObjectMapper objectMapper;
+    private final StringRedisTemplate redisTemplate;
+    private final HttpTransport httpTransport;
+    private final SleepStrategy sleepStrategy;
+    private final Map<String, LocalStateEntry> localStateFallback = new ConcurrentHashMap<>();
+
+    @Autowired(required = false)
+    private SupabaseSyncService supabaseSyncService;
+
+    public interface SleepStrategy {
+        void sleepMillis(long millis) throws InterruptedException;
+    }
+
+    record StoredInstagramOauth(
+        String appId,
+        String appSecret,
+        String configId,
+        String accessToken,
+        Instant expiresAt,
+        String igUserId,
+        String username
+    ) {}
+
+    private record AppCredentialsPair(String appId, String appSecret, String configId) {}
+    private record LocalStateEntry(UUID userId, Instant expiresAt) {}
+    private record InstagramAccountIdentity(String igUserId, String username) {}
+
+    @Autowired
+    public InstagramPublishService(
+        UserRepository userRepository,
+        ApiKeyEncryptionService encryptionService,
+        AppProperties appProperties,
+        ObjectMapper objectMapper,
+        StringRedisTemplate redisTemplate
+    ) {
+        this(
+            userRepository,
+            encryptionService,
+            appProperties,
+            objectMapper,
+            redisTemplate,
+            new YoutubePublishService.JavaHttpTransport(),
+            Thread::sleep
+        );
+    }
+
+    InstagramPublishService(
+        UserRepository userRepository,
+        ApiKeyEncryptionService encryptionService,
+        AppProperties appProperties,
+        ObjectMapper objectMapper,
+        StringRedisTemplate redisTemplate,
+        HttpTransport httpTransport,
+        SleepStrategy sleepStrategy
+    ) {
+        this.userRepository = userRepository;
+        this.encryptionService = encryptionService;
+        this.appProperties = appProperties;
+        this.objectMapper = objectMapper;
+        this.redisTemplate = redisTemplate;
+        this.httpTransport = httpTransport;
+        this.sleepStrategy = sleepStrategy;
+    }
+
+    @Transactional(readOnly = true)
+    public InstagramConnectionStatusResponse getStatus(UUID userId) {
+        User user = findUser(userId);
+        StoredInstagramOauth stored = decryptOauth(user);
+        boolean hasCustomApp = stored != null && hasText(stored.appId()) && hasText(stored.appSecret());
+        boolean serverDefault = hasServerAppCredentials();
+        boolean oauthConfigured = hasCustomApp || serverDefault;
+        boolean connected = stored != null && hasText(stored.accessToken()) && hasText(stored.igUserId());
+        String effectiveAppId = hasCustomApp
+            ? stored.appId()
+            : (serverDefault ? appProperties.getInstagramOauth().getAppId().trim() : null);
+        String effectiveConfigId = stored != null && hasText(stored.configId())
+            ? stored.configId()
+            : resolveDefaultConfigId();
+        String username = hasText(user.getInstagramAccountUsername())
+            ? user.getInstagramAccountUsername()
+            : (stored != null ? stored.username() : null);
+
+        return new InstagramConnectionStatusResponse(
+            connected,
+            oauthConfigured,
+            serverDefault,
+            hasText(effectiveAppId) ? maskId(effectiveAppId) : null,
+            effectiveConfigId,
+            username,
+            stored != null ? stored.igUserId() : null,
+            getRedirectUri()
+        );
+    }
+
+    @Transactional
+    public InstagramConnectionStatusResponse saveOauthCredentials(
+        UUID userId,
+        SaveInstagramOauthCredentialsRequest request
+    ) {
+        User user = findUser(userId);
+        StoredInstagramOauth existing = decryptOauth(user);
+        String trimmedConfig = hasText(request.configId())
+            ? request.configId().trim()
+            : (existing != null && hasText(existing.configId()) ? existing.configId() : resolveDefaultConfigId());
+
+        StoredInstagramOauth updated = new StoredInstagramOauth(
+            request.appId().trim(),
+            request.appSecret().trim(),
+            trimmedConfig,
+            existing != null ? existing.accessToken() : null,
+            existing != null ? existing.expiresAt() : null,
+            existing != null ? existing.igUserId() : null,
+            existing != null ? existing.username() : null
+        );
+        saveEncryptedOauth(user, updated);
+        saveAndSyncUser(user);
+        return getStatus(userId);
+    }
+
+    public InstagramOauthUrlResponse createAuthorizeUrl(UUID userId) {
+        User user = findUser(userId);
+        StoredInstagramOauth existing = decryptOauth(user);
+        AppCredentialsPair creds = resolveAppCredentials(existing);
+        String state = UUID.randomUUID().toString();
+        storeOauthState(state, userId);
+
+        String url = META_DIALOG_ENDPOINT
+            + "?client_id=" + urlEncode(creds.appId())
+            + "&redirect_uri=" + urlEncode(getRedirectUri())
+            + "&config_id=" + urlEncode(creds.configId())
+            + "&response_type=code"
+            + "&state=" + urlEncode(state);
+        return new InstagramOauthUrlResponse(url);
+    }
+
+    @Transactional
+    public String handleOauthCallback(String code, String state, String error) {
+        String frontendBase = getFrontendBaseUrl();
+        if (hasText(error)) {
+            return frontendBase + "/shorts-queue?ig_oauth=error&ig_message=" + urlEncode(error);
+        }
+        if (!hasText(code) || !hasText(state)) {
+            return frontendBase + "/shorts-queue?ig_oauth=error&ig_message="
+                + urlEncode("Missing authorization code or state parameter.");
+        }
+
+        UUID userId = consumeOauthState(state);
+        if (userId == null) {
+            return frontendBase + "/shorts-queue?ig_oauth=error&ig_message="
+                + urlEncode("OAuth state expired or invalid. Start Instagram Connect again.");
+        }
+
+        try {
+            User user = findUser(userId);
+            StoredInstagramOauth existing = decryptOauth(user);
+            AppCredentialsPair creds = resolveAppCredentials(existing);
+
+            String tokenUrl = META_GRAPH_BASE + "/oauth/access_token"
+                + "?client_id=" + urlEncode(creds.appId())
+                + "&redirect_uri=" + urlEncode(getRedirectUri())
+                + "&client_secret=" + urlEncode(creds.appSecret())
+                + "&code=" + urlEncode(code);
+
+            TransportResponse tokenRes = httpTransport.execute(
+                HttpRequest.newBuilder().uri(URI.create(tokenUrl)).timeout(Duration.ofSeconds(12)).GET().build()
+            );
+            if (tokenRes.statusCode() < 200 || tokenRes.statusCode() >= 300) {
+                return frontendBase + "/shorts-queue?ig_oauth=error&ig_message="
+                    + urlEncode(extractMetaError(tokenRes.body()));
+            }
+
+            JsonNode tokenJson = parseJson(tokenRes.body(), "Meta OAuth token response");
+            String shortLivedToken = tokenJson.path("access_token").asText("");
+            long expiresIn = tokenJson.path("expires_in").asLong(3600L);
+            if (!hasText(shortLivedToken)) {
+                return frontendBase + "/shorts-queue?ig_oauth=error&ig_message="
+                    + urlEncode("Meta OAuth did not return an access token.");
+            }
+
+            String effectiveToken = shortLivedToken;
+            long effectiveExpiresIn = expiresIn;
+            String exchangeUrl = META_GRAPH_BASE + "/oauth/access_token"
+                + "?grant_type=fb_exchange_token"
+                + "&client_id=" + urlEncode(creds.appId())
+                + "&client_secret=" + urlEncode(creds.appSecret())
+                + "&fb_exchange_token=" + urlEncode(shortLivedToken);
+            TransportResponse longRes = httpTransport.execute(
+                HttpRequest.newBuilder().uri(URI.create(exchangeUrl)).timeout(Duration.ofSeconds(12)).GET().build()
+            );
+            if (longRes.statusCode() >= 200 && longRes.statusCode() < 300) {
+                JsonNode longJson = parseJson(longRes.body(), "Meta long-lived token exchange");
+                if (hasText(longJson.path("access_token").asText(""))) {
+                    effectiveToken = longJson.path("access_token").asText("");
+                    effectiveExpiresIn = longJson.path("expires_in").asLong(5_184_000L);
+                }
+            }
+
+            InstagramAccountIdentity identity = resolveInstagramBusinessAccount(effectiveToken);
+            StoredInstagramOauth updated = new StoredInstagramOauth(
+                creds.appId(),
+                creds.appSecret(),
+                creds.configId(),
+                effectiveToken,
+                Instant.now().plusSeconds(Math.max(300L, effectiveExpiresIn)),
+                identity.igUserId(),
+                identity.username()
+            );
+            saveEncryptedOauth(user, updated);
+            user.setInstagramAccountUsername(identity.username());
+            saveAndSyncUser(user);
+
+            return frontendBase + "/shorts-queue?ig_oauth=connected";
+        } catch (Exception ex) {
+            String message = ex.getMessage() != null ? ex.getMessage() : "Meta Instagram connection failed";
+            return frontendBase + "/shorts-queue?ig_oauth=error&ig_message=" + urlEncode(message);
+        }
+    }
+
+    @Transactional
+    public InstagramConnectionStatusResponse connectWithToken(
+        UUID userId,
+        ConnectInstagramTokenRequest request
+    ) {
+        User user = findUser(userId);
+        StoredInstagramOauth existing = decryptOauth(user);
+        String token = request.accessToken().trim();
+        InstagramAccountIdentity identity = hasText(request.igUserId())
+            ? new InstagramAccountIdentity(
+                request.igUserId().trim(),
+                hasText(request.username()) ? request.username().trim() : "instagram_creator"
+            )
+            : resolveInstagramBusinessAccount(token);
+
+        StoredInstagramOauth updated = new StoredInstagramOauth(
+            existing != null ? existing.appId() : null,
+            existing != null ? existing.appSecret() : null,
+            existing != null && hasText(existing.configId()) ? existing.configId() : resolveDefaultConfigId(),
+            token,
+            Instant.now().plusSeconds(5_184_000L),
+            identity.igUserId(),
+            identity.username()
+        );
+        saveEncryptedOauth(user, updated);
+        user.setInstagramAccountUsername(identity.username());
+        saveAndSyncUser(user);
+        return getStatus(userId);
+    }
+
+    @Transactional
+    public InstagramConnectionStatusResponse disconnect(UUID userId) {
+        User user = findUser(userId);
+        user.setEncryptedInstagramOauth(null);
+        user.setInstagramOauthIv(null);
+        user.setInstagramAccountUsername(null);
+        saveAndSyncUser(user);
+        return getStatus(userId);
+    }
+
+    @Transactional
+    public UploadedInstagramReelResult uploadReelVideo(
+        UUID userId,
+        String caption,
+        byte[] videoBytes,
+        String mimeType,
+        IntConsumer progressListener
+    ) {
+        if (videoBytes == null || videoBytes.length == 0) {
+            throw new BadRequestException("Reel video file is empty");
+        }
+        User user = findUser(userId);
+        StoredInstagramOauth oauth = decryptOauth(user);
+        if (oauth == null || !hasText(oauth.accessToken()) || !hasText(oauth.igUserId())) {
+            throw new BadRequestException(
+                "Instagram account is not connected yet. Connect Instagram in Shorts Queue first."
+            );
+        }
+        if (oauth.expiresAt() != null && oauth.expiresAt().isBefore(Instant.now())) {
+            throw new BadRequestException(
+                "Instagram access token has expired. Click Connect Instagram again to refresh access."
+            );
+        }
+
+        if (progressListener != null) progressListener.accept(10);
+
+        String trimmedCaption = caption != null ? caption.trim() : "";
+        if (trimmedCaption.length() > 2200) {
+            trimmedCaption = trimmedCaption.substring(0, 2200);
+        }
+
+        String initBody = writeJson(Map.of(
+            "media_type", "REELS",
+            "upload_type", "resumable",
+            "caption", trimmedCaption
+        ));
+        HttpRequest initReq = HttpRequest.newBuilder()
+            .uri(URI.create(META_GRAPH_BASE + "/" + urlEncode(oauth.igUserId()) + "/media"))
+            .header("Authorization", "Bearer " + oauth.accessToken())
+            .header("Content-Type", "application/json")
+            .timeout(Duration.ofSeconds(15))
+            .POST(HttpRequest.BodyPublishers.ofString(initBody))
+            .build();
+        TransportResponse initRes = httpTransport.execute(initReq);
+        if (initRes.statusCode() < 200 || initRes.statusCode() >= 300) {
+            throw new AiServiceException(
+                HttpStatus.BAD_GATEWAY,
+                "Instagram Container Creation Failed",
+                "Meta rejected Reel upload initialization: " + extractMetaError(initRes.body())
+            );
+        }
+        JsonNode initJson = parseJson(initRes.body(), "Instagram Reels container initialization");
+        String containerId = initJson.path("id").asText("");
+        if (!hasText(containerId)) {
+            throw new AiServiceException(
+                HttpStatus.BAD_GATEWAY,
+                "Instagram Container Creation Failed",
+                "Meta did not return a Reel media container ID."
+            );
+        }
+        String uploadUri = initJson.path("uri").asText("");
+        if (!hasText(uploadUri)) {
+            uploadUri = META_RUPLOAD_BASE + "/" + urlEncode(containerId);
+        }
+
+        if (progressListener != null) progressListener.accept(35);
+
+        HttpRequest binaryReq = HttpRequest.newBuilder()
+            .uri(URI.create(uploadUri))
+            .header("Authorization", "OAuth " + oauth.accessToken())
+            .header("file_offset", "0")
+            .header("file_size", String.valueOf(videoBytes.length))
+            .header("Content-Type", hasText(mimeType) ? mimeType : "application/octet-stream")
+            .timeout(Duration.ofMinutes(3))
+            .POST(HttpRequest.BodyPublishers.ofByteArray(videoBytes))
+            .build();
+        TransportResponse binaryRes = httpTransport.execute(binaryReq);
+        if (binaryRes.statusCode() < 200 || binaryRes.statusCode() >= 300) {
+            throw new AiServiceException(
+                HttpStatus.BAD_GATEWAY,
+                "Instagram Video Upload Failed",
+                "Meta rejected video binary upload: " + extractMetaError(binaryRes.body())
+            );
+        }
+
+        if (progressListener != null) progressListener.accept(65);
+        waitForContainerFinished(containerId, oauth.accessToken(), progressListener);
+
+        if (progressListener != null) progressListener.accept(90);
+        String publishBody = writeJson(Map.of("creation_id", containerId));
+        HttpRequest publishReq = HttpRequest.newBuilder()
+            .uri(URI.create(META_GRAPH_BASE + "/" + urlEncode(oauth.igUserId()) + "/media_publish"))
+            .header("Authorization", "Bearer " + oauth.accessToken())
+            .header("Content-Type", "application/json")
+            .timeout(Duration.ofSeconds(20))
+            .POST(HttpRequest.BodyPublishers.ofString(publishBody))
+            .build();
+        TransportResponse publishRes = httpTransport.execute(publishReq);
+        if (publishRes.statusCode() < 200 || publishRes.statusCode() >= 300) {
+            throw new AiServiceException(
+                HttpStatus.BAD_GATEWAY,
+                "Instagram Publish Failed",
+                "Meta could not publish the Reel container: " + extractMetaError(publishRes.body())
+            );
+        }
+        String mediaId = parseJson(publishRes.body(), "Instagram Reels publish").path("id").asText("");
+        if (!hasText(mediaId)) {
+            throw new AiServiceException(
+                HttpStatus.BAD_GATEWAY,
+                "Instagram Publish Incomplete",
+                "Meta did not return a published media ID."
+            );
+        }
+
+        String permalink = fetchMediaPermalink(mediaId, oauth.accessToken(), oauth.username());
+        if (progressListener != null) progressListener.accept(100);
+        return new UploadedInstagramReelResult(mediaId, permalink);
+    }
+
+    private void waitForContainerFinished(
+        String containerId,
+        String accessToken,
+        IntConsumer progressListener
+    ) {
+        for (int attempt = 0; attempt < MAX_STATUS_POLLS; attempt++) {
+            HttpRequest statusReq = HttpRequest.newBuilder()
+                .uri(URI.create(META_GRAPH_BASE + "/" + urlEncode(containerId) + "?fields=status_code,status"))
+                .header("Authorization", "Bearer " + accessToken)
+                .timeout(Duration.ofSeconds(12))
+                .GET()
+                .build();
+            TransportResponse statusRes = httpTransport.execute(statusReq);
+            if (statusRes.statusCode() < 200 || statusRes.statusCode() >= 300) {
+                throw new AiServiceException(
+                    HttpStatus.BAD_GATEWAY,
+                    "Instagram Processing Status Failed",
+                    "Could not check Instagram video processing status: " + extractMetaError(statusRes.body())
+                );
+            }
+            JsonNode json = parseJson(statusRes.body(), "Instagram container status");
+            String statusCode = json.path("status_code").asText("");
+            if ("FINISHED".equalsIgnoreCase(statusCode) || "PUBLISHED".equalsIgnoreCase(statusCode)) {
+                return;
+            }
+            if ("ERROR".equalsIgnoreCase(statusCode) || "EXPIRED".equalsIgnoreCase(statusCode)) {
+                String detail = json.path("status").asText(statusCode);
+                throw new AiServiceException(
+                    HttpStatus.BAD_GATEWAY,
+                    "Instagram Video Processing Failed",
+                    "Meta rejected the Reel during transcoding (" + detail + "). Ensure H.264 MP4 + AAC audio."
+                );
+            }
+            if (progressListener != null) {
+                progressListener.accept(Math.min(85, 65 + (attempt * 2)));
+            }
+            try {
+                sleepStrategy.sleepMillis(POLL_INTERVAL_MS);
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+                throw new AiServiceException(
+                    HttpStatus.GATEWAY_TIMEOUT,
+                    "Instagram Upload Interrupted",
+                    "Interrupted while waiting for Instagram video processing",
+                    ex
+                );
+            }
+        }
+        throw new AiServiceException(
+            HttpStatus.GATEWAY_TIMEOUT,
+            "Instagram Processing Timeout",
+            "Meta is still transcoding the Reel after 60 seconds. Check your Instagram profile shortly."
+        );
+    }
+
+    private String fetchMediaPermalink(String mediaId, String accessToken, String username) {
+        try {
+            HttpRequest req = HttpRequest.newBuilder()
+                .uri(URI.create(META_GRAPH_BASE + "/" + urlEncode(mediaId) + "?fields=permalink"))
+                .header("Authorization", "Bearer " + accessToken)
+                .timeout(Duration.ofSeconds(10))
+                .GET()
+                .build();
+            TransportResponse res = httpTransport.execute(req);
+            if (res.statusCode() >= 200 && res.statusCode() < 300) {
+                String link = parseJson(res.body(), "Instagram media permalink").path("permalink").asText("");
+                if (hasText(link)) {
+                    return link;
+                }
+            }
+        } catch (Exception ex) {
+            log.debug("Could not resolve Instagram permalink directly: {}", ex.getClass().getSimpleName());
+        }
+        return hasText(username)
+            ? "https://www.instagram.com/" + username.replaceFirst("^@", "") + "/reels/"
+            : "https://www.instagram.com/reels/";
+    }
+
+    private InstagramAccountIdentity resolveInstagramBusinessAccount(String accessToken) {
+        HttpRequest pagesReq = HttpRequest.newBuilder()
+            .uri(URI.create(
+                META_GRAPH_BASE + "/me/accounts?fields="
+                    + urlEncode("id,name,instagram_business_account{id,username}")
+            ))
+            .header("Authorization", "Bearer " + accessToken)
+            .timeout(Duration.ofSeconds(12))
+            .GET()
+            .build();
+        TransportResponse pagesRes = httpTransport.execute(pagesReq);
+        if (pagesRes.statusCode() >= 200 && pagesRes.statusCode() < 300) {
+            JsonNode data = parseJson(pagesRes.body(), "Meta Pages lookup").path("data");
+            if (data.isArray()) {
+                for (JsonNode page : data) {
+                    JsonNode ig = page.path("instagram_business_account");
+                    String igId = ig.path("id").asText("");
+                    if (hasText(igId)) {
+                        String username = ig.path("username").asText(page.path("name").asText("instagram_creator"));
+                        return new InstagramAccountIdentity(igId, username);
+                    }
+                }
+            }
+        }
+
+        // Fallback: direct Instagram User token via graph.instagram.com/me
+        HttpRequest igMeReq = HttpRequest.newBuilder()
+            .uri(URI.create(IG_GRAPH_ME_ENDPOINT + "?fields=id,username"))
+            .header("Authorization", "Bearer " + accessToken)
+            .timeout(Duration.ofSeconds(10))
+            .GET()
+            .build();
+        TransportResponse igMeRes = httpTransport.execute(igMeReq);
+        if (igMeRes.statusCode() >= 200 && igMeRes.statusCode() < 300) {
+            JsonNode igMe = parseJson(igMeRes.body(), "Instagram me lookup");
+            String igId = igMe.path("id").asText("");
+            if (hasText(igId)) {
+                return new InstagramAccountIdentity(igId, igMe.path("username").asText("instagram_creator"));
+            }
+        }
+
+        throw new BadRequestException(
+            "No Instagram Professional (Business/Creator) account linked to a Facebook Page was found for this Meta login."
+        );
+    }
+
+    private AppCredentialsPair resolveAppCredentials(StoredInstagramOauth stored) {
+        String configId = stored != null && hasText(stored.configId())
+            ? stored.configId().trim()
+            : resolveDefaultConfigId();
+        if (stored != null && hasText(stored.appId()) && hasText(stored.appSecret())) {
+            return new AppCredentialsPair(stored.appId().trim(), stored.appSecret().trim(), configId);
+        }
+        if (hasServerAppCredentials()) {
+            return new AppCredentialsPair(
+                appProperties.getInstagramOauth().getAppId().trim(),
+                appProperties.getInstagramOauth().getAppSecret().trim(),
+                configId
+            );
+        }
+        throw new BadRequestException(
+            "Meta App ID and App Secret are not configured yet. Enter your Meta App ID & Secret alongside Configuration ID "
+                + configId + " in the Instagram Connect card."
+        );
+    }
+
+    private boolean hasServerAppCredentials() {
+        return appProperties.getInstagramOauth() != null
+            && hasText(appProperties.getInstagramOauth().getAppId())
+            && hasText(appProperties.getInstagramOauth().getAppSecret());
+    }
+
+    private String resolveDefaultConfigId() {
+        if (appProperties.getInstagramOauth() != null && hasText(appProperties.getInstagramOauth().getConfigId())) {
+            return appProperties.getInstagramOauth().getConfigId().trim();
+        }
+        return DEFAULT_META_CONFIG_ID;
+    }
+
+    private String getRedirectUri() {
+        return appProperties.getInstagramOauth() != null && hasText(appProperties.getInstagramOauth().getRedirectUri())
+            ? appProperties.getInstagramOauth().getRedirectUri().trim()
+            : "http://localhost:8080/api/instagram/oauth/callback";
+    }
+
+    private String getFrontendBaseUrl() {
+        String raw = appProperties.getInstagramOauth() != null && hasText(appProperties.getInstagramOauth().getFrontendUrl())
+            ? appProperties.getInstagramOauth().getFrontendUrl().trim()
+            : "http://localhost:3000";
+        return raw.replaceAll("/+$", "");
+    }
+
+    private void storeOauthState(String state, UUID userId) {
+        boolean savedInRedis = false;
+        if (redisTemplate != null) {
+            try {
+                redisTemplate.opsForValue().set(OAUTH_STATE_PREFIX + state, userId.toString(), STATE_TTL);
+                savedInRedis = true;
+            } catch (Exception ex) {
+                log.warn("Redis unavailable for Instagram OAuth state, using local fallback");
+            }
+        }
+        if (!savedInRedis) {
+            localStateFallback.put(state, new LocalStateEntry(userId, Instant.now().plus(STATE_TTL)));
+        }
+    }
+
+    private UUID consumeOauthState(String state) {
+        if (redisTemplate != null) {
+            try {
+                String raw = redisTemplate.opsForValue().getAndDelete(OAUTH_STATE_PREFIX + state);
+                if (hasText(raw)) {
+                    return UUID.fromString(raw);
+                }
+            } catch (Exception ex) {
+                log.warn("Redis lookup failed for Instagram OAuth state, checking local fallback");
+            }
+        }
+        LocalStateEntry entry = localStateFallback.remove(state);
+        if (entry != null && entry.expiresAt().isAfter(Instant.now())) {
+            return entry.userId();
+        }
+        return null;
+    }
+
+    private StoredInstagramOauth decryptOauth(User user) {
+        if (!hasText(user.getEncryptedInstagramOauth()) || !hasText(user.getInstagramOauthIv())) {
+            return null;
+        }
+        String json = encryptionService.decrypt(user.getEncryptedInstagramOauth(), user.getInstagramOauthIv());
+        try {
+            return objectMapper.readValue(json, StoredInstagramOauth.class);
+        } catch (JsonProcessingException ex) {
+            throw new IllegalStateException("Failed to deserialize encrypted Instagram OAuth state", ex);
+        }
+    }
+
+    private void saveEncryptedOauth(User user, StoredInstagramOauth oauth) {
+        EncryptedPayload payload = encryptionService.encrypt(writeJson(oauth));
+        user.setEncryptedInstagramOauth(payload.cipherText());
+        user.setInstagramOauthIv(payload.iv());
+    }
+
+    private User findUser(UUID userId) {
+        return userRepository.findById(userId)
+            .orElseThrow(() -> new ResourceNotFoundException("User account not found"));
+    }
+
+    private User saveAndSyncUser(User user) {
+        User saved = userRepository.save(user);
+        if (supabaseSyncService != null) {
+            supabaseSyncService.syncUser(saved);
+        }
+        return saved;
+    }
+
+    private JsonNode parseJson(String body, String context) {
+        try {
+            return objectMapper.readTree(body);
+        } catch (JsonProcessingException ex) {
+            throw new AiServiceException(
+                HttpStatus.BAD_GATEWAY,
+                "Invalid Upstream JSON",
+                "Failed to parse " + context,
+                ex
+            );
+        }
+    }
+
+    private String writeJson(Object value) {
+        try {
+            return objectMapper.writeValueAsString(value);
+        } catch (JsonProcessingException ex) {
+            throw new IllegalStateException("Failed to serialize Instagram payload", ex);
+        }
+    }
+
+    private String extractMetaError(String body) {
+        if (!hasText(body)) {
+            return "Empty Meta Graph API response";
+        }
+        try {
+            JsonNode err = objectMapper.readTree(body).path("error");
+            if (err.isObject() && hasText(err.path("message").asText(""))) {
+                return err.path("message").asText();
+            }
+        } catch (Exception ignored) {
+            // Fall through
+        }
+        return body.length() > 220 ? body.substring(0, 220) : body;
+    }
+
+    private static String maskId(String appId) {
+        String trimmed = appId.trim();
+        if (trimmed.length() <= 6) {
+            return "..." + trimmed;
+        }
+        return trimmed.substring(0, 4) + "..." + trimmed.substring(trimmed.length() - 4);
+    }
+
+    private static String urlEncode(String val) {
+        return URLEncoder.encode(val != null ? val : "", StandardCharsets.UTF_8);
+    }
+
+    private static boolean hasText(String s) {
+        return s != null && !s.isBlank();
+    }
+}

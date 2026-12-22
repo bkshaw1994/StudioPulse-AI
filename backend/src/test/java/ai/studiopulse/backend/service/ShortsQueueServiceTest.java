@@ -695,5 +695,30 @@ class ShortsQueueServiceTest {
         // Short source video (<90s) scales cleanly without failing
         List<int[]> shortVideoWindows = ShortsQueueService.selectHighlightMixWindows(65, "", List.of());
         assertThat(shortVideoWindows.stream().mapToInt(w -> w[1] - w[0]).sum()).isBetween(15, 65);
+
+        // Instagram Reels publishing path via ShortsQueueService + ShortsQueueController
+        InstagramPublishService igService = Mockito.mock(InstagramPublishService.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(mixSvc, "instagramPublishService", igService);
+        when(igService.uploadReelVideo(
+            any(UUID.class), any(String.class), any(byte[].class), any(String.class), any(IntConsumer.class)
+        )).thenReturn(new ai.studiopulse.backend.dto.InstagramPublishDtos.UploadedInstagramReelResult(
+            "IG_REEL_777",
+            "https://www.instagram.com/reel/IG777/"
+        ));
+        MockMultipartFile igFile = new MockMultipartFile(
+            "videoFile", "reel.mp4", "video/mp4", new byte[] {0, 0, 0, 24, 'f', 't', 'y', 'p', 'm', 'p', '4', '2'}
+        );
+        ShortsQueueController igController = new ShortsQueueController(mixSvc, Mockito.mock(HistoryService.class));
+        CustomUserDetails igPrincipal = new CustomUserDetails(
+            User.builder().id(userId).email("u@studiopulse.ai").passwordHash("x").fullName("U").build()
+        );
+        QueuedShortResponse igPosted =
+            igController.postQueuedShortToInstagramMultipart(fallbackMix.id(), igFile, false, igPrincipal).getBody();
+        assertThat(igPosted).isNotNull();
+        assertThat(igPosted.publishedInstagramMediaId()).isEqualTo("IG_REEL_777");
+        assertThat(igPosted.publishedInstagramUrl()).isEqualTo("https://www.instagram.com/reel/IG777/");
+
+        assertThatThrownBy(() -> igController.postQueuedShortToInstagramAutoCut(fallbackMix.id(), false, igPrincipal))
+            .isInstanceOf(ai.studiopulse.backend.exception.BadRequestException.class);
     }
 }

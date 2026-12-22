@@ -9,6 +9,7 @@ import type {
   GeneratedThumbnailImageResponse,
   GenerationRunResponse,
   HistoryEventResponse,
+  InstagramConnectionStatusResponse,
   LiveYoutubeVideoResponse,
   ModifierType,
   OauthUrlResponse,
@@ -708,6 +709,37 @@ export const api = {
       method: "DELETE",
     }),
 
+  getInstagramStatus: () =>
+    request<InstagramConnectionStatusResponse>("/api/instagram/status", {
+      method: "GET",
+    }),
+
+  saveInstagramCredentials: (payload: { appId: string; appSecret: string; configId?: string }) =>
+    request<InstagramConnectionStatusResponse>("/api/instagram/oauth/credentials", {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    }),
+
+  getInstagramAuthorizeUrl: () =>
+    request<OauthUrlResponse>("/api/instagram/oauth/authorize-url", {
+      method: "POST",
+    }),
+
+  connectInstagramWithToken: (payload: {
+    accessToken: string;
+    igUserId?: string;
+    username?: string;
+  }) =>
+    request<InstagramConnectionStatusResponse>("/api/instagram/oauth/token", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
+  disconnectInstagram: () =>
+    request<InstagramConnectionStatusResponse>("/api/instagram/oauth", {
+      method: "DELETE",
+    }),
+
   getLiveYoutubeVideo: (videoId: string) =>
     request<LiveYoutubeVideoResponse>(`/api/youtube/videos/${encodeURIComponent(videoId)}/live`, {
       method: "GET",
@@ -866,6 +898,29 @@ export const api = {
       form.append("videoFile", options.videoFile);
     }
     const url = `${API_BASE_URL}/api/shorts-queue/${encodeURIComponent(shortId)}/post-now`;
+    const response = options.onUploadProgress
+      ? await postFormWithUploadProgress(url, form, options.onUploadProgress)
+      : await fetchWithAuth(url, { method: "POST", body: form }, true);
+    if (!response.ok) {
+      throw await parseErrorResponse(response);
+    }
+    return (await response.json()) as QueuedShortResponse;
+  },
+
+  postQueuedShortToInstagram: async (
+    shortId: string,
+    options: {
+      videoFile?: File | null;
+      useAutoCut?: boolean;
+      onUploadProgress?: (loaded: number, total: number) => void;
+    } = {}
+  ): Promise<QueuedShortResponse> => {
+    const form = new FormData();
+    form.append("useAutoCut", options.useAutoCut ? "true" : "false");
+    if (options.videoFile) {
+      form.append("videoFile", options.videoFile);
+    }
+    const url = `${API_BASE_URL}/api/shorts-queue/${encodeURIComponent(shortId)}/post-instagram`;
     const response = options.onUploadProgress
       ? await postFormWithUploadProgress(url, form, options.onUploadProgress)
       : await fetchWithAuth(url, { method: "POST", body: form }, true);

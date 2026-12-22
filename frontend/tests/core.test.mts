@@ -356,6 +356,19 @@ test("api client exercises all workspace, AI, thumbnail, YouTube Publish, and SS
     await api.saveYoutubeOauthCredentials({ clientId: "cid", clientSecret: "csec" });
     await api.getYoutubeOauthAuthorizeUrl();
     await api.disconnectYoutubeOauth();
+    await api.getInstagramStatus();
+    await api.saveInstagramCredentials({
+      appId: "1234567890",
+      appSecret: "meta-secret",
+      configId: "2255617182006059",
+    });
+    await api.getInstagramAuthorizeUrl();
+    await api.connectInstagramWithToken({ accessToken: "IGQVJ-token-sample-value", igUserId: "178414" });
+    await api.disconnectInstagram();
+    await api.postQueuedShortToInstagram("short-1", { useAutoCut: true });
+    await api.postQueuedShortToInstagram("short-1", {
+      videoFile: new Blob(["mp4"], { type: "video/mp4" }) as File,
+    });
     await api.getLiveYoutubeVideo("4OB80xxHKO0");
     await api.updateYoutubeVideo("4OB80xxHKO0", { title: "T", description: "D", tags: ["ps5"] });
     await api.uploadYoutubeThumbnail("4OB80xxHKO0", "data:image/png;base64,AA==");

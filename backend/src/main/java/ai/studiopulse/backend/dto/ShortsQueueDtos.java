@@ -131,13 +131,57 @@ public final class ShortsQueueDtos {
         boolean autoCreated,
         String publishedYoutubeVideoId,
         String publishedYoutubeUrl,
+        String publishedInstagramMediaId,
+        String publishedInstagramUrl,
         String cutClipStatus,
         boolean cutClipReady,
         String cutClipUrl,
         String cutClipError,
         Instant createdAt,
         Instant updatedAt
-    ) {}
+    ) {
+        public QueuedShortResponse(
+            UUID id,
+            UUID projectId,
+            String sourceVideoId,
+            String sourceVideoTitle,
+            String sourceVideoUrl,
+            String sourceThumbnailUrl,
+            int sourceDurationSeconds,
+            String cutMode,
+            String clipTimeRange,
+            List<String> clipSegments,
+            int clipDurationSeconds,
+            String shortTitle,
+            String hookLine,
+            String onScreenText,
+            String verticalCropNotes,
+            String shortsCaption,
+            List<String> hashtags,
+            int crispScore,
+            String scriptBeats,
+            String status,
+            Instant scheduledFor,
+            boolean autoCreated,
+            String publishedYoutubeVideoId,
+            String publishedYoutubeUrl,
+            String cutClipStatus,
+            boolean cutClipReady,
+            String cutClipUrl,
+            String cutClipError,
+            Instant createdAt,
+            Instant updatedAt
+        ) {
+            this(
+                id, projectId, sourceVideoId, sourceVideoTitle, sourceVideoUrl, sourceThumbnailUrl,
+                sourceDurationSeconds, cutMode, clipTimeRange, clipSegments, clipDurationSeconds,
+                shortTitle, hookLine, onScreenText, verticalCropNotes, shortsCaption, hashtags,
+                crispScore, scriptBeats, status, scheduledFor, autoCreated,
+                publishedYoutubeVideoId, publishedYoutubeUrl, null, null,
+                cutClipStatus, cutClipReady, cutClipUrl, cutClipError, createdAt, updatedAt
+            );
+        }
+    }
 
     public record PostProgressResponse(String status, int percent) {}
 

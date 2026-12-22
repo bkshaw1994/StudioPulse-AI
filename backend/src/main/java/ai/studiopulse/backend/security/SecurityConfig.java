@@ -76,7 +76,7 @@ public class SecurityConfig {
                         "/api/health",
                         "/api/public/waitlist"
                     ).permitAll()
-                    .requestMatchers(HttpMethod.GET, "/api/youtube/oauth/callback").permitAll()
+                    .requestMatchers(HttpMethod.GET, "/api/youtube/oauth/callback", "/api/instagram/oauth/callback").permitAll()
                     .requestMatchers("/actuator/health", "/actuator/info").permitAll()
                     .requestMatchers("/error").permitAll();
                 if (swaggerEnabled) {

@@ -99,6 +99,9 @@ public class ShortsQueueService {
     @Autowired(required = false)
     private SupabaseSyncService supabaseSyncService;
 
+    @Autowired(required = false)
+    private InstagramPublishService instagramPublishService;
+
     private QueuedShort saveAndSync(QueuedShort entity) {
         QueuedShort saved = queuedShortRepository.save(entity);
         if (supabaseSyncService != null) {
@@ -483,6 +486,40 @@ public class ShortsQueueService {
         return postImmediately(shortId, videoFile, false, privacyStatus, userId);
     }
 
+    private record ClipPayload(byte[] bytes, String mimeType) {}
+
+    private ClipPayload resolveClipPayload(QueuedShort entity, MultipartFile videoFile, boolean useAutoCut) {
+        if (videoFile != null && !videoFile.isEmpty()) {
+            try {
+                byte[] bytes = videoFile.getBytes();
+                UploadSecurityValidator.validateVideoPayload(
+                    bytes,
+                    videoFile.getContentType(),
+                    UploadSecurityValidator.MAX_VIDEO_UPLOAD_BYTES
+                );
+                String mime = hasText(videoFile.getContentType()) ? videoFile.getContentType() : "video/mp4";
+                return new ClipPayload(bytes, mime);
+            } catch (IOException ex) {
+                throw new BadRequestException("Unable to read uploaded video clip: " + ex.getMessage());
+            }
+        }
+        if (useAutoCut) {
+            if (!hasText(entity.getCutClipPath())) {
+                throw new BadRequestException("Auto-cut 9:16 video clip is not ready yet. Click Cut Video Now first.");
+            }
+            Path safeClipPath = resolveClipPath(entity.getCutClipPath());
+            if (!Files.isRegularFile(safeClipPath)) {
+                throw new BadRequestException("Auto-cut 9:16 video clip is not ready yet. Click Cut Video Now first.");
+            }
+            try {
+                return new ClipPayload(Files.readAllBytes(safeClipPath), "video/mp4");
+            } catch (IOException ex) {
+                throw new BadRequestException("Unable to read cut video clip: " + ex.getMessage());
+            }
+        }
+        return new ClipPayload(null, "video/mp4");
+    }
+
     @Transactional
     public QueuedShortResponse postImmediately(
         UUID shortId,
@@ -495,39 +532,8 @@ public class ShortsQueueService {
             .orElseThrow(() -> new ResourceNotFoundException("Queued Short not found"));
         postProgressByShortId.remove(shortId);
 
-        byte[] clipBytes = null;
-        String clipMime = "video/mp4";
-
-        if (videoFile != null && !videoFile.isEmpty()) {
-            try {
-                clipBytes = videoFile.getBytes();
-                UploadSecurityValidator.validateVideoPayload(
-                    clipBytes,
-                    videoFile.getContentType(),
-                    UploadSecurityValidator.MAX_VIDEO_UPLOAD_BYTES
-                );
-                if (hasText(videoFile.getContentType())) {
-                    clipMime = videoFile.getContentType();
-                }
-            } catch (IOException ex) {
-                throw new BadRequestException("Unable to read uploaded video clip: " + ex.getMessage());
-            }
-        } else if (useAutoCut) {
-            if (!hasText(entity.getCutClipPath())) {
-                throw new BadRequestException("Auto-cut 9:16 video clip is not ready yet. Click Cut Video Now first.");
-            }
-            Path safeClipPath = resolveClipPath(entity.getCutClipPath());
-            if (!Files.isRegularFile(safeClipPath)) {
-                throw new BadRequestException("Auto-cut 9:16 video clip is not ready yet. Click Cut Video Now first.");
-            }
-            try {
-                clipBytes = Files.readAllBytes(safeClipPath);
-            } catch (IOException ex) {
-                throw new BadRequestException("Unable to read cut video clip: " + ex.getMessage());
-            }
-        }
-
-        if (clipBytes != null && clipBytes.length > 0) {
+        ClipPayload clipPayload = resolveClipPayload(entity, videoFile, useAutoCut);
+        if (clipPayload.bytes() != null && clipPayload.bytes().length > 0) {
             if (youtubePublishService == null) {
                 throw new BadRequestException("YouTube publish service is unavailable");
             }
@@ -548,8 +554,8 @@ public class ShortsQueueService {
                     publishDescription,
                     hashtags,
                     privacyStatus,
-                    clipBytes,
-                    clipMime,
+                    clipPayload.bytes(),
+                    clipPayload.mimeType(),
                     percent -> updatePostProgress(shortId, "UPLOADING", percent)
                 );
             } catch (RuntimeException ex) {
@@ -565,6 +571,64 @@ public class ShortsQueueService {
         entity.setStatus("POSTED");
         entity.setScheduledFor(Instant.now());
         return toResponse(saveAndSync(entity));
+    }
+
+    @Transactional
+    public QueuedShortResponse postToInstagramReel(
+        UUID shortId,
+        MultipartFile videoFile,
+        boolean useAutoCut,
+        UUID userId
+    ) {
+        QueuedShort entity = queuedShortRepository.findByIdAndUserId(shortId, userId)
+            .orElseThrow(() -> new ResourceNotFoundException("Queued Short not found"));
+        postProgressByShortId.remove(shortId);
+
+        ClipPayload clipPayload = resolveClipPayload(entity, videoFile, useAutoCut);
+        if (clipPayload.bytes() == null || clipPayload.bytes().length == 0) {
+            throw new BadRequestException(
+                "Attach an .mp4 video file or generate the 9:16 cut clip first before posting to Instagram Reels."
+            );
+        }
+        if (instagramPublishService == null) {
+            throw new BadRequestException("Instagram publish service is unavailable");
+        }
+
+        String sourceUrl = resolveSourceVideoUrl(entity.getSourceVideoUrl(), entity.getSourceVideoId());
+        String baseCaption = ensureShortsCaption(entity.getShortsCaption(), entity.getShortTitle(), sourceUrl);
+        String tagsSuffix = hasText(entity.getHashtagsCsv())
+            ? Arrays.stream(entity.getHashtagsCsv().split(","))
+                .map(String::trim)
+                .filter(s -> !s.isBlank())
+                .map(tag -> tag.startsWith("#") ? tag : "#" + tag)
+                .distinct()
+                .reduce((a, b) -> a + " " + b)
+                .orElse("")
+            : "#reels #shorts";
+        String reelCaption = baseCaption.contains("#") ? baseCaption : baseCaption + "\n\n" + tagsSuffix;
+
+        updatePostProgress(shortId, "UPLOADING", 0);
+        try {
+            var uploaded = instagramPublishService.uploadReelVideo(
+                userId,
+                reelCaption,
+                clipPayload.bytes(),
+                clipPayload.mimeType(),
+                percent -> updatePostProgress(shortId, "UPLOADING", percent)
+            );
+            updatePostProgress(shortId, "COMPLETE", 100);
+            entity.setPublishedInstagramMediaId(uploaded.mediaId());
+            entity.setPublishedInstagramUrl(uploaded.permalink());
+            entity.setStatus("POSTED");
+            if (entity.getScheduledFor() == null) {
+                entity.setScheduledFor(Instant.now());
+            }
+            return toResponse(saveAndSync(entity));
+        } catch (RuntimeException ex) {
+            UploadProgress current = postProgressByShortId.get(shortId);
+            updatePostProgress(shortId, "FAILED", current != null ? current.percent() : 0);
+            throw ex;
+        }
     }
 
     private Path resolveClipPath(String rawPath) {
@@ -887,6 +951,8 @@ public class ShortsQueueService {
             Boolean.TRUE.equals(entity.getAutoCreated()),
             entity.getPublishedYoutubeVideoId(),
             entity.getPublishedYoutubeUrl(),
+            entity.getPublishedInstagramMediaId(),
+            entity.getPublishedInstagramUrl(),
             hasText(entity.getCutClipStatus()) ? entity.getCutClipStatus() : "PENDING",
             clipReady,
             clipReady ? "/api/shorts-queue/" + entity.getId() + "/clip.mp4" : null,

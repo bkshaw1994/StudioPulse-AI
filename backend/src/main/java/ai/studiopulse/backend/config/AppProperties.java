@@ -18,6 +18,7 @@ public class AppProperties {
     private Quota quota = new Quota();
     private Gemini gemini = new Gemini();
     private YoutubeOauth youtubeOauth = new YoutubeOauth();
+    private InstagramOauth instagramOauth = new InstagramOauth();
     private Security security = new Security();
     private Supabase supabase = new Supabase();
 
@@ -70,6 +71,16 @@ public class AppProperties {
         private String clientId;
         private String clientSecret;
         private String redirectUri = "http://localhost:8080/api/youtube/oauth/callback";
+        private String frontendUrl = "http://localhost:3000";
+    }
+
+    @Getter
+    @Setter
+    public static class InstagramOauth {
+        private String appId;
+        private String appSecret;
+        private String configId = "2255617182006059";
+        private String redirectUri = "http://localhost:8080/api/instagram/oauth/callback";
         private String frontendUrl = "http://localhost:3000";
     }
 

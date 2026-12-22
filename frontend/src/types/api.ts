@@ -273,6 +273,17 @@ export interface YoutubeConnectionStatusResponse {
   redirectUri: string;
 }
 
+export interface InstagramConnectionStatusResponse {
+  connected: boolean;
+  oauthConfigured: boolean;
+  serverDefaultAvailable: boolean;
+  appIdMasked: string | null;
+  configId: string | null;
+  connectedUsername: string | null;
+  igUserId: string | null;
+  redirectUri: string;
+}
+
 export interface YoutubeAutoReplySettingsResponse {
   enabled: boolean;
   instructions: string;
@@ -440,6 +451,8 @@ export interface QueuedShortResponse {
   autoCreated: boolean;
   publishedYoutubeVideoId: string | null;
   publishedYoutubeUrl: string | null;
+  publishedInstagramMediaId: string | null;
+  publishedInstagramUrl: string | null;
   cutClipStatus: "PENDING" | "CUTTING" | "READY" | "FAILED";
   cutClipReady: boolean;
   cutClipUrl: string | null;

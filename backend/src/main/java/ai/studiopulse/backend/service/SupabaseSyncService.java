@@ -336,6 +336,9 @@ public class SupabaseSyncService {
         m.put("encrypted_youtube_oauth", u.getEncryptedYoutubeOauth());
         m.put("youtube_oauth_iv", u.getYoutubeOauthIv());
         m.put("youtube_oauth_channel_title", u.getYoutubeOauthChannelTitle());
+        m.put("encrypted_instagram_oauth", u.getEncryptedInstagramOauth());
+        m.put("instagram_oauth_iv", u.getInstagramOauthIv());
+        m.put("instagram_account_username", u.getInstagramAccountUsername());
         m.put("youtube_channel_url", u.getYoutubeChannelUrl());
         m.put("onboarding_completed", Boolean.TRUE.equals(u.getOnboardingCompleted()));
         m.put("daily_free_runs_used", u.getDailyFreeRunsUsed());
@@ -414,6 +417,8 @@ public class SupabaseSyncService {
         m.put("auto_created", q.getAutoCreated());
         m.put("published_youtube_video_id", q.getPublishedYoutubeVideoId());
         m.put("published_youtube_url", q.getPublishedYoutubeUrl());
+        m.put("published_instagram_media_id", q.getPublishedInstagramMediaId());
+        m.put("published_instagram_url", q.getPublishedInstagramUrl());
         m.put("cut_clip_status", q.getCutClipStatus());
         m.put("cut_clip_path", q.getCutClipPath());
         m.put("cut_clip_error", q.getCutClipError());
