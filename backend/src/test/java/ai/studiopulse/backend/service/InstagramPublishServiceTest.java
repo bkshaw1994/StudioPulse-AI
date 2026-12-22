@@ -361,6 +361,43 @@ class InstagramPublishServiceTest {
         ))
             .isInstanceOf(BadRequestException.class)
             .hasMessageContaining("Unlinked Page");
+
+        // Verify Page-token (/me), Business Portfolio (/me/businesses), and granular_scopes (/debug_token) fallbacks
+        AtomicInteger fallbackMode = new AtomicInteger(0);
+        HttpTransport multiPathTransport = req -> {
+            String u = req.uri().toString();
+            if (u.contains("/me/accounts")) {
+                return new TransportResponse(400, "{\"error\":{\"message\":\"(#100) Tried accessing nonexisting field (accounts) on node type (Page)\"}}");
+            }
+            if (u.contains("/v22.0/me?fields=")) {
+                if (fallbackMode.get() == 1) {
+                    return new TransportResponse(200, "{\"id\":\"PAGE_TOK_1\",\"name\":\"Page Token\",\"instagram_business_account\":{\"id\":\"IG_PAGE_1\",\"username\":\"page_token_creator\"}}");
+                }
+                return new TransportResponse(200, "{\"id\":\"USR_1\"}");
+            }
+            if (u.contains("/me/businesses") && fallbackMode.get() == 2) {
+                return new TransportResponse(200, "{\"data\":[{\"id\":\"BIZ_1\",\"owned_instagram_accounts\":{\"data\":[{\"id\":\"IG_BIZ_2\",\"username\":\"biz_creator\"}]}}]}");
+            }
+            if (u.contains("/debug_token") && fallbackMode.get() == 3) {
+                return new TransportResponse(200, "{\"data\":{\"granular_scopes\":[{\"permission\":\"instagram_basic\",\"target_ids\":[\"IG_SCOPED_3\"]}]}}");
+            }
+            if (u.contains("/IG_SCOPED_3?fields=id,username")) {
+                return new TransportResponse(200, "{\"id\":\"IG_SCOPED_3\",\"username\":\"scoped_creator\"}");
+            }
+            return new TransportResponse(404, "{}");
+        };
+        InstagramPublishService multiSvc = new InstagramPublishService(
+            userRepository, encryptionService, appProperties, objectMapper, (StringRedisTemplate) null, multiPathTransport, ms -> {}
+        );
+        fallbackMode.set(1);
+        assertThat(multiSvc.connectWithToken(user.getId(), new ConnectInstagramTokenRequest("EAAB_PAGE_TOKEN_1234", null, null)).connectedUsername())
+            .isEqualTo("page_token_creator");
+        fallbackMode.set(2);
+        assertThat(multiSvc.connectWithToken(user.getId(), new ConnectInstagramTokenRequest("EAAB_BIZ_TOKEN_12345", null, null)).connectedUsername())
+            .isEqualTo("biz_creator");
+        fallbackMode.set(3);
+        assertThat(multiSvc.connectWithToken(user.getId(), new ConnectInstagramTokenRequest("EAAB_SCOPED_TOKEN_123", null, null)).connectedUsername())
+            .isEqualTo("scoped_creator");
     }
 
     private static String extractQueryParam(String url, String key) {

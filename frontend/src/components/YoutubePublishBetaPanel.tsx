@@ -1275,7 +1275,7 @@ export function YoutubePublishBetaPanel({
                   </div>
                   <div>
                     <label className="block text-[11px] font-medium uppercase tracking-wider text-studio-muted mb-1">
-                      Optional IG User ID
+                      Optional IG Business User ID
                     </label>
                     <input
                       type="text"
@@ -1286,6 +1286,9 @@ export function YoutubePublishBetaPanel({
                     />
                   </div>
                 </div>
+                <p className="text-[11px] text-studio-muted">
+                  Leave IG User ID blank for auto-discovery across Pages, Business Portfolio, or granular scopes; enter it explicitly if your token omits <code className="font-mono">pages_show_list</code>.
+                </p>
                 <div className="flex justify-end">
                   <button
                     type="submit"

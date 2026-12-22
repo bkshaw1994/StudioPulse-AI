@@ -257,7 +257,7 @@ public class InstagramPublishService {
                 }
             }
 
-            InstagramAccountIdentity identity = resolveInstagramBusinessAccount(effectiveToken);
+            InstagramAccountIdentity identity = resolveInstagramBusinessAccount(effectiveToken, creds);
             StoredInstagramOauth updated = new StoredInstagramOauth(
                 creds.appId(),
                 creds.appSecret(),
@@ -287,9 +287,10 @@ public class InstagramPublishService {
         User user = findUser(userId);
         StoredInstagramOauth existing = decryptOauth(user);
         String token = request.accessToken().trim();
+        AppCredentialsPair optionalCreds = tryResolveAppCredentials(existing);
         InstagramAccountIdentity identity = hasText(request.igUserId())
             ? resolveManualInstagramIdentity(token, request.igUserId().trim(), request.username())
-            : resolveInstagramBusinessAccount(token);
+            : resolveInstagramBusinessAccount(token, optionalCreds);
 
         StoredInstagramOauth updated = new StoredInstagramOauth(
             existing != null ? existing.appId() : null,
@@ -542,35 +543,29 @@ public class InstagramPublishService {
         return new InstagramAccountIdentity(igUserId, "instagram_creator");
     }
 
-    private InstagramAccountIdentity resolveInstagramBusinessAccount(String accessToken) {
-        HttpRequest pagesReq = HttpRequest.newBuilder()
-            .uri(URI.create(
-                META_GRAPH_BASE + "/me/accounts?fields="
-                    + urlEncode("id,name,instagram_business_account{id,username},connected_instagram_account{id,username}")
-            ))
-            .header("Authorization", "Bearer " + accessToken)
-            .timeout(Duration.ofSeconds(12))
-            .GET()
-            .build();
+    private InstagramAccountIdentity resolveInstagramBusinessAccount(
+        String accessToken,
+        AppCredentialsPair appCreds
+    ) {
+        // 1. Facebook User token -> /me/accounts
+        HttpRequest pagesReq = buildGraphGetRequest(
+            META_GRAPH_BASE + "/me/accounts?fields="
+                + urlEncode("id,name,instagram_business_account{id,username},connected_instagram_account{id,username}"),
+            accessToken,
+            12
+        );
         TransportResponse pagesRes = httpTransport.execute(pagesReq);
-        String pagesDiagnosis = null;
-        if (pagesRes.statusCode() >= 200 && pagesRes.statusCode() < 300) {
+        String pagesDiagnosis;
+        if (is2xx(pagesRes)) {
             JsonNode data = parseJson(pagesRes.body(), "Meta Pages lookup").path("data");
             if (data.isArray() && !data.isEmpty()) {
                 List<String> unlinkedPages = new ArrayList<>();
                 for (JsonNode page : data) {
-                    JsonNode ig = page.path("instagram_business_account");
-                    String igId = ig.path("id").asText("");
-                    if (!hasText(igId)) {
-                        ig = page.path("connected_instagram_account");
-                        igId = ig.path("id").asText("");
+                    InstagramAccountIdentity found = extractIgFromPageNode(page);
+                    if (found != null) {
+                        return found;
                     }
-                    if (hasText(igId)) {
-                        String username = ig.path("username").asText(page.path("name").asText("instagram_creator"));
-                        return new InstagramAccountIdentity(igId, username);
-                    }
-                    String pageName = page.path("name").asText(page.path("id").asText("unnamed page"));
-                    unlinkedPages.add(pageName);
+                    unlinkedPages.add(page.path("name").asText(page.path("id").asText("unnamed page")));
                 }
                 pagesDiagnosis = "Facebook Page(s) visible [" + String.join(", ", unlinkedPages)
                     + "], but none have an Instagram Professional (Business/Creator) account linked or instagram_basic permission.";
@@ -581,15 +576,43 @@ public class InstagramPublishService {
             pagesDiagnosis = "Meta /me/accounts HTTP " + pagesRes.statusCode() + ": " + extractMetaError(pagesRes.body());
         }
 
-        // Fallback: direct Instagram User token via graph.instagram.com/v22.0/me
-        HttpRequest igMeReq = HttpRequest.newBuilder()
-            .uri(URI.create(IG_GRAPH_ME_ENDPOINT + "?fields=user_id,id,username"))
-            .header("Authorization", "Bearer " + accessToken)
-            .timeout(Duration.ofSeconds(10))
-            .GET()
-            .build();
+        // 2. Facebook Page Access Token -> /me IS the Page node itself
+        HttpRequest pageMeReq = buildGraphGetRequest(
+            META_GRAPH_BASE + "/me?fields="
+                + urlEncode("id,name,instagram_business_account{id,username},connected_instagram_account{id,username}"),
+            accessToken,
+            10
+        );
+        TransportResponse pageMeRes = httpTransport.execute(pageMeReq);
+        if (is2xx(pageMeRes)) {
+            InstagramAccountIdentity pageIg = extractIgFromPageNode(parseJson(pageMeRes.body(), "Meta /me page lookup"));
+            if (pageIg != null) {
+                return pageIg;
+            }
+        }
+
+        // 3. Meta Business Manager / System User token -> /me/businesses
+        InstagramAccountIdentity bizIg = resolveFromBusinesses(accessToken);
+        if (bizIg != null) {
+            return bizIg;
+        }
+
+        // 4. Meta Business Login / granular_scopes via /debug_token (when App ID + Secret are available)
+        if (appCreds != null) {
+            InstagramAccountIdentity scopedIg = resolveFromDebugToken(accessToken, appCreds);
+            if (scopedIg != null) {
+                return scopedIg;
+            }
+        }
+
+        // 5. Direct Instagram Login User token -> graph.instagram.com/v22.0/me
+        HttpRequest igMeReq = buildGraphGetRequest(
+            IG_GRAPH_ME_ENDPOINT + "?fields=user_id,id,username",
+            accessToken,
+            10
+        );
         TransportResponse igMeRes = httpTransport.execute(igMeReq);
-        if (igMeRes.statusCode() >= 200 && igMeRes.statusCode() < 300) {
+        if (is2xx(igMeRes)) {
             JsonNode igMe = parseJson(igMeRes.body(), "Instagram me lookup");
             String igId = igMe.path("user_id").asText("");
             if (!hasText(igId)) {
@@ -603,7 +626,158 @@ public class InstagramPublishService {
         throw new BadRequestException(
             "No Instagram Professional (Business/Creator) account linked to a Facebook Page was found for this Meta login. "
                 + pagesDiagnosis
+                + " If your token lacks pages_show_list, paste your IG Business User ID in 'Optional IG User ID' to connect directly."
         );
+    }
+
+    private InstagramAccountIdentity resolveFromBusinesses(String accessToken) {
+        try {
+            HttpRequest req = buildGraphGetRequest(
+                META_GRAPH_BASE + "/me/businesses?fields="
+                    + urlEncode(
+                        "id,name,owned_instagram_accounts{id,username},client_instagram_accounts{id,username},"
+                            + "owned_pages{id,name,instagram_business_account{id,username},connected_instagram_account{id,username}}"
+                    ),
+                accessToken,
+                10
+            );
+            TransportResponse res = httpTransport.execute(req);
+            if (!is2xx(res)) {
+                return null;
+            }
+            JsonNode businesses = parseJson(res.body(), "Meta businesses lookup").path("data");
+            if (!businesses.isArray()) {
+                return null;
+            }
+            for (JsonNode biz : businesses) {
+                InstagramAccountIdentity direct = extractFirstIgFromList(biz.path("owned_instagram_accounts").path("data"));
+                if (direct != null) return direct;
+                InstagramAccountIdentity clientIg = extractFirstIgFromList(biz.path("client_instagram_accounts").path("data"));
+                if (clientIg != null) return clientIg;
+                JsonNode pages = biz.path("owned_pages").path("data");
+                if (pages.isArray()) {
+                    for (JsonNode page : pages) {
+                        InstagramAccountIdentity pageIg = extractIgFromPageNode(page);
+                        if (pageIg != null) return pageIg;
+                    }
+                }
+            }
+        } catch (Exception ex) {
+            log.debug("Meta /me/businesses fallback unavailable: {}", ex.getClass().getSimpleName());
+        }
+        return null;
+    }
+
+    private InstagramAccountIdentity resolveFromDebugToken(String userToken, AppCredentialsPair appCreds) {
+        try {
+            String appAccessToken = appCreds.appId() + "|" + appCreds.appSecret();
+            HttpRequest req = buildGraphGetRequest(
+                META_GRAPH_BASE + "/debug_token?input_token=" + urlEncode(userToken)
+                    + "&access_token=" + urlEncode(appAccessToken),
+                userToken,
+                10
+            );
+            TransportResponse res = httpTransport.execute(req);
+            if (!is2xx(res)) {
+                return null;
+            }
+            JsonNode scopes = parseJson(res.body(), "Meta debug_token lookup").path("data").path("granular_scopes");
+            if (!scopes.isArray()) {
+                return null;
+            }
+            for (JsonNode scope : scopes) {
+                String perm = scope.path("permission").asText("");
+                JsonNode targetIds = scope.path("target_ids");
+                if (!targetIds.isArray() || targetIds.isEmpty()) {
+                    continue;
+                }
+                if (perm.startsWith("instagram_")) {
+                    String targetIgId = targetIds.get(0).asText("");
+                    if (hasText(targetIgId)) {
+                        return resolveManualInstagramIdentity(userToken, targetIgId, null);
+                    }
+                }
+                if (perm.startsWith("pages_")) {
+                    for (JsonNode targetNode : targetIds) {
+                        String pageId = targetNode.asText("");
+                        if (!hasText(pageId)) continue;
+                        TransportResponse pageRes = httpTransport.execute(
+                            buildGraphGetRequest(
+                                META_GRAPH_BASE + "/" + urlEncode(pageId) + "?fields="
+                                    + urlEncode("id,name,instagram_business_account{id,username},connected_instagram_account{id,username}"),
+                                userToken,
+                                10
+                            )
+                        );
+                        if (is2xx(pageRes)) {
+                            InstagramAccountIdentity found = extractIgFromPageNode(parseJson(pageRes.body(), "Meta Page by target ID"));
+                            if (found != null) return found;
+                        }
+                    }
+                }
+            }
+        } catch (Exception ex) {
+            log.debug("Meta /debug_token fallback unavailable: {}", ex.getClass().getSimpleName());
+        }
+        return null;
+    }
+
+    private InstagramAccountIdentity extractIgFromPageNode(JsonNode page) {
+        if (page == null || !page.isObject()) {
+            return null;
+        }
+        JsonNode ig = page.path("instagram_business_account");
+        String igId = ig.path("id").asText("");
+        if (!hasText(igId)) {
+            ig = page.path("connected_instagram_account");
+            igId = ig.path("id").asText("");
+        }
+        if (!hasText(igId)) {
+            return null;
+        }
+        String username = ig.path("username").asText(page.path("name").asText("instagram_creator"));
+        return new InstagramAccountIdentity(igId, username);
+    }
+
+    private InstagramAccountIdentity extractFirstIgFromList(JsonNode dataArray) {
+        if (dataArray == null || !dataArray.isArray()) {
+            return null;
+        }
+        for (JsonNode ig : dataArray) {
+            String igId = ig.path("id").asText("");
+            if (hasText(igId)) {
+                return new InstagramAccountIdentity(igId, ig.path("username").asText("instagram_creator"));
+            }
+        }
+        return null;
+    }
+
+    private AppCredentialsPair tryResolveAppCredentials(StoredInstagramOauth stored) {
+        if (stored != null && hasText(stored.appId()) && hasText(stored.appSecret())) {
+            String configId = hasText(stored.configId()) ? stored.configId().trim() : resolveDefaultConfigId();
+            return new AppCredentialsPair(stored.appId().trim(), stored.appSecret().trim(), configId);
+        }
+        if (hasServerAppCredentials()) {
+            return new AppCredentialsPair(
+                appProperties.getInstagramOauth().getAppId().trim(),
+                appProperties.getInstagramOauth().getAppSecret().trim(),
+                resolveDefaultConfigId()
+            );
+        }
+        return null;
+    }
+
+    private static HttpRequest buildGraphGetRequest(String url, String accessToken, int timeoutSeconds) {
+        return HttpRequest.newBuilder()
+            .uri(URI.create(url))
+            .header("Authorization", "Bearer " + accessToken)
+            .timeout(Duration.ofSeconds(timeoutSeconds))
+            .GET()
+            .build();
+    }
+
+    private static boolean is2xx(TransportResponse res) {
+        return res != null && res.statusCode() >= 200 && res.statusCode() < 300;
     }
 
     private AppCredentialsPair resolveAppCredentials(StoredInstagramOauth stored) {
