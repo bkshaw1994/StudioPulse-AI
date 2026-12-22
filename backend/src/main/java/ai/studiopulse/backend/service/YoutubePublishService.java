@@ -569,12 +569,16 @@ public class YoutubePublishService {
             }
 
             Set<String> knownShortIds = new HashSet<>();
+            Set<String> knownBroadcastIds = new HashSet<>();
             List<ChannelVideoDto> publicVideos = publicSnapshot.videos() != null
                 ? publicSnapshot.videos()
                 : List.of();
             for (ChannelVideoDto pv : publicVideos) {
                 if (pv.shortVideo() && hasText(pv.videoId())) {
                     knownShortIds.add(pv.videoId());
+                }
+                if (pv.liveBroadcast() && hasText(pv.videoId())) {
+                    knownBroadcastIds.add(pv.videoId());
                 }
             }
 
@@ -631,7 +635,7 @@ public class YoutubePublishService {
                 List<String> batch = videoIds.subList(startIdx, Math.min(startIdx + 50, videoIds.size()));
                 String idsParam = String.join(",", batch);
                 HttpRequest vidsReq = HttpRequest.newBuilder()
-                    .uri(URI.create(YOUTUBE_VIDEOS_ENDPOINT + "?part=snippet,statistics,contentDetails&id=" + urlEncode(idsParam)))
+                    .uri(URI.create(YOUTUBE_VIDEOS_ENDPOINT + "?part=snippet,statistics,contentDetails,liveStreamingDetails&id=" + urlEncode(idsParam)))
                     .header("Authorization", "Bearer " + oauth.accessToken())
                     .timeout(Duration.ofSeconds(12))
                     .GET()
@@ -652,6 +656,23 @@ public class YoutubePublishService {
                     JsonNode snip = vNode.path("snippet");
                     JsonNode stats = vNode.path("statistics");
                     JsonNode details = vNode.path("contentDetails");
+                    JsonNode liveDetails = vNode.path("liveStreamingDetails");
+                    String liveContent = snip.path("liveBroadcastContent").asText("none");
+                    String actualStart = liveDetails.path("actualStartTime").asText("");
+                    String actualEnd = liveDetails.path("actualEndTime").asText("");
+                    String scheduledStart = liveDetails.path("scheduledStartTime").asText("");
+                    long concurrentViewers = liveDetails.path("concurrentViewers").asLong(0L);
+                    boolean isBroadcast = knownBroadcastIds.contains(vid)
+                        || hasText(actualStart)
+                        || hasText(actualEnd)
+                        || hasText(scheduledStart)
+                        || "live".equalsIgnoreCase(liveContent)
+                        || "upcoming".equalsIgnoreCase(liveContent);
+                    String liveStatus = "live".equalsIgnoreCase(liveContent)
+                        ? "live"
+                        : ("upcoming".equalsIgnoreCase(liveContent)
+                            ? "upcoming"
+                            : (isBroadcast ? "completed" : ""));
 
                     String title = snip.path("title").asText("");
                     String publishedAt = snip.path("publishedAt").asText("");
@@ -691,7 +712,13 @@ public class YoutubePublishService {
                         0.0,
                         0L,
                         hasCaptions,
-                        ""
+                        "",
+                        isBroadcast,
+                        liveStatus,
+                        actualStart,
+                        actualEnd,
+                        scheduledStart,
+                        concurrentViewers
                     ));
                 }
             }
@@ -724,7 +751,13 @@ public class YoutubePublishService {
                         metrics != null ? metrics.avgViewDurationSeconds() : 0.0,
                         metrics != null ? metrics.subscribersGained() : 0L,
                         video.hasCaptions(),
-                        video.transcriptPreview()
+                        video.transcriptPreview(),
+                        video.liveBroadcast(),
+                        video.liveBroadcastStatus(),
+                        video.actualStartTime(),
+                        video.actualEndTime(),
+                        video.scheduledStartTime(),
+                        video.concurrentViewers()
                     ));
                 }
                 enrichedVideos = analyticsEnrichedVideos;

@@ -150,7 +150,13 @@ public final class GenerationDtos {
         double avgViewDurationSeconds,
         long subscribersGained,
         boolean hasCaptions,
-        String transcriptPreview
+        String transcriptPreview,
+        boolean liveBroadcast,
+        String liveBroadcastStatus,
+        String actualStartTime,
+        String actualEndTime,
+        String scheduledStartTime,
+        long concurrentViewers
     ) {
         public ChannelVideoDto(
             String videoId,
@@ -168,7 +174,37 @@ public final class GenerationDtos {
             this(
                 videoId, title, url, thumbnailUrl, publishedAt, views,
                 ratingAverage, ratingCount, descriptionSnippet, shortVideo, titleLength,
-                0, 0L, 0.0, 0.0, 0L, false, ""
+                0, 0L, 0.0, 0.0, 0L, false, "",
+                false, "", "", "", "", 0L
+            );
+        }
+
+        public ChannelVideoDto(
+            String videoId,
+            String title,
+            String url,
+            String thumbnailUrl,
+            String publishedAt,
+            long views,
+            double ratingAverage,
+            long ratingCount,
+            String descriptionSnippet,
+            boolean shortVideo,
+            int titleLength,
+            int durationSeconds,
+            long commentsCount,
+            double watchTimeMinutes,
+            double avgViewDurationSeconds,
+            long subscribersGained,
+            boolean hasCaptions,
+            String transcriptPreview
+        ) {
+            this(
+                videoId, title, url, thumbnailUrl, publishedAt, views,
+                ratingAverage, ratingCount, descriptionSnippet, shortVideo, titleLength,
+                durationSeconds, commentsCount, watchTimeMinutes, avgViewDurationSeconds,
+                subscribersGained, hasCaptions, transcriptPreview,
+                false, "", "", "", "", 0L
             );
         }
     }

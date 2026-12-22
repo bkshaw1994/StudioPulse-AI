@@ -606,7 +606,11 @@ class YoutubeIngestionServiceTest {
         assertThat(vid01.durationSeconds()).isEqualTo(481);
         assertThat(vid01.descriptionSnippet()).isEqualTo("RSS description 1");
         assertThat(snapshot.videos()).anyMatch(v -> "VID_32".equals(v.videoId()));
-        assertThat(snapshot.videos()).anyMatch(v -> "STREAM_01".equals(v.videoId()));
+        assertThat(snapshot.videos()).anyMatch(v ->
+            "STREAM_01".equals(v.videoId())
+                && v.liveBroadcast()
+                && "completed".equals(v.liveBroadcastStatus())
+        );
         assertThat(snapshot.videos()).anyMatch(v -> "SHORT_99".equals(v.videoId()) && v.shortVideo());
     }
 

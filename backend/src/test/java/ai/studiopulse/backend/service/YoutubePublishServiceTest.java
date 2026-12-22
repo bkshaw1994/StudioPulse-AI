@@ -202,7 +202,7 @@ class YoutubePublishServiceTest {
                     requestedVideoBatch.set(url);
                     return new TransportResponse(200, """
                         {"items":[
-                          {"id":"LvK_GMColPE","snippet":{"title":"Boss Walkthrough","description":"Full guide","categoryId":"20","publishedAt":"2026-12-01T10:00:00Z"},"statistics":{"viewCount":"2500","likeCount":"120","commentCount":"18"},"contentDetails":{"duration":"PT12M30S","caption":"true"}},
+                          {"id":"LvK_GMColPE","snippet":{"title":"Boss Walkthrough","description":"Full guide","categoryId":"20","publishedAt":"2026-12-01T10:00:00Z","liveBroadcastContent":"none"},"statistics":{"viewCount":"2500","likeCount":"120","commentCount":"18"},"contentDetails":{"duration":"PT12M30S","caption":"true"},"liveStreamingDetails":{"actualStartTime":"2026-12-01T10:00:00Z","actualEndTime":"2026-12-01T11:15:00Z","scheduledStartTime":"2026-12-01T09:55:00Z"}},
                           {"id":"SHORT_12345","snippet":{"title":"Quick Clutch","description":"Short clip","categoryId":"20","publishedAt":"2026-12-02T10:00:00Z"},"statistics":{"viewCount":"1900","likeCount":"95","commentCount":"9"},"contentDetails":{"duration":"PT42S","caption":"false"}},
                           {"id":"SHORT_84SEC","snippet":{"title":"Rockbreaker Takedown","description":"PS5 clip","categoryId":"20","publishedAt":"2026-12-03T10:00:00Z"},"statistics":{"viewCount":"900","likeCount":"45","commentCount":"4"},"contentDetails":{"duration":"PT1M24S","caption":"false"}},
                           {"id":"PRIVATE_VID01","snippet":{"title":"Private Video Must Not Appear"},"statistics":{"viewCount":"9000"},"contentDetails":{"duration":"PT2M"}}
@@ -338,6 +338,16 @@ class YoutubePublishServiceTest {
         assertThat(enriched.revenueSynced()).isTrue();
         assertThat(enriched.videos()).extracting(ChannelVideoDto::videoId)
             .containsExactlyInAnyOrder("LvK_GMColPE", "SHORT_12345", "SHORT_84SEC");
+        var enrichedBroadcast = enriched.videos().stream()
+            .filter(v -> "LvK_GMColPE".equals(v.videoId()))
+            .findFirst()
+            .orElseThrow();
+        assertThat(enrichedBroadcast.liveBroadcast()).isTrue();
+        assertThat(enrichedBroadcast.liveBroadcastStatus()).isEqualTo("completed");
+        assertThat(enrichedBroadcast.actualStartTime()).isEqualTo("2026-12-01T10:00:00Z");
+        assertThat(enrichedBroadcast.actualEndTime()).isEqualTo("2026-12-01T11:15:00Z");
+        assertThat(URLDecoder.decode(requestedVideoBatch.get(), StandardCharsets.UTF_8))
+            .contains("liveStreamingDetails");
         assertThat(URLDecoder.decode(requestedPrivacyCheck.get(), StandardCharsets.UTF_8))
             .contains("id=LvK_GMColPE,SHORT_12345,SHORT_84SEC,STALE_PRIV001,STALE_UNLST01")
             .doesNotContain("PRIVATE_VID01");

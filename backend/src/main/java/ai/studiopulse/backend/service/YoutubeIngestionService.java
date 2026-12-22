@@ -109,6 +109,16 @@ public class YoutubeIngestionService {
     private static final Pattern WATCH_LENGTH_SECONDS_PATTERN = Pattern.compile(
         "\"lengthSeconds\"\\s*:\\s*\"(\\d+)\""
     );
+    private static final Pattern WATCH_LIVE_BROADCAST_PATTERN = Pattern.compile(
+        "(?:itemprop=\"isLiveBroadcast\"\\s+content=\"True\"|\"isLive\"\\s*:\\s*true)",
+        Pattern.CASE_INSENSITIVE
+    );
+    private static final Pattern WATCH_START_DATE_PATTERN = Pattern.compile(
+        "(?:itemprop=\"startDate\"\\s+content=\"|\"startTimestamp\"\\s*:\\s*\")([^\"]+)\""
+    );
+    private static final Pattern WATCH_END_DATE_PATTERN = Pattern.compile(
+        "(?:itemprop=\"endDate\"\\s+content=\"|\"endTimestamp\"\\s*:\\s*\")([^\"]+)\""
+    );
     private static final Pattern RELATIVE_TIME_PATTERN = Pattern.compile(
         "(\\d+)\\s+(second|minute|min|hour|hr|day|week|month|year)s?\\s+ago",
         Pattern.CASE_INSENSITIVE
@@ -637,7 +647,9 @@ public class YoutubeIngestionService {
         }
 
         List<ChannelVideoDto> htmlVideos = parseVideosTabWithContinuations(videosHtml, knownShortIds);
-        List<ChannelVideoDto> htmlStreams = parseVideosTabWithContinuations(streamsHtml, knownShortIds);
+        List<ChannelVideoDto> htmlStreams = parseVideosTabWithContinuations(streamsHtml, knownShortIds).stream()
+            .map(YoutubeIngestionService::markAsBroadcast)
+            .toList();
 
         List<List<ChannelVideoDto>> allSources = new ArrayList<>();
         allSources.add(shortsRss);
@@ -700,6 +712,16 @@ public class YoutubeIngestionService {
         long subsGained = Math.max(existing.subscribersGained(), incoming.subscribersGained());
         boolean hasCaptions = existing.hasCaptions() || incoming.hasCaptions();
         String transcriptPreview = hasText(existing.transcriptPreview()) ? existing.transcriptPreview() : incoming.transcriptPreview();
+        boolean liveBroadcast = existing.liveBroadcast() || incoming.liveBroadcast();
+        String liveStatus = hasText(existing.liveBroadcastStatus())
+            ? existing.liveBroadcastStatus()
+            : incoming.liveBroadcastStatus();
+        String actualStart = hasText(existing.actualStartTime()) ? existing.actualStartTime() : incoming.actualStartTime();
+        String actualEnd = hasText(existing.actualEndTime()) ? existing.actualEndTime() : incoming.actualEndTime();
+        String scheduledStart = hasText(existing.scheduledStartTime())
+            ? existing.scheduledStartTime()
+            : incoming.scheduledStartTime();
+        long concurrentViewers = Math.max(existing.concurrentViewers(), incoming.concurrentViewers());
         String url = isShort
             ? "https://www.youtube.com/shorts/" + existing.videoId()
             : (hasText(existing.url()) ? existing.url() : incoming.url());
@@ -723,7 +745,42 @@ public class YoutubeIngestionService {
             avgViewDur,
             subsGained,
             hasCaptions,
-            transcriptPreview
+            transcriptPreview,
+            liveBroadcast,
+            liveStatus != null ? liveStatus : "",
+            actualStart != null ? actualStart : "",
+            actualEnd != null ? actualEnd : "",
+            scheduledStart != null ? scheduledStart : "",
+            concurrentViewers
+        );
+    }
+
+    private static ChannelVideoDto markAsBroadcast(ChannelVideoDto video) {
+        return new ChannelVideoDto(
+            video.videoId(),
+            video.title(),
+            video.url(),
+            video.thumbnailUrl(),
+            video.publishedAt(),
+            video.views(),
+            video.ratingAverage(),
+            video.ratingCount(),
+            video.descriptionSnippet(),
+            video.shortVideo(),
+            video.titleLength(),
+            video.durationSeconds(),
+            video.commentsCount(),
+            video.watchTimeMinutes(),
+            video.avgViewDurationSeconds(),
+            video.subscribersGained(),
+            video.hasCaptions(),
+            video.transcriptPreview(),
+            true,
+            hasText(video.liveBroadcastStatus()) ? video.liveBroadcastStatus() : "completed",
+            video.actualStartTime() != null ? video.actualStartTime() : "",
+            video.actualEndTime() != null ? video.actualEndTime() : "",
+            video.scheduledStartTime() != null ? video.scheduledStartTime() : "",
+            video.concurrentViewers()
         );
     }
 
@@ -760,7 +817,13 @@ public class YoutubeIngestionService {
             video.avgViewDurationSeconds(),
             video.subscribersGained(),
             video.hasCaptions(),
-            video.transcriptPreview()
+            video.transcriptPreview(),
+            video.liveBroadcast(),
+            video.liveBroadcastStatus() != null ? video.liveBroadcastStatus() : "",
+            video.actualStartTime() != null ? video.actualStartTime() : "",
+            video.actualEndTime() != null ? video.actualEndTime() : "",
+            video.scheduledStartTime() != null ? video.scheduledStartTime() : "",
+            video.concurrentViewers()
         );
     }
 
@@ -1576,6 +1639,19 @@ public class YoutubeIngestionService {
                         : extractRegexGroup(META_DESCRIPTION_PATTERN, watchHtml)
                             .map(YoutubeIngestionService::unescapeHtml)
                             .orElse("");
+                    String resolvedStart = hasText(video.actualStartTime())
+                        ? video.actualStartTime()
+                        : extractRegexGroup(WATCH_START_DATE_PATTERN, watchHtml).orElse("");
+                    String resolvedEnd = hasText(video.actualEndTime())
+                        ? video.actualEndTime()
+                        : extractRegexGroup(WATCH_END_DATE_PATTERN, watchHtml).orElse("");
+                    boolean detectedBroadcast = video.liveBroadcast()
+                        || hasText(resolvedStart)
+                        || hasText(resolvedEnd)
+                        || WATCH_LIVE_BROADCAST_PATTERN.matcher(watchHtml).find();
+                    String resolvedStatus = hasText(video.liveBroadcastStatus())
+                        ? video.liveBroadcastStatus()
+                        : (detectedBroadcast ? "completed" : "");
                     return new ChannelVideoDto(
                         video.videoId(),
                         video.title(),
@@ -1594,7 +1670,13 @@ public class YoutubeIngestionService {
                         video.avgViewDurationSeconds(),
                         video.subscribersGained(),
                         video.hasCaptions(),
-                        video.transcriptPreview()
+                        video.transcriptPreview(),
+                        detectedBroadcast,
+                        resolvedStatus,
+                        resolvedStart,
+                        resolvedEnd,
+                        video.scheduledStartTime() != null ? video.scheduledStartTime() : "",
+                        video.concurrentViewers()
                     );
                 }, executor));
             }

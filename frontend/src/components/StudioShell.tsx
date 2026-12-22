@@ -118,6 +118,12 @@ const NAV_GROUPS: NavGroup[] = [
         isActive: (p) => p === "/live-stats",
       },
       {
+        label: "Live Broadcasts",
+        href: "/live-broadcasts",
+        icon: <Sparkles className="h-4 w-4 shrink-0 text-studio-rose" />,
+        isActive: (p) => p === "/live-broadcasts",
+      },
+      {
         label: "Content Analytics",
         href: "/video-analytics",
         icon: <Film className="h-4 w-4 shrink-0 text-studio-accent" />,

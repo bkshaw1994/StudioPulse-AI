@@ -163,6 +163,12 @@ export interface ChannelVideoDto {
   subscribersGained?: number;
   hasCaptions?: boolean;
   transcriptPreview?: string;
+  liveBroadcast?: boolean;
+  liveBroadcastStatus?: string;
+  actualStartTime?: string;
+  actualEndTime?: string;
+  scheduledStartTime?: string;
+  concurrentViewers?: number;
 }
 
 export interface ChannelSnapshotDto {
