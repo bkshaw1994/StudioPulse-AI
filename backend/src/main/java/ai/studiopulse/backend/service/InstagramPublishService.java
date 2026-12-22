@@ -3,13 +3,16 @@ package ai.studiopulse.backend.service;
 import ai.studiopulse.backend.config.AppProperties;
 import ai.studiopulse.backend.dto.InstagramPublishDtos.ConnectInstagramTokenRequest;
 import ai.studiopulse.backend.dto.InstagramPublishDtos.InstagramConnectionStatusResponse;
+import ai.studiopulse.backend.dto.InstagramPublishDtos.InstagramMediaItemDto;
 import ai.studiopulse.backend.dto.InstagramPublishDtos.InstagramOauthUrlResponse;
+import ai.studiopulse.backend.dto.InstagramPublishDtos.InstagramOverviewResponse;
 import ai.studiopulse.backend.dto.InstagramPublishDtos.SaveInstagramOauthCredentialsRequest;
 import ai.studiopulse.backend.dto.InstagramPublishDtos.UploadedInstagramReelResult;
 import ai.studiopulse.backend.entity.User;
 import ai.studiopulse.backend.exception.AiServiceException;
 import ai.studiopulse.backend.exception.BadRequestException;
 import ai.studiopulse.backend.exception.ResourceNotFoundException;
+import ai.studiopulse.backend.repository.QueuedShortRepository;
 import ai.studiopulse.backend.repository.UserRepository;
 import ai.studiopulse.backend.security.UploadSecurityValidator;
 import ai.studiopulse.backend.service.ApiKeyEncryptionService.EncryptedPayload;
@@ -79,6 +82,9 @@ public class InstagramPublishService {
 
     @Autowired(required = false)
     private VideoCutService videoCutService;
+
+    @Autowired(required = false)
+    private QueuedShortRepository queuedShortRepository;
 
     public interface SleepStrategy {
         void sleepMillis(long millis) throws InterruptedException;
@@ -164,6 +170,231 @@ public class InstagramPublishService {
             stored != null ? stored.igUserId() : null,
             resolveRedirectUri(stored)
         );
+    }
+
+    @Transactional(readOnly = true)
+    public InstagramOverviewResponse getOverview(UUID userId) {
+        User user = findUser(userId);
+        StoredInstagramOauth stored = decryptOauth(user);
+        long studioPostedCount = countStudioPublishedReels(userId);
+
+        if (stored == null || !hasText(stored.accessToken()) || !hasText(stored.igUserId())) {
+            return new InstagramOverviewResponse(
+                false,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                studioPostedCount,
+                0L,
+                0L,
+                0L,
+                List.of(),
+                "Connect Instagram in Direct Publish to load live follower, Reel likes, and play metrics."
+            );
+        }
+
+        String token = stored.accessToken();
+        String igUserId = stored.igUserId();
+        String fallbackUsername = hasText(user.getInstagramAccountUsername())
+            ? user.getInstagramAccountUsername()
+            : stored.username();
+
+        if (stored.expiresAt() != null && stored.expiresAt().isBefore(Instant.now())) {
+            return new InstagramOverviewResponse(
+                true,
+                igUserId,
+                fallbackUsername,
+                null,
+                null,
+                null,
+                null,
+                null,
+                studioPostedCount,
+                0L,
+                0L,
+                0L,
+                List.of(),
+                "Instagram access token expired. Reconnect Instagram in Direct Publish to refresh live stats."
+            );
+        }
+
+        String username = fallbackUsername;
+        String profileName = null;
+        String profilePictureUrl = null;
+        Long followersCount = null;
+        Long followsCount = null;
+        Long mediaCount = null;
+        List<String> notes = new ArrayList<>();
+
+        JsonNode profileJson = fetchInstagramProfileNode(igUserId, token);
+        if (profileJson != null) {
+            String fetchedUsername = profileJson.path("username").asText("");
+            if (hasText(fetchedUsername)) username = fetchedUsername;
+            String fetchedName = profileJson.path("name").asText("");
+            if (hasText(fetchedName)) profileName = fetchedName;
+            String fetchedPic = profileJson.path("profile_picture_url").asText("");
+            if (hasText(fetchedPic)) profilePictureUrl = fetchedPic;
+            followersCount = readOptionalLong(profileJson, "followers_count");
+            followsCount = readOptionalLong(profileJson, "follows_count");
+            mediaCount = readOptionalLong(profileJson, "media_count");
+        } else {
+            notes.add("Profile follower metrics were unavailable from Meta Graph for this token scope.");
+        }
+
+        List<InstagramMediaItemDto> recentMedia = new ArrayList<>();
+        long totalLikes = 0L;
+        long totalComments = 0L;
+        long totalPlays = 0L;
+
+        TransportResponse mediaRes = executeGetSafely(
+            META_GRAPH_BASE + "/" + urlEncode(igUserId) + "/media?fields="
+                + urlEncode("id,caption,media_type,media_product_type,permalink,thumbnail_url,timestamp,like_count,comments_count")
+                + "&limit=20",
+            token,
+            12
+        );
+        if (!is2xx(mediaRes)) {
+            mediaRes = executeGetSafely(
+                "https://graph.instagram.com/v22.0/me/media?fields="
+                    + urlEncode("id,caption,media_type,media_product_type,permalink,thumbnail_url,timestamp,like_count,comments_count")
+                    + "&limit=20",
+                token,
+                12
+            );
+        }
+        if (is2xx(mediaRes)) {
+            JsonNode items = parseJsonSafely(mediaRes.body()).path("data");
+            if (items.isArray()) {
+                int playsBudget = 10;
+                for (JsonNode item : items) {
+                    String mediaId = item.path("id").asText("");
+                    if (!hasText(mediaId)) continue;
+                    Long likes = readOptionalLong(item, "like_count");
+                    Long comments = readOptionalLong(item, "comments_count");
+                    String mediaType = item.path("media_type").asText("");
+                    String productType = item.path("media_product_type").asText("");
+                    Long plays = null;
+                    if (playsBudget > 0 && ("REELS".equalsIgnoreCase(productType) || "VIDEO".equalsIgnoreCase(mediaType))) {
+                        plays = fetchMediaPlaysCount(mediaId, token);
+                        playsBudget--;
+                    }
+                    if (likes != null) totalLikes += likes;
+                    if (comments != null) totalComments += comments;
+                    if (plays != null) totalPlays += plays;
+
+                    recentMedia.add(new InstagramMediaItemDto(
+                        mediaId,
+                        item.path("caption").asText(""),
+                        mediaType,
+                        productType,
+                        item.path("permalink").asText(""),
+                        item.path("thumbnail_url").asText(null),
+                        item.path("timestamp").asText(""),
+                        likes,
+                        comments,
+                        plays
+                    ));
+                }
+            }
+        } else if (mediaRes != null) {
+            notes.add("Recent Reels list unavailable (" + extractMetaError(mediaRes.body()) + ").");
+        }
+
+        if (mediaCount == null && !recentMedia.isEmpty()) {
+            mediaCount = (long) recentMedia.size();
+        }
+        return new InstagramOverviewResponse(
+            true,
+            igUserId,
+            username,
+            profileName,
+            profilePictureUrl,
+            followersCount,
+            followsCount,
+            mediaCount,
+            studioPostedCount,
+            totalLikes,
+            totalComments,
+            totalPlays,
+            recentMedia,
+            notes.isEmpty() ? null : String.join(" ", notes)
+        );
+    }
+
+    private long countStudioPublishedReels(UUID userId) {
+        if (queuedShortRepository == null) return 0L;
+        return queuedShortRepository.findAllByUserIdOrderByCreatedAtDesc(userId).stream()
+            .filter(item -> hasText(item.getPublishedInstagramMediaId()) || hasText(item.getPublishedInstagramUrl()))
+            .count();
+    }
+
+    private JsonNode fetchInstagramProfileNode(String igUserId, String token) {
+        String fields = urlEncode("id,username,name,followers_count,follows_count,media_count,profile_picture_url");
+        TransportResponse fbRes = executeGetSafely(
+            META_GRAPH_BASE + "/" + urlEncode(igUserId) + "?fields=" + fields,
+            token,
+            10
+        );
+        if (is2xx(fbRes)) {
+            return parseJsonSafely(fbRes.body());
+        }
+        TransportResponse igRes = executeGetSafely(
+            IG_GRAPH_ME_ENDPOINT + "?fields=" + urlEncode("user_id,id,username,name,followers_count,follows_count,media_count,profile_picture_url"),
+            token,
+            10
+        );
+        return is2xx(igRes) ? parseJsonSafely(igRes.body()) : null;
+    }
+
+    private Long fetchMediaPlaysCount(String mediaId, String token) {
+        TransportResponse res = executeGetSafely(
+            META_GRAPH_BASE + "/" + urlEncode(mediaId) + "/insights?metric=plays",
+            token,
+            8
+        );
+        if (!is2xx(res)) {
+            res = executeGetSafely(
+                META_GRAPH_BASE + "/" + urlEncode(mediaId) + "/insights?metric=views",
+                token,
+                8
+            );
+        }
+        if (!is2xx(res)) return null;
+        JsonNode data = parseJsonSafely(res.body()).path("data");
+        if (!data.isArray() || data.isEmpty()) return null;
+        JsonNode values = data.get(0).path("values");
+        if (values.isArray() && !values.isEmpty()) {
+            long val = values.get(0).path("value").asLong(-1L);
+            return val >= 0 ? val : null;
+        }
+        return null;
+    }
+
+    private TransportResponse executeGetSafely(String url, String token, int timeoutSeconds) {
+        try {
+            return httpTransport.execute(buildGraphGetRequest(url, token, timeoutSeconds));
+        } catch (Exception ex) {
+            log.debug("Optional Instagram Graph GET failed cleanly: {}", ex.getClass().getSimpleName());
+            return null;
+        }
+    }
+
+    private JsonNode parseJsonSafely(String body) {
+        if (!hasText(body)) return objectMapper.createObjectNode();
+        try {
+            return objectMapper.readTree(body);
+        } catch (Exception ex) {
+            return objectMapper.createObjectNode();
+        }
+    }
+
+    private static Long readOptionalLong(JsonNode node, String field) {
+        JsonNode val = node.path(field);
+        return val.isNumber() ? val.asLong() : null;
     }
 
     @Transactional

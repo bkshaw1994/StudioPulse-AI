@@ -1200,6 +1200,12 @@ function ContentFormatSection({
             >
               {badgeLabel} &bull; {rawVideos.length}
             </span>
+            {isShortSection && instagramStatus?.connected && (
+              <span className="inline-flex items-center gap-1 rounded-full border border-fuchsia-500/40 bg-fuchsia-500/10 px-2.5 py-0.5 text-[10px] font-semibold text-fuchsia-300">
+                <Instagram className="h-3 w-3" />
+                IG @{instagramStatus.connectedUsername || "connected"}
+              </span>
+            )}
           </div>
           <p className="text-xs text-studio-muted mt-0.5">{subtitle}</p>
         </div>

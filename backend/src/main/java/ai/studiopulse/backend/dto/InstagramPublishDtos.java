@@ -71,4 +71,34 @@ public final class InstagramPublishDtos {
         @Size(max = 2200)
         String caption
     ) {}
+
+    public record InstagramMediaItemDto(
+        String id,
+        String caption,
+        String mediaType,
+        String mediaProductType,
+        String permalink,
+        String thumbnailUrl,
+        String timestamp,
+        Long likeCount,
+        Long commentsCount,
+        Long playsCount
+    ) {}
+
+    public record InstagramOverviewResponse(
+        boolean connected,
+        String igUserId,
+        String username,
+        String profileName,
+        String profilePictureUrl,
+        Long followersCount,
+        Long followsCount,
+        Long mediaCount,
+        long totalReelsPublishedFromStudio,
+        long totalRecentLikes,
+        long totalRecentComments,
+        long totalRecentPlays,
+        java.util.List<InstagramMediaItemDto> recentMedia,
+        String note
+    ) {}
 }

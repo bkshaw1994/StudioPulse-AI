@@ -468,6 +468,90 @@ class InstagramPublishServiceTest {
         ).getBody();
         assertThat(fileRes).isNotNull();
         assertThat(fileRes.mediaId()).isEqualTo("IG_SHORT_MED_1");
+
+        // Verify Instagram Overview insights (connected vs disconnected)
+        InstagramPublishService disconnectedSvc = new InstagramPublishService(
+            userRepository, encryptionService, appProperties, objectMapper, (StringRedisTemplate) null, r -> new TransportResponse(404, "{}"), ms -> {}
+        );
+        user.setEncryptedInstagramOauth(null);
+        user.setInstagramOauthIv(null);
+        var disconnectedOverview = disconnectedSvc.getOverview(user.getId());
+        assertThat(disconnectedOverview.connected()).isFalse();
+        assertThat(disconnectedOverview.recentMedia()).isEmpty();
+
+        InstagramPublishService overviewSvc = new InstagramPublishService(
+            userRepository,
+            encryptionService,
+            appProperties,
+            objectMapper,
+            (StringRedisTemplate) null,
+            req -> {
+                String u = req.uri().toString();
+                if (u.contains("/IG_MAN_1?fields=")) {
+                    return new TransportResponse(200, "{\"id\":\"IG_MAN_1\",\"username\":\"creator_reels\",\"name\":\"BK Creator\",\"followers_count\":1250,\"follows_count\":42,\"media_count\":18}");
+                }
+                if (u.contains("/IG_MAN_1/media?fields=")) {
+                    return new TransportResponse(200, "{\"data\":[{\"id\":\"M_1\",\"caption\":\"Clutch Reel #reels\",\"media_type\":\"VIDEO\",\"media_product_type\":\"REELS\",\"permalink\":\"https://www.instagram.com/reel/M1/\",\"timestamp\":\"2026-12-22T10:00:00+0000\",\"like_count\":145,\"comments_count\":19}]}");
+                }
+                if (u.contains("/M_1/insights?metric=plays")) {
+                    return new TransportResponse(200, "{\"data\":[{\"name\":\"plays\",\"values\":[{\"value\":4200}]}]}");
+                }
+                return new TransportResponse(404, "{}");
+            },
+            ms -> {}
+        );
+        overviewSvc.connectWithToken(user.getId(), new ConnectInstagramTokenRequest("EAAB_OVERVIEW_TOK", "IG_MAN_1", "creator_reels"));
+        var overviewController = new InstagramPublishController(overviewSvc, Mockito.mock(HistoryService.class));
+        var overview = overviewController.getOverview(new CustomUserDetails(user)).getBody();
+        assertThat(overview).isNotNull();
+        assertThat(overview.connected()).isTrue();
+        assertThat(overview.followersCount()).isEqualTo(1250L);
+        assertThat(overview.totalRecentLikes()).isEqualTo(145L);
+        assertThat(overview.totalRecentComments()).isEqualTo(19L);
+        assertThat(overview.totalRecentPlays()).isEqualTo(4200L);
+        assertThat(overview.recentMedia()).hasSize(1);
+
+        // Overview fallback paths: queuedShortRepository count + metric=views + graph.instagram.com fallback
+        var qRepo = Mockito.mock(ai.studiopulse.backend.repository.QueuedShortRepository.class);
+        when(qRepo.findAllByUserIdOrderByCreatedAtDesc(user.getId())).thenReturn(java.util.List.of(
+            ai.studiopulse.backend.entity.QueuedShort.builder()
+                .id(UUID.randomUUID())
+                .userId(user.getId())
+                .sourceVideoId("v1")
+                .sourceVideoTitle("T")
+                .shortTitle("S")
+                .publishedInstagramMediaId("IG_M1")
+                .build()
+        ));
+        InstagramPublishService igFallbackOverviewSvc = new InstagramPublishService(
+            userRepository,
+            encryptionService,
+            appProperties,
+            objectMapper,
+            (StringRedisTemplate) null,
+            req -> {
+                String u = req.uri().toString();
+                if (u.contains("/IG_MAN_1?fields=") || u.contains("/IG_MAN_1/media?fields=")) {
+                    return new TransportResponse(400, "{\"error\":{\"message\":\"Unsupported get request\"}}");
+                }
+                if (u.contains("graph.instagram.com/v22.0/me?fields=")) {
+                    return new TransportResponse(200, "{\"id\":\"IG_MAN_1\",\"username\":\"ig_fallback\"}");
+                }
+                if (u.contains("graph.instagram.com/v22.0/me/media")) {
+                    return new TransportResponse(200, "{\"data\":[{\"id\":\"M_2\",\"media_type\":\"VIDEO\",\"media_product_type\":\"REELS\",\"like_count\":12,\"comments_count\":2}]}");
+                }
+                if (u.contains("/M_2/insights?metric=views")) {
+                    return new TransportResponse(200, "{\"data\":[{\"values\":[{\"value\":300}]}]}");
+                }
+                return new TransportResponse(404, "{}");
+            },
+            ms -> {}
+        );
+        org.springframework.test.util.ReflectionTestUtils.setField(igFallbackOverviewSvc, "queuedShortRepository", qRepo);
+        var fallbackOverview = igFallbackOverviewSvc.getOverview(user.getId());
+        assertThat(fallbackOverview.totalReelsPublishedFromStudio()).isEqualTo(1L);
+        assertThat(fallbackOverview.totalRecentPlays()).isEqualTo(300L);
+        assertThat(fallbackOverview.recentMedia()).hasSize(1);
     }
 
     private static String extractQueryParam(String url, String key) {

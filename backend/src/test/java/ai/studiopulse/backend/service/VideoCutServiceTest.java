@@ -394,5 +394,25 @@ class VideoCutServiceTest {
         );
         byte[] reelBytes = reelDlSvc.downloadFullYoutubeShortMp4("vidShort123");
         assertThat(reelBytes.length).isGreaterThan(8);
+
+        VideoCutService reelBotFailSvc = new VideoCutService(
+            tempDir,
+            (cmd, timeout) -> new VideoCutService.CommandResult(1, "Sign in to confirm you're not a bot"),
+            fakeFfmpeg.toString(),
+            fakeYtDlp.toString()
+        );
+        assertThatThrownBy(() -> reelBotFailSvc.downloadFullYoutubeShortMp4("vidShort123"))
+            .isInstanceOf(BadRequestException.class)
+            .hasMessageContaining("viewer verification");
+
+        VideoCutService reel403Svc = new VideoCutService(
+            tempDir,
+            (cmd, timeout) -> new VideoCutService.CommandResult(1, "ERROR: HTTP Error 403 Forbidden"),
+            fakeFfmpeg.toString(),
+            fakeYtDlp.toString()
+        );
+        assertThatThrownBy(() -> reel403Svc.downloadFullYoutubeShortMp4("vidShort123"))
+            .isInstanceOf(BadRequestException.class)
+            .hasMessageContaining("HTTP 403");
     }
 }

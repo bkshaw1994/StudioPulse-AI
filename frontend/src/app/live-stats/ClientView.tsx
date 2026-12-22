@@ -7,7 +7,9 @@ import {
   ExternalLink,
   Eye,
   Film,
+  Instagram,
   MessageSquare,
+  Play,
   Scissors,
   ThumbsUp,
   Tv,
@@ -16,9 +18,11 @@ import {
 import { StudioShell } from "@/components/StudioShell";
 import { StudioLoadingState } from "@/components/LoadingState";
 import { PaginationBar } from "@/components/PaginationBar";
-import { computeFormatLikesStats, computeLiveStatsSummary } from "@/lib/liveStats";
+import { api } from "@/lib/api";
+import { computeFormatLikesStats, computeLiveStatsSummary, formatLiveCount } from "@/lib/liveStats";
 import { paginateItems } from "@/lib/pagination";
 import { useStudioWorkspace } from "@/store/useStudioWorkspace";
+import type { InstagramOverviewResponse } from "@/types/api";
 
 type LiveLikesFormatTab = "all" | "videos" | "shorts";
 type LiveLikesSortMode = "likes" | "recent";
@@ -38,6 +42,17 @@ export default function LiveStatsPage() {
   const [sortMode, setSortMode] = useState<LiveLikesSortMode>("likes");
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
+  const [instagramOverview, setInstagramOverview] = useState<InstagramOverviewResponse | null>(null);
+
+  useEffect(() => {
+    if (!user) return;
+    void api
+      .getInstagramOverview()
+      .then((res) => setInstagramOverview(res))
+      .catch(() => {
+        // optional Instagram integration
+      });
+  }, [user]);
 
   const error = workspaceError;
   const summary = useMemo(() => computeLiveStatsSummary(snapshot), [snapshot]);
@@ -332,6 +347,109 @@ export default function LiveStatsPage() {
                     }}
                   />
                 </div>
+              )}
+            </section>
+
+            <section
+              aria-label="Instagram Reels Live Stats"
+              className="rounded-2xl border border-fuchsia-500/30 bg-studio-surface p-5 sm:p-6 space-y-4"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5">
+                  <Instagram className="h-5 w-5 text-fuchsia-400" />
+                  <div>
+                    <h2 className="text-sm sm:text-base font-bold text-studio-ink">
+                      Instagram Reels Live Metrics
+                    </h2>
+                    <p className="text-xs text-studio-muted">
+                      {instagramOverview?.connected
+                        ? `Connected account: @${instagramOverview.username || "instagram"}`
+                        : "Connect Instagram in Direct Publish to pull live follower, like, and play counts."}
+                    </p>
+                  </div>
+                </div>
+                {!instagramOverview?.connected && (
+                  <Link
+                    href="/youtube-publish#instagram-reels"
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-fuchsia-500/45 bg-fuchsia-500/15 px-3 py-1.5 text-xs font-semibold text-fuchsia-200 hover:bg-fuchsia-500/25"
+                  >
+                    <Instagram className="h-3.5 w-3.5" />
+                    Connect Instagram
+                  </Link>
+                )}
+              </div>
+
+              {instagramOverview?.connected && (
+                <>
+                  <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+                    <div className="rounded-xl border border-studio-border bg-studio-bg p-3.5">
+                      <p className="text-[11px] uppercase tracking-wider text-studio-muted">Followers</p>
+                      <p className="mt-1 text-xl font-bold font-mono text-studio-ink">
+                        {formatLiveCount(instagramOverview.followersCount)}
+                      </p>
+                    </div>
+                    <div className="rounded-xl border border-studio-border bg-studio-bg p-3.5">
+                      <p className="text-[11px] uppercase tracking-wider text-studio-muted">Total Media</p>
+                      <p className="mt-1 text-xl font-bold font-mono text-studio-ink">
+                        {formatLiveCount(instagramOverview.mediaCount)}
+                      </p>
+                    </div>
+                    <div className="rounded-xl border border-studio-border bg-studio-bg p-3.5">
+                      <p className="text-[11px] uppercase tracking-wider text-studio-muted">Recent Likes</p>
+                      <p className="mt-1 text-xl font-bold font-mono text-fuchsia-300">
+                        {formatLiveCount(instagramOverview.totalRecentLikes)}
+                      </p>
+                    </div>
+                    <div className="rounded-xl border border-studio-border bg-studio-bg p-3.5">
+                      <p className="text-[11px] uppercase tracking-wider text-studio-muted">Recent Comments</p>
+                      <p className="mt-1 text-xl font-bold font-mono text-studio-pulse">
+                        {formatLiveCount(instagramOverview.totalRecentComments)}
+                      </p>
+                    </div>
+                    <div className="rounded-xl border border-studio-border bg-studio-bg p-3.5">
+                      <p className="text-[11px] uppercase tracking-wider text-studio-muted">Recent Plays</p>
+                      <p className="mt-1 text-xl font-bold font-mono text-studio-emerald">
+                        {instagramOverview.totalRecentPlays > 0
+                          ? formatLiveCount(instagramOverview.totalRecentPlays)
+                          : "—"}
+                      </p>
+                    </div>
+                  </div>
+
+                  {instagramOverview.recentMedia.length > 0 && (
+                    <div className="space-y-2">
+                      {instagramOverview.recentMedia.slice(0, 8).map((media) => (
+                        <div
+                          key={media.id}
+                          className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded-xl border border-studio-border bg-studio-bg px-3.5 py-2.5 text-xs"
+                        >
+                          <div className="min-w-0">
+                            <p className="font-semibold text-studio-ink truncate">
+                              {media.caption?.split(/\r?\n/)[0]?.trim() || "Instagram Reel"}
+                            </p>
+                            <p className="text-[11px] font-mono text-studio-muted">
+                              {media.mediaProductType || media.mediaType || "REELS"} &bull; Likes:{" "}
+                              {(media.likeCount ?? 0).toLocaleString()} &bull; Comments:{" "}
+                              {(media.commentsCount ?? 0).toLocaleString()}
+                              {media.playsCount != null && ` • Plays: ${media.playsCount.toLocaleString()}`}
+                            </p>
+                          </div>
+                          {media.permalink && (
+                            <a
+                              href={media.permalink}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-fuchsia-500/40 bg-fuchsia-500/15 px-2.5 py-1 text-[11px] font-semibold text-fuchsia-200 hover:bg-fuchsia-500/25"
+                            >
+                              <ExternalLink className="h-3 w-3" />
+                              Open Reel
+                            </a>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </>
               )}
             </section>
           </>

@@ -10,6 +10,7 @@ import type {
   GenerationRunResponse,
   HistoryEventResponse,
   InstagramConnectionStatusResponse,
+  InstagramOverviewResponse,
   LiveYoutubeVideoResponse,
   ModifierType,
   OauthUrlResponse,
@@ -712,6 +713,11 @@ export const api = {
 
   getInstagramStatus: () =>
     request<InstagramConnectionStatusResponse>("/api/instagram/status", {
+      method: "GET",
+    }),
+
+  getInstagramOverview: () =>
+    request<InstagramOverviewResponse>("/api/instagram/overview", {
       method: "GET",
     }),
 

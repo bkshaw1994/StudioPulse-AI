@@ -3,6 +3,7 @@ package ai.studiopulse.backend.controller;
 import ai.studiopulse.backend.dto.InstagramPublishDtos.ConnectInstagramTokenRequest;
 import ai.studiopulse.backend.dto.InstagramPublishDtos.InstagramConnectionStatusResponse;
 import ai.studiopulse.backend.dto.InstagramPublishDtos.InstagramOauthUrlResponse;
+import ai.studiopulse.backend.dto.InstagramPublishDtos.InstagramOverviewResponse;
 import ai.studiopulse.backend.dto.InstagramPublishDtos.PublishYoutubeShortInstagramRequest;
 import ai.studiopulse.backend.dto.InstagramPublishDtos.SaveInstagramOauthCredentialsRequest;
 import ai.studiopulse.backend.dto.InstagramPublishDtos.UploadedInstagramReelResult;
@@ -48,6 +49,14 @@ public class InstagramPublishController {
         @AuthenticationPrincipal CustomUserDetails principal
     ) {
         return ResponseEntity.ok(instagramPublishService.getStatus(principal.getId()));
+    }
+
+    @GetMapping("/overview")
+    @Operation(summary = "Fetch live Instagram profile, recent Reels metrics, and play/like totals")
+    public ResponseEntity<InstagramOverviewResponse> getOverview(
+        @AuthenticationPrincipal CustomUserDetails principal
+    ) {
+        return ResponseEntity.ok(instagramPublishService.getOverview(principal.getId()));
     }
 
     @PutMapping("/oauth/credentials")

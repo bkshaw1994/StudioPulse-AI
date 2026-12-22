@@ -110,4 +110,48 @@ describe("milestone celebrations", () => {
 
     assert.deepEqual(milestones, []);
   });
+
+  it("detects and formats Instagram follower, like, play, and per-Reel milestones when connected", () => {
+    const snapshot = makeSnapshot();
+    const igOverview = {
+      connected: true,
+      igUserId: "178414",
+      username: "bk_reels",
+      profileName: "BK Reels",
+      profilePictureUrl: null,
+      followersCount: 1_400,
+      followsCount: 15,
+      mediaCount: 8,
+      totalReelsPublishedFromStudio: 2,
+      totalRecentLikes: 450,
+      totalRecentComments: 20,
+      totalRecentPlays: 18_000,
+      recentMedia: [
+        {
+          id: "M99",
+          caption: "Boss Clutch Reel #reels",
+          mediaType: "VIDEO",
+          mediaProductType: "REELS",
+          permalink: "https://www.instagram.com/reel/M99/",
+          thumbnailUrl: null,
+          timestamp: "2026-12-22T00:00:00+0000",
+          likeCount: 120,
+          commentsCount: 8,
+          playsCount: 5_000,
+        },
+      ],
+      note: null,
+    };
+
+    const milestones = getShareableMilestones(snapshot, igOverview);
+    const ids = milestones.map((m) => m.id);
+    assert.ok(ids.includes("ig-followers-1000"));
+    assert.ok(ids.includes("ig-likes-250"));
+    assert.ok(ids.includes("ig-plays-10000"));
+    assert.ok(ids.includes("ig-reel-likes-M99"));
+
+    const igPost = buildCelebrationPost(snapshot, milestones.find((m) => m.id === "ig-reel-likes-M99")!, igOverview);
+    assert.match(igPost, /@bk_reels/);
+    assert.match(igPost, /https:\/\/www\.instagram\.com\/reel\/M99\//);
+  });
 });

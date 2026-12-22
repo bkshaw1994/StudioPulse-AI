@@ -175,4 +175,34 @@ describe("creatorRank milestone and stamp system", () => {
     assert.equal(hidden.currentRank, null);
     assert.equal(hidden.stampedCount, 0);
   });
+
+  it("unlocks Instagram follower, reels, likes, and plays stamps when Instagram overview is connected", () => {
+    const withIg = computeCreatorRankSummary(makeSnapshot(), {
+      connected: true,
+      igUserId: "178414",
+      username: "bk_creator",
+      profileName: "BK Creator",
+      profilePictureUrl: null,
+      followersCount: 1_250,
+      followsCount: 40,
+      mediaCount: 14,
+      totalReelsPublishedFromStudio: 3,
+      totalRecentLikes: 320,
+      totalRecentComments: 25,
+      totalRecentPlays: 12_500,
+      recentMedia: [],
+      note: null,
+    });
+
+    assert.equal(withIg.instagramFollowers, 1_250);
+    assert.equal(withIg.instagramReelsCount, 14);
+    assert.equal(withIg.instagramLikes, 320);
+    assert.equal(withIg.instagramPlays, 12_500);
+    const unlockedIds = new Set(withIg.stamps.filter((s) => s.unlocked).map((s) => s.id));
+    assert.ok(unlockedIds.has("ig-followers-1"));
+    assert.ok(unlockedIds.has("ig-followers-1k"));
+    assert.ok(unlockedIds.has("ig-reels-10"));
+    assert.ok(unlockedIds.has("ig-likes-250"));
+    assert.ok(unlockedIds.has("ig-plays-10k"));
+  });
 });

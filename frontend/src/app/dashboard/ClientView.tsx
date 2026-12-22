@@ -16,6 +16,7 @@ import {
   GitCompare,
   History,
   Image as ImageIcon,
+  Instagram,
   Loader2,
   Play,
   ArrowLeftRight,
@@ -47,6 +48,7 @@ import {
 } from "@/store/workspaceSlice";
 import {
   GenerationRunResponse,
+  InstagramOverviewResponse,
   ModifierType,
   PublishingKitDto,
   SectionType,
@@ -107,8 +109,19 @@ export default function ChannelDashboardPage() {
   const [tutorialOpen, setTutorialOpen] = useState(false);
   const [savingTutorial, setSavingTutorial] = useState(false);
   const [tutorialAutoChecked, setTutorialAutoChecked] = useState(false);
+  const [instagramOverview, setInstagramOverview] = useState<InstagramOverviewResponse | null>(null);
   const error = localError ?? workspaceError;
   const setError = setLocalError;
+
+  useEffect(() => {
+    if (!user) return;
+    void api
+      .getInstagramOverview()
+      .then((res) => setInstagramOverview(res))
+      .catch(() => {
+        // optional Instagram status
+      });
+  }, [user]);
 
   useEffect(() => {
     if (loading || !user || tutorialAutoChecked) return;
@@ -479,6 +492,25 @@ export default function ChannelDashboardPage() {
                       {channelSnapshot.subscriberText}
                     </span>
                   )}
+                  {instagramOverview?.connected ? (
+                    <Link
+                      href="/youtube-publish#instagram-reels"
+                      className="inline-flex items-center gap-1 rounded-full border border-fuchsia-500/40 bg-fuchsia-500/10 px-2.5 py-0.5 text-[11px] font-semibold text-fuchsia-300 hover:bg-fuchsia-500/20"
+                    >
+                      <Instagram className="h-3 w-3" />
+                      IG @{instagramOverview.username || "connected"}
+                      {instagramOverview.followersCount != null &&
+                        ` • ${instagramOverview.followersCount.toLocaleString()} followers`}
+                    </Link>
+                  ) : (
+                    <Link
+                      href="/youtube-publish#instagram-reels"
+                      className="inline-flex items-center gap-1 rounded-full border border-studio-border bg-studio-bg px-2.5 py-0.5 text-[11px] font-medium text-studio-muted hover:border-fuchsia-400 hover:text-studio-ink"
+                    >
+                      <Instagram className="h-3 w-3 text-fuchsia-400" />
+                      Connect Instagram Reels
+                    </Link>
+                  )}
                 </div>
                 {channel.youtubeUrl && (
                   <p className="truncate font-mono text-xs text-studio-muted">{channel.youtubeUrl}</p>
@@ -571,7 +603,7 @@ export default function ChannelDashboardPage() {
               href="/youtube-publish"
               title="Direct Publish"
               badge="BETA"
-              description="Connect YouTube OAuth, push metadata & rollback"
+              description="Connect YouTube & Instagram OAuth, push updates & Reels"
               icon={<Send className="h-4 w-4 text-studio-amber" />}
             />
           </div>

@@ -357,6 +357,7 @@ test("api client exercises all workspace, AI, thumbnail, YouTube Publish, and SS
     await api.getYoutubeOauthAuthorizeUrl();
     await api.disconnectYoutubeOauth();
     await api.getInstagramStatus();
+    await api.getInstagramOverview();
     await api.saveInstagramCredentials({
       appId: "1234567890",
       appSecret: "meta-secret",

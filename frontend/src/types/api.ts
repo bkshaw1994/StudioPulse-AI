@@ -289,6 +289,36 @@ export interface UploadedInstagramReelResult {
   permalink: string;
 }
 
+export interface InstagramMediaItemDto {
+  id: string;
+  caption: string;
+  mediaType: string;
+  mediaProductType: string;
+  permalink: string;
+  thumbnailUrl: string | null;
+  timestamp: string;
+  likeCount: number | null;
+  commentsCount: number | null;
+  playsCount: number | null;
+}
+
+export interface InstagramOverviewResponse {
+  connected: boolean;
+  igUserId: string | null;
+  username: string | null;
+  profileName: string | null;
+  profilePictureUrl: string | null;
+  followersCount: number | null;
+  followsCount: number | null;
+  mediaCount: number | null;
+  totalReelsPublishedFromStudio: number;
+  totalRecentLikes: number;
+  totalRecentComments: number;
+  totalRecentPlays: number;
+  recentMedia: InstagramMediaItemDto[];
+  note: string | null;
+}
+
 export interface YoutubeAutoReplySettingsResponse {
   enabled: boolean;
   instructions: string;
