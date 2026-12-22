@@ -44,7 +44,7 @@ function makeSnapshot(overrides: Partial<ChannelSnapshotDto> = {}): ChannelSnaps
 }
 
 describe("milestone celebrations", () => {
-  it("detects achieved subscriber, channel view, video view, and video like milestones", () => {
+  it("detects achieved subscriber, channel view, channel like, video view, and video like milestones", () => {
     const milestones = getShareableMilestones(makeSnapshot());
 
     assert.deepEqual(
@@ -52,13 +52,15 @@ describe("milestone celebrations", () => {
       [
         "subscribers-1000",
         "channel-views-100000",
+        "channel-likes-1000",
         "video-views-video123456",
         "video-likes-video123456",
       ]
     );
     assert.equal(milestones[0].value, 1_700);
-    assert.equal(milestones[2].title, '100K views on "A big video"');
-    assert.equal(milestones[3].title, '1K likes on "A big video"');
+    assert.equal(milestones[2].title, "1K likes");
+    assert.equal(milestones[3].title, '100K views on "A big video"');
+    assert.equal(milestones[4].title, '1K likes on "A big video"');
   });
 
   it("does not mistake recent video views for lifetime channel views", () => {
@@ -71,7 +73,7 @@ describe("milestone celebrations", () => {
 
   it("creates a post that includes the channel or video link", () => {
     const snapshot = makeSnapshot();
-    const milestone = getShareableMilestones(snapshot)[3];
+    const milestone = getShareableMilestones(snapshot)[4];
 
     const post = buildCelebrationPost(snapshot, milestone);
 

@@ -83,6 +83,8 @@ describe("liveStats helpers", () => {
       subscribersDisplay: "—",
       viewsCount: null,
       viewsDisplay: "—",
+      likesCount: null,
+      likesDisplay: "—",
       moneyEarnedUsd: null,
       moneyEarnedDisplay: "—",
       moneySynced: false,
@@ -91,10 +93,11 @@ describe("liveStats helpers", () => {
     });
   });
 
-  it("uses synced YouTube Analytics revenue, lifetime views, and comments when available", () => {
+  it("uses synced YouTube Analytics revenue, lifetime views, likes, and comments when available", () => {
     const summary = computeLiveStatsSummary(
       makeSnapshot({
         channelTotalViews: 25000,
+        totalLikes: 320,
         totalComments: 40,
         estimatedRevenueUsd: 312.45,
         revenueSynced: true,
@@ -103,6 +106,8 @@ describe("liveStats helpers", () => {
     assert.equal(summary.subscribersDisplay, "1,500");
     assert.equal(summary.viewsCount, 25000);
     assert.equal(summary.viewsDisplay, "25,000");
+    assert.equal(summary.likesCount, 320);
+    assert.equal(summary.likesDisplay, "320");
     assert.equal(summary.moneyEarnedUsd, 312.45);
     assert.equal(summary.moneyEarnedDisplay, "$312.45");
     assert.equal(summary.moneySynced, true);
@@ -114,6 +119,8 @@ describe("liveStats helpers", () => {
     const summary = computeLiveStatsSummary(makeSnapshot());
     assert.equal(summary.subscribersDisplay, "1,500");
     assert.equal(summary.viewsCount, 4000);
+    assert.equal(summary.likesCount, 180);
+    assert.equal(summary.likesDisplay, "180");
     assert.equal(summary.commentsCount, 25);
     assert.equal(summary.moneySynced, false);
     assert.equal(summary.moneyEarnedUsd, null);
@@ -128,6 +135,7 @@ describe("liveStats helpers", () => {
     );
     assert.equal(noVideos.subscribersDisplay, "—");
     assert.equal(noVideos.viewsDisplay, "—");
+    assert.equal(noVideos.likesDisplay, "—");
     assert.equal(noVideos.commentsDisplay, "—");
     assert.equal(noVideos.moneyEarnedDisplay, "—");
   });

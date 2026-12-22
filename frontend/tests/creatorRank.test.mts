@@ -64,16 +64,31 @@ describe("creatorRank milestone and stamp system", () => {
     assert.equal(summary.stampedCount, 3);
   });
 
-  it("unlocks subscriber milestone stamps progressively up to max tier", () => {
+  it("unlocks subscriber and likes milestone stamps progressively up to max tier", () => {
     const silver = computeCreatorRankSummary(
-      makeSnapshot({ subscriberText: "250K subscribers", channelTotalViews: 2_500_000, videoCount: 60 })
+      makeSnapshot({
+        subscriberText: "250K subscribers",
+        channelTotalViews: 2_500_000,
+        totalLikes: 1_500,
+        videoCount: 60,
+      })
     );
     assert.equal(silver.currentRank?.rankTitle, "Silver Creator");
     assert.equal(silver.nextRank?.rankTitle, "Gold Creator");
     assert.equal(silver.remainingSubscribersToNext, 750_000);
+    assert.equal(silver.likes, 1_500);
+    assert.deepEqual(
+      silver.stamps.filter((s) => s.category === "likes" && s.unlocked).map((s) => s.id),
+      ["likes-100", "likes-500", "likes-1k"]
+    );
 
     const redDiamond = computeCreatorRankSummary(
-      makeSnapshot({ subscriberText: "120M subscribers", channelTotalViews: 50_000_000, videoCount: 100 })
+      makeSnapshot({
+        subscriberText: "120M subscribers",
+        channelTotalViews: 50_000_000,
+        totalLikes: 1_200_000,
+        videoCount: 100,
+      })
     );
     assert.equal(redDiamond.currentRank?.rankTitle, "Red Diamond");
     assert.equal(redDiamond.nextRank, null);
@@ -88,6 +103,7 @@ describe("creatorRank milestone and stamp system", () => {
     );
     assert.equal(hidden.subscribers, null);
     assert.equal(hidden.views, null);
+    assert.equal(hidden.likes, null);
     assert.equal(hidden.currentRank, null);
     assert.equal(hidden.stampedCount, 0);
   });

@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useMemo } from "react";
-import { DollarSign, Eye, MessageSquare, Tv, Users } from "lucide-react";
+import { DollarSign, Eye, MessageSquare, ThumbsUp, Tv, Users } from "lucide-react";
 import { StudioShell } from "@/components/StudioShell";
 import { StudioLoadingState } from "@/components/LoadingState";
 import { computeLiveStatsSummary } from "@/lib/liveStats";
@@ -40,6 +40,12 @@ export default function LiveStatsPage() {
       accentClass: "text-studio-accent",
     },
     {
+      label: "Live Likes",
+      value: summary.likesDisplay,
+      icon: ThumbsUp,
+      accentClass: "text-studio-rose",
+    },
+    {
       label: "Live Money Earned",
       value: summary.moneyEarnedDisplay,
       icon: DollarSign,
@@ -68,7 +74,7 @@ export default function LiveStatsPage() {
         ) : undefined
       }
     >
-      <main className="mx-auto w-full max-w-4xl flex-1 px-4 sm:px-6 py-8 flex flex-col justify-center">
+      <main className="mx-auto w-full max-w-5xl flex-1 px-4 sm:px-6 py-8 flex flex-col justify-center">
         {error && (
           <div className="mb-6 rounded-xl border border-studio-rose/40 bg-studio-rose/10 px-4 py-3 text-sm text-studio-rose">
             {error}
@@ -91,7 +97,7 @@ export default function LiveStatsPage() {
         ) : (
           <section
             aria-label="Live channel stats"
-            className="grid grid-cols-1 sm:grid-cols-2 gap-4 sm:gap-6"
+            className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-6"
           >
             {blocks.map((block) => {
               const Icon = block.icon;

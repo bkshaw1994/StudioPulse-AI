@@ -1,6 +1,7 @@
 import type { ChannelSnapshotDto } from "../types/api";
+import { extractChannelLikesCount } from "./liveStats.ts";
 
-export type StampCategory = "subscribers" | "views" | "uploads";
+export type StampCategory = "subscribers" | "views" | "likes" | "uploads";
 
 export type StampTierTone =
   | "muted"
@@ -35,6 +36,7 @@ export interface CreatorProfileRankSummary {
   hasLiveMetrics: boolean;
   subscribers: number | null;
   views: number | null;
+  likes: number | null;
   uploads: number | null;
   currentRank: RankTierDefinition | null;
   nextRank: RankTierDefinition | null;
@@ -138,7 +140,7 @@ export const SUBSCRIBER_RANKS: RankTierDefinition[] = [
 
 interface SecondaryMilestoneDef {
   id: string;
-  category: "views" | "uploads";
+  category: "views" | "likes" | "uploads";
   rankTitle: string;
   stampLabel: string;
   threshold: number;
@@ -190,6 +192,63 @@ const VIEWS_MILESTONES: SecondaryMilestoneDef[] = [
     stampLabel: "10M VIEWS",
     threshold: 10_000_000,
     thresholdLabel: "10M views",
+    tone: "rose",
+  },
+];
+
+const LIKES_MILESTONES: SecondaryMilestoneDef[] = [
+  {
+    id: "likes-100",
+    category: "likes",
+    rankTitle: "First Hundred",
+    stampLabel: "100 LIKES",
+    threshold: 100,
+    thresholdLabel: "100 likes",
+    tone: "rose",
+  },
+  {
+    id: "likes-500",
+    category: "likes",
+    rankTitle: "Crowd Favorite",
+    stampLabel: "500 LIKES",
+    threshold: 500,
+    thresholdLabel: "500 likes",
+    tone: "emerald",
+  },
+  {
+    id: "likes-1k",
+    category: "likes",
+    rankTitle: "Appreciated Voice",
+    stampLabel: "1K LIKES",
+    threshold: 1_000,
+    thresholdLabel: "1,000 likes",
+    tone: "pulse",
+  },
+  {
+    id: "likes-10k",
+    category: "likes",
+    rankTitle: "Beloved Creator",
+    stampLabel: "10K LIKES",
+    threshold: 10_000,
+    thresholdLabel: "10K likes",
+    tone: "accent",
+  },
+  {
+    id: "likes-100k",
+    category: "likes",
+    rankTitle: "Fan Phenomenon",
+    stampLabel: "100K LIKES",
+    threshold: 100_000,
+    thresholdLabel: "100K likes",
+    tone: "amber",
+  },
+  {
+    id: "likes-1m",
+    category: "likes",
+    rankTitle: "Heart Magnet",
+    stampLabel: "1M LIKES",
+    threshold: 1_000_000,
+    thresholdLabel: "1M likes",
     tone: "rose",
   },
 ];
@@ -275,7 +334,11 @@ export function computeCreatorRankSummary(
   snapshot: ChannelSnapshotDto | null
 ): CreatorProfileRankSummary {
   const subscriberStampsBase = SUBSCRIBER_RANKS.slice(1); // Actual milestone stamps start at 50+ subs
-  const emptyTotal = subscriberStampsBase.length + VIEWS_MILESTONES.length + UPLOAD_MILESTONES.length;
+  const emptyTotal =
+    subscriberStampsBase.length +
+    VIEWS_MILESTONES.length +
+    LIKES_MILESTONES.length +
+    UPLOAD_MILESTONES.length;
 
   if (!snapshot) {
     const emptyStamps: MilestoneStamp[] = [
@@ -291,6 +354,7 @@ export function computeCreatorRankSummary(
         progressPct: 0,
       })),
       ...VIEWS_MILESTONES.map((m) => ({ ...m, unlocked: false, progressPct: 0 })),
+      ...LIKES_MILESTONES.map((m) => ({ ...m, unlocked: false, progressPct: 0 })),
       ...UPLOAD_MILESTONES.map((m) => ({ ...m, unlocked: false, progressPct: 0 })),
     ];
 
@@ -298,6 +362,7 @@ export function computeCreatorRankSummary(
       hasLiveMetrics: false,
       subscribers: null,
       views: null,
+      likes: null,
       uploads: null,
       currentRank: null,
       nextRank: null,
@@ -323,6 +388,7 @@ export function computeCreatorRankSummary(
     snapshot.channelTotalViews != null || (snapshot.videos ?? []).length > 0 || viewsCandidate > 0
       ? viewsCandidate
       : null;
+  const likes = extractChannelLikesCount(snapshot);
   const uploads = Math.max(snapshot.videoCount ?? 0, (snapshot.videos ?? []).length);
 
   let currentRank: RankTierDefinition | null = null;
@@ -369,6 +435,11 @@ export function computeCreatorRankSummary(
       unlocked: views != null && views >= m.threshold,
       progressPct: clampProgressPct(views, m.threshold),
     })),
+    ...LIKES_MILESTONES.map((m) => ({
+      ...m,
+      unlocked: likes != null && likes >= m.threshold,
+      progressPct: clampProgressPct(likes, m.threshold),
+    })),
     ...UPLOAD_MILESTONES.map((m) => ({
       ...m,
       unlocked: uploads >= m.threshold,
@@ -382,6 +453,7 @@ export function computeCreatorRankSummary(
     hasLiveMetrics: true,
     subscribers,
     views,
+    likes,
     uploads,
     currentRank,
     nextRank,

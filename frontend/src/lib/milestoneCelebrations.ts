@@ -1,7 +1,13 @@
 import type { ChannelSnapshotDto } from "../types/api";
 import { parseSubscriberCount, SUBSCRIBER_RANKS } from "./creatorRank.ts";
+import { extractChannelLikesCount } from "./liveStats.ts";
 
-export type CelebrationMetric = "subscribers" | "channel_views" | "video_views" | "video_likes";
+export type CelebrationMetric =
+  | "subscribers"
+  | "channel_views"
+  | "channel_likes"
+  | "video_views"
+  | "video_likes";
 
 export interface ShareableMilestone {
   id: string;
@@ -32,6 +38,15 @@ const VIDEO_LIKE_THRESHOLDS = [
   { value: 500, label: "500 video likes" },
   { value: 1_000, label: "1K video likes" },
   { value: 10_000, label: "10K video likes" },
+];
+
+const CHANNEL_LIKE_THRESHOLDS = [
+  { value: 100, label: "100 channel likes" },
+  { value: 500, label: "500 channel likes" },
+  { value: 1_000, label: "1K channel likes" },
+  { value: 10_000, label: "10K channel likes" },
+  { value: 100_000, label: "100K channel likes" },
+  { value: 1_000_000, label: "1M channel likes" },
 ];
 
 function highestReached<T extends { value: number }>(
@@ -82,6 +97,18 @@ export function getShareableMilestones(
       label: channelViews.label,
       title: `${compactCount(channelViews.value)} channel views`,
       value: snapshot.channelTotalViews,
+    });
+  }
+
+  const totalLikes = extractChannelLikesCount(snapshot);
+  const channelLikes = highestReached(CHANNEL_LIKE_THRESHOLDS, totalLikes);
+  if (channelLikes && totalLikes != null) {
+    milestones.push({
+      id: `channel-likes-${channelLikes.value}`,
+      metric: "channel_likes",
+      label: channelLikes.label,
+      title: `${compactCount(channelLikes.value)} likes`,
+      value: totalLikes,
     });
   }
 

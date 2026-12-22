@@ -4,11 +4,30 @@ export interface LiveStatsSummary {
   subscribersDisplay: string;
   viewsCount: number | null;
   viewsDisplay: string;
+  likesCount: number | null;
+  likesDisplay: string;
   moneyEarnedUsd: number | null;
   moneyEarnedDisplay: string;
   moneySynced: boolean;
   commentsCount: number | null;
   commentsDisplay: string;
+}
+
+/** Computes total channel likes from live snapshot totals and per-video like counts without fabricating zeroes when no metrics exist. */
+export function extractChannelLikesCount(snapshot: ChannelSnapshotDto | null): number | null {
+  if (!snapshot) return null;
+  const videoLikesSum = (snapshot.videos ?? []).reduce(
+    (sum, video) =>
+      sum + (Number.isFinite(video.ratingCount) && video.ratingCount > 0 ? video.ratingCount : 0),
+    0
+  );
+  const likesCandidate = Math.max(snapshot.totalLikes ?? 0, videoLikesSum);
+  const hasLikesData =
+    snapshot.totalLikes != null ||
+    Boolean(snapshot.oauthAnalyticsSynced) ||
+    videoLikesSum > 0 ||
+    (snapshot.videos ?? []).length > 0;
+  return hasLikesData ? likesCandidate : null;
 }
 
 /** Formats a numeric subscriber string ("1500 subscribers") or public label ("1.25K subscribers"), or returns "—" when unavailable. */
@@ -46,6 +65,8 @@ export function computeLiveStatsSummary(snapshot: ChannelSnapshotDto | null): Li
       subscribersDisplay: "—",
       viewsCount: null,
       viewsDisplay: "—",
+      likesCount: null,
+      likesDisplay: "—",
       moneyEarnedUsd: null,
       moneyEarnedDisplay: "—",
       moneySynced: false,
@@ -68,6 +89,8 @@ export function computeLiveStatsSummary(snapshot: ChannelSnapshotDto | null): Li
     (snapshot.videos ?? []).length > 0 ||
     viewsCandidate > 0;
   const viewsCount = hasViewsData ? viewsCandidate : null;
+
+  const likesCount = extractChannelLikesCount(snapshot);
 
   const videoCommentsSum = (snapshot.videos ?? []).reduce(
     (sum, video) => sum + (video.commentsCount ?? 0),
@@ -92,6 +115,8 @@ export function computeLiveStatsSummary(snapshot: ChannelSnapshotDto | null): Li
     subscribersDisplay: formatSubscriberDisplay(snapshot.subscriberText),
     viewsCount,
     viewsDisplay: formatLiveCount(viewsCount),
+    likesCount,
+    likesDisplay: formatLiveCount(likesCount),
     moneyEarnedUsd,
     moneyEarnedDisplay: moneySynced ? formatLiveCurrencyUsd(moneyEarnedUsd) : "—",
     moneySynced,

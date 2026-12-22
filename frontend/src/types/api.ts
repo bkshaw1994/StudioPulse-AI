@@ -187,6 +187,7 @@ export interface ChannelSnapshotDto {
   avgViewDurationSeconds?: number;
   totalSubscribersGained?: number;
   channelTotalViews?: number;
+  totalLikes?: number;
   totalComments?: number;
   estimatedRevenueUsd?: number;
   revenueSynced?: boolean;

@@ -13,6 +13,7 @@ import {
   Send,
   Stamp,
   Sparkles,
+  ThumbsUp,
   Tv,
   Users,
 } from "lucide-react";
@@ -87,6 +88,11 @@ const CATEGORY_META: Record<
     subtitle: "Channel view milestones unlocked from your live YouTube views.",
     icon: Eye,
   },
+  likes: {
+    title: "Like Milestone Stamps",
+    subtitle: "Total appreciation milestones unlocked from viewer likes across your videos.",
+    icon: ThumbsUp,
+  },
   uploads: {
     title: "Upload Consistency Stamps",
     subtitle: "Publishing milestone stamps earned by shipping videos consistently.",
@@ -146,6 +152,7 @@ export default function ProfilePage() {
     const groups: Record<StampCategory, MilestoneStamp[]> = {
       subscribers: [],
       views: [],
+      likes: [],
       uploads: [],
     };
     for (const stamp of rankSummary.stamps) {
@@ -161,6 +168,7 @@ export default function ProfilePage() {
   const activeTone = TONE_STYLES[rankSummary.currentRank?.tone ?? "muted"];
   const subsText = formatSubscriberDisplay(snapshot?.subscriberText);
   const viewsText = formatLiveCount(rankSummary.views);
+  const likesText = formatLiveCount(rankSummary.likes);
   const uploadsText = rankSummary.uploads != null ? formatLiveCount(rankSummary.uploads) : "—";
   const communityUrl = snapshot?.channelId
     ? `https://www.youtube.com/channel/${encodeURIComponent(snapshot.channelId)}/community`
@@ -235,6 +243,9 @@ export default function ProfilePage() {
                   </span>
                   <span className="rounded-lg border border-studio-border bg-studio-bg px-2.5 py-1 font-mono text-studio-ink tabular-nums">
                     Views: {viewsText}
+                  </span>
+                  <span className="rounded-lg border border-studio-border bg-studio-bg px-2.5 py-1 font-mono text-studio-ink tabular-nums">
+                    Likes: {likesText}
                   </span>
                   <span className="rounded-lg border border-studio-border bg-studio-bg px-2.5 py-1 font-mono text-studio-ink tabular-nums">
                     Videos: {uploadsText}
@@ -423,7 +434,7 @@ export default function ProfilePage() {
         </section>
 
         {/* Stamp Vault Categories */}
-        {(["subscribers", "views", "uploads"] as StampCategory[]).map((category) => {
+        {(["subscribers", "views", "likes", "uploads"] as StampCategory[]).map((category) => {
           const meta = CATEGORY_META[category];
           const Icon = meta.icon;
           const items = groupedStamps[category];
