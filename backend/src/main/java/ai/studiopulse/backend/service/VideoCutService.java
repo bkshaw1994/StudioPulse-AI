@@ -172,6 +172,96 @@ public class VideoCutService {
         }
     }
 
+    public byte[] downloadFullYoutubeShortMp4(String videoId) {
+        if (videoId == null || !videoId.matches("^[A-Za-z0-9_-]{6,15}$")) {
+            throw new BadRequestException("Invalid YouTube Short video ID");
+        }
+        String ffmpeg = resolveFfmpegExecutable()
+            .orElseThrow(() -> new BadRequestException("FFmpeg binary not found on server for Short download"));
+        String ytDlp = resolveYtDlpExecutable()
+            .orElseThrow(() -> new BadRequestException("yt-dlp binary not found on server for Short download"));
+        ensureDirectory();
+
+        String runToken = "ig_" + videoId + "_" + UUID.randomUUID().toString().substring(0, 8);
+        Path templatePath = clipsDirectory.resolve(runToken + ".%(ext)s");
+        Path downloadedMp4 = clipsDirectory.resolve(runToken + ".mp4");
+        Path normalizedMp4 = clipsDirectory.resolve(runToken + "_reel.mp4");
+        List<Path> tempFiles = List.of(downloadedMp4, normalizedMp4);
+        String shortsUrl = "https://www.youtube.com/shorts/" + videoId;
+        try {
+            List<String> cmd = new ArrayList<>();
+            cmd.add(ytDlp);
+            cmd.add("--ffmpeg-location");
+            cmd.add(ffmpeg);
+            resolveNodeExecutable().ifPresent(nodeBin -> {
+                cmd.add("--js-runtimes");
+                cmd.add("node:" + nodeBin);
+                cmd.add("--remote-components");
+                cmd.add("ejs:github");
+            });
+            cmd.add("-f");
+            cmd.add("bv*[vcodec^=avc][height<=1080][ext=mp4]+ba[acodec^=mp4a]/b[height<=1080][ext=mp4]/b[ext=mp4]/b");
+            cmd.add("--merge-output-format");
+            cmd.add("mp4");
+            cmd.add("--no-playlist");
+            cmd.add("--no-warnings");
+            cmd.add("--force-overwrites");
+            cmd.add("--no-continue");
+            cmd.add("--extractor-args");
+            cmd.add("youtube:player_client=android_vr,tv,web");
+            cmd.add("-o");
+            cmd.add(templatePath.toString());
+            cmd.add(shortsUrl);
+
+            CommandResult dlRes = commandRunner.run(cmd, Duration.ofSeconds(180));
+            if (dlRes.exitCode() != 0 || !Files.exists(downloadedMp4)) {
+                String rawOut = dlRes.output() != null ? dlRes.output() : "";
+                String lowerOut = rawOut.toLowerCase(Locale.ROOT);
+                if (lowerOut.contains("sign in to confirm") || lowerOut.contains("not a bot") || lowerOut.contains("use --cookies")) {
+                    throw new BadRequestException(
+                        "YouTube requires viewer verification to download this Short on the server. Attach your local .mp4 file below to upload directly to Instagram Reels."
+                    );
+                }
+                if (lowerOut.contains("http error 429") || lowerOut.contains("too many requests")) {
+                    throw new BadRequestException(
+                        "YouTube temporarily rate-limited server downloads (HTTP 429). Wait a few minutes or attach your local .mp4 file."
+                    );
+                }
+                if (isHttp403(rawOut)) {
+                    throw new BadRequestException(
+                        "YouTube denied server-side Short download (HTTP 403). Attach your local .mp4 file to upload directly to Instagram Reels."
+                    );
+                }
+                throw new BadRequestException("Unable to fetch YouTube Short MP4: " + safeYtDlpOutput(rawOut));
+            }
+
+            List<String> normCmd = List.of(
+                ffmpeg,
+                "-y",
+                "-i", downloadedMp4.toString(),
+                "-c:v", "libx264",
+                "-preset", "fast",
+                "-crf", "22",
+                "-pix_fmt", "yuv420p",
+                "-c:a", "aac",
+                "-b:a", "128k",
+                "-movflags", "+faststart",
+                normalizedMp4.toString()
+            );
+            CommandResult normRes = commandRunner.run(normCmd, Duration.ofSeconds(120));
+            Path finalFile = (normRes.exitCode() == 0 && Files.exists(normalizedMp4)) ? normalizedMp4 : downloadedMp4;
+            byte[] bytes = Files.readAllBytes(finalFile);
+            UploadSecurityValidator.validateVideoPayload(bytes, "video/mp4", UploadSecurityValidator.MAX_VIDEO_UPLOAD_BYTES);
+            return bytes;
+        } catch (BadRequestException bre) {
+            throw bre;
+        } catch (Exception ex) {
+            throw new BadRequestException("Failed to prepare YouTube Short for Instagram upload: " + ex.getMessage());
+        } finally {
+            tempFiles.forEach(VideoCutService::deleteQuietly);
+        }
+    }
+
     public Path cutUploadedSourceToShort(
         UUID shortId,
         byte[] sourceVideoBytes,

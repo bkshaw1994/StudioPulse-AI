@@ -374,5 +374,25 @@ class VideoCutServiceTest {
         procSvc.deleteClipIfExists(null);
         procSvc.deleteClipIfExists(clipped.toString());
         assertThat(Files.exists(clipped)).isFalse();
+
+        // Full YouTube Short MP4 download + H.264/AAC normalization for Instagram Reels
+        VideoCutService reelDlSvc = new VideoCutService(
+            tempDir,
+            (cmd, timeout) -> {
+                for (String token : cmd) {
+                    if (token.endsWith("%(ext)s")) {
+                        Files.write(Path.of(token.replace("%(ext)s", "mp4")), new byte[] {0, 0, 0, 24, 'f', 't', 'y', 'p', 'm', 'p', '4', '2'});
+                    }
+                    if (token.endsWith("_reel.mp4")) {
+                        Files.write(Path.of(token), new byte[] {0, 0, 0, 24, 'f', 't', 'y', 'p', 'm', 'p', '4', '2'});
+                    }
+                }
+                return new VideoCutService.CommandResult(0, "ok");
+            },
+            fakeFfmpeg.toString(),
+            fakeYtDlp.toString()
+        );
+        byte[] reelBytes = reelDlSvc.downloadFullYoutubeShortMp4("vidShort123");
+        assertThat(reelBytes.length).isGreaterThan(8);
     }
 }

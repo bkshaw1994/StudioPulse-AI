@@ -365,6 +365,17 @@ test("api client exercises all workspace, AI, thumbnail, YouTube Publish, and SS
     await api.getInstagramAuthorizeUrl();
     await api.connectInstagramWithToken({ accessToken: "IGQVJ-token-sample-value", igUserId: "178414" });
     await api.disconnectInstagram();
+    await api.publishYoutubeShortToInstagram({
+      videoId: "abc123Short",
+      title: "Clutch Finish",
+      youtubeUrl: "https://www.youtube.com/shorts/abc123Short",
+      caption: "Clutch Finish #reels",
+    });
+    await api.publishYoutubeShortToInstagram({
+      videoId: "abc123Short",
+      title: "Clutch Finish",
+      videoFile: new Blob(["mp4"], { type: "video/mp4" }) as File,
+    });
     await api.postQueuedShortToInstagram("short-1", { useAutoCut: true });
     await api.postQueuedShortToInstagram("short-1", {
       videoFile: new Blob(["mp4"], { type: "video/mp4" }) as File,

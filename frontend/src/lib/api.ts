@@ -23,6 +23,7 @@ import type {
   ThumbnailRecommendationResponse,
   ThumbnailUploadResponse,
   UpdateYoutubeVideoResponse,
+  UploadedInstagramReelResult,
   UserSummary,
   VideoRevisionResponse,
   YoutubeAutoReplyPreviewResponse,
@@ -744,6 +745,44 @@ export const api = {
     request<InstagramConnectionStatusResponse>("/api/instagram/oauth", {
       method: "DELETE",
     }),
+
+  publishYoutubeShortToInstagram: async (payload: {
+    videoId: string;
+    title?: string;
+    youtubeUrl?: string;
+    description?: string;
+    caption?: string;
+    videoFile?: File | null;
+  }): Promise<UploadedInstagramReelResult> => {
+    if (payload.videoFile) {
+      const form = new FormData();
+      form.append("videoId", payload.videoId);
+      if (payload.title) form.append("title", payload.title);
+      if (payload.youtubeUrl) form.append("youtubeUrl", payload.youtubeUrl);
+      if (payload.description) form.append("description", payload.description);
+      if (payload.caption) form.append("caption", payload.caption);
+      form.append("videoFile", payload.videoFile);
+      const response = await fetchWithAuth(
+        `${API_BASE_URL}/api/instagram/publish-youtube-short`,
+        { method: "POST", body: form },
+        true
+      );
+      if (!response.ok) {
+        throw await parseErrorResponse(response);
+      }
+      return (await response.json()) as UploadedInstagramReelResult;
+    }
+    return request<UploadedInstagramReelResult>("/api/instagram/publish-youtube-short", {
+      method: "POST",
+      body: JSON.stringify({
+        videoId: payload.videoId,
+        title: payload.title,
+        youtubeUrl: payload.youtubeUrl,
+        description: payload.description,
+        caption: payload.caption,
+      }),
+    });
+  },
 
   getLiveYoutubeVideo: (videoId: string) =>
     request<LiveYoutubeVideoResponse>(`/api/youtube/videos/${encodeURIComponent(videoId)}/live`, {

@@ -284,6 +284,11 @@ export interface InstagramConnectionStatusResponse {
   redirectUri: string;
 }
 
+export interface UploadedInstagramReelResult {
+  mediaId: string;
+  permalink: string;
+}
+
 export interface YoutubeAutoReplySettingsResponse {
   enabled: boolean;
   instructions: string;

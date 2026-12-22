@@ -53,4 +53,22 @@ public final class InstagramPublishDtos {
     public record InstagramOauthUrlResponse(String authorizeUrl) {}
 
     public record UploadedInstagramReelResult(String mediaId, String permalink) {}
+
+    public record PublishYoutubeShortInstagramRequest(
+        @NotBlank(message = "YouTube video ID is required")
+        @Size(min = 6, max = 32)
+        String videoId,
+
+        @Size(max = 200)
+        String title,
+
+        @Size(max = 512)
+        String youtubeUrl,
+
+        @Size(max = 4000)
+        String description,
+
+        @Size(max = 2200)
+        String caption
+    ) {}
 }

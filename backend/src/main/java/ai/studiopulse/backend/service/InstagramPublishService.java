@@ -11,6 +11,7 @@ import ai.studiopulse.backend.exception.AiServiceException;
 import ai.studiopulse.backend.exception.BadRequestException;
 import ai.studiopulse.backend.exception.ResourceNotFoundException;
 import ai.studiopulse.backend.repository.UserRepository;
+import ai.studiopulse.backend.security.UploadSecurityValidator;
 import ai.studiopulse.backend.service.ApiKeyEncryptionService.EncryptedPayload;
 import ai.studiopulse.backend.service.YoutubePublishService.HttpTransport;
 import ai.studiopulse.backend.service.YoutubePublishService.TransportResponse;
@@ -23,7 +24,9 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.multipart.MultipartFile;
 
+import java.io.IOException;
 import java.net.URI;
 import java.net.URLEncoder;
 import java.net.http.HttpRequest;
@@ -31,11 +34,16 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.IntConsumer;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 @Slf4j
 @Service
@@ -50,6 +58,12 @@ public class InstagramPublishService {
     private static final Duration STATE_TTL = Duration.ofMinutes(10);
     private static final int MAX_STATUS_POLLS = 24;
     private static final long POLL_INTERVAL_MS = 2_500L;
+    private static final Pattern HASHTAG_PATTERN = Pattern.compile("#([A-Za-z0-9_]{2,32})");
+    private static final Pattern WORD_PATTERN = Pattern.compile("[A-Za-z0-9]{3,20}");
+    private static final Set<String> STOP_WORDS = Set.of(
+        "the", "and", "for", "with", "this", "that", "from", "your", "you", "are", "was", "have", "how",
+        "why", "what", "when", "into", "out", "about", "just", "now", "new", "best", "full", "video", "shorts"
+    );
 
     private final UserRepository userRepository;
     private final ApiKeyEncryptionService encryptionService;
@@ -62,6 +76,9 @@ public class InstagramPublishService {
 
     @Autowired(required = false)
     private SupabaseSyncService supabaseSyncService;
+
+    @Autowired(required = false)
+    private VideoCutService videoCutService;
 
     public interface SleepStrategy {
         void sleepMillis(long millis) throws InterruptedException;
@@ -316,6 +333,109 @@ public class InstagramPublishService {
         user.setInstagramAccountUsername(null);
         saveAndSyncUser(user);
         return getStatus(userId);
+    }
+
+    @Transactional
+    public UploadedInstagramReelResult publishYoutubeShortToReel(
+        UUID userId,
+        String videoId,
+        String title,
+        String youtubeUrl,
+        String description,
+        String customCaption,
+        MultipartFile videoFile
+    ) {
+        String cleanVideoId = videoId != null ? videoId.trim() : "";
+        if (!cleanVideoId.matches("^[A-Za-z0-9_-]{6,15}$")) {
+            throw new BadRequestException("Invalid YouTube Short video ID");
+        }
+        String canonicalUrl = hasText(youtubeUrl)
+            ? youtubeUrl.trim()
+            : "https://www.youtube.com/shorts/" + cleanVideoId;
+        String finalCaption = buildInstagramReelCaption(title, description, canonicalUrl, customCaption);
+
+        byte[] videoBytes;
+        String mimeType = "video/mp4";
+        if (videoFile != null && !videoFile.isEmpty()) {
+            try {
+                videoBytes = videoFile.getBytes();
+                mimeType = hasText(videoFile.getContentType()) ? videoFile.getContentType() : "video/mp4";
+                UploadSecurityValidator.validateVideoPayload(
+                    videoBytes, mimeType, UploadSecurityValidator.MAX_VIDEO_UPLOAD_BYTES
+                );
+            } catch (IOException ex) {
+                throw new BadRequestException("Unable to read uploaded MP4 clip: " + ex.getMessage());
+            }
+        } else {
+            if (videoCutService == null) {
+                throw new BadRequestException("Video download service unavailable. Attach a local .mp4 file.");
+            }
+            videoBytes = videoCutService.downloadFullYoutubeShortMp4(cleanVideoId);
+        }
+
+        return uploadReelVideo(userId, finalCaption, videoBytes, mimeType, null);
+    }
+
+    static String buildInstagramReelCaption(
+        String title,
+        String description,
+        String youtubeUrl,
+        String customCaption
+    ) {
+        String baseText;
+        if (hasText(customCaption)) {
+            baseText = customCaption.trim();
+        } else {
+            String headline = hasText(title) ? title.trim() : "Watch this highlight clip!";
+            String cleanSnippet = hasText(description)
+                ? HASHTAG_PATTERN.matcher(description.trim()).replaceAll("").replaceAll("\\s+", " ").trim()
+                : "";
+            if (cleanSnippet.length() > 220) {
+                cleanSnippet = cleanSnippet.substring(0, 217).trim() + "...";
+            }
+            StringBuilder sb = new StringBuilder(headline);
+            if (hasText(cleanSnippet) && !cleanSnippet.equalsIgnoreCase(headline)) {
+                sb.append("\n\n").append(cleanSnippet);
+            }
+            baseText = sb.toString();
+        }
+
+        if (hasText(youtubeUrl) && !baseText.contains(youtubeUrl)) {
+            baseText = baseText + "\n\nWatch on YouTube: " + youtubeUrl;
+        }
+
+        LinkedHashSet<String> tags = new LinkedHashSet<>();
+        collectExistingHashtags(baseText, tags);
+        collectExistingHashtags(title, tags);
+        collectExistingHashtags(description, tags);
+        if (hasText(title)) {
+            Matcher wm = WORD_PATTERN.matcher(title.toLowerCase(Locale.ROOT));
+            while (wm.find() && tags.size() < 7) {
+                String word = wm.group();
+                if (!STOP_WORDS.contains(word)) {
+                    tags.add("#" + word);
+                }
+            }
+        }
+        for (String discoveryTag : List.of("#reels", "#instagramreels", "#viralreels", "#trending", "#explorepage", "#youtubeshorts")) {
+            if (tags.size() >= 12) break;
+            tags.add(discoveryTag);
+        }
+
+        final String captionBody = baseText;
+        List<String> missingTags = tags.stream()
+            .filter(tag -> !captionBody.toLowerCase(Locale.ROOT).contains(tag.toLowerCase(Locale.ROOT)))
+            .toList();
+        String combined = missingTags.isEmpty() ? captionBody : captionBody + "\n\n" + String.join(" ", missingTags);
+        return combined.length() > 2200 ? combined.substring(0, 2200) : combined;
+    }
+
+    private static void collectExistingHashtags(String text, LinkedHashSet<String> tags) {
+        if (!hasText(text)) return;
+        Matcher m = HASHTAG_PATTERN.matcher(text);
+        while (m.find() && tags.size() < 12) {
+            tags.add("#" + m.group(1).toLowerCase(Locale.ROOT));
+        }
     }
 
     @Transactional

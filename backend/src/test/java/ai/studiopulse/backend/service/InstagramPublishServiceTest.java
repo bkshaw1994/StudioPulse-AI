@@ -398,6 +398,76 @@ class InstagramPublishServiceTest {
         fallbackMode.set(3);
         assertThat(multiSvc.connectWithToken(user.getId(), new ConnectInstagramTokenRequest("EAAB_SCOPED_TOKEN_123", null, null)).connectedUsername())
             .isEqualTo("scoped_creator");
+
+        // Verify YouTube Short -> Instagram Reel caption + URL + engaging tags + multipart & auto-download paths
+        InstagramPublishService shortSvc = new InstagramPublishService(
+            userRepository,
+            encryptionService,
+            appProperties,
+            objectMapper,
+            (StringRedisTemplate) null,
+            request -> {
+                String u = request.uri().toString();
+                if (u.contains("/IG_MAN_1?fields=id,username")) {
+                    return new TransportResponse(200, "{\"id\":\"IG_MAN_1\",\"username\":\"creator_reels\"}");
+                }
+                if (u.contains("/IG_MAN_1/media_publish")) {
+                    return new TransportResponse(200, "{\"id\":\"IG_SHORT_MED_1\"}");
+                }
+                if (u.contains("/IG_MAN_1/media")) {
+                    return new TransportResponse(200, "{\"id\":\"IG_SHORT_CONT_1\"}");
+                }
+                if (u.contains("rupload.facebook.com")) {
+                    return new TransportResponse(200, "{\"success\":true}");
+                }
+                if (u.contains("/IG_SHORT_CONT_1")) {
+                    return new TransportResponse(200, "{\"status_code\":\"FINISHED\"}");
+                }
+                if (u.contains("/IG_SHORT_MED_1")) {
+                    return new TransportResponse(200, "{\"permalink\":\"https://www.instagram.com/reel/SHORT123/\"}");
+                }
+                return new TransportResponse(404, "{}");
+            },
+            ms -> {}
+        );
+        shortSvc.connectWithToken(user.getId(), new ConnectInstagramTokenRequest("EAAB_SHORT_PUB_TOK", "IG_MAN_1", "creator_reels"));
+        VideoCutService mockCutSvc = Mockito.mock(VideoCutService.class);
+        when(mockCutSvc.downloadFullYoutubeShortMp4("shortVid123"))
+            .thenReturn(new byte[] {0, 0, 0, 24, 'f', 't', 'y', 'p', 'm', 'p', '4', '2'});
+        org.springframework.test.util.ReflectionTestUtils.setField(shortSvc, "videoCutService", mockCutSvc);
+
+        InstagramPublishController shortController =
+            new InstagramPublishController(shortSvc, Mockito.mock(HistoryService.class));
+        UploadedInstagramReelResult autoRes = shortController.publishYoutubeShortJson(
+            new ai.studiopulse.backend.dto.InstagramPublishDtos.PublishYoutubeShortInstagramRequest(
+                "shortVid123",
+                "Epic Boss Clutch #gaming",
+                null,
+                "Final second combo!",
+                null
+            ),
+            new CustomUserDetails(user)
+        ).getBody();
+        assertThat(autoRes).isNotNull();
+        assertThat(autoRes.permalink()).isEqualTo("https://www.instagram.com/reel/SHORT123/");
+
+        org.springframework.mock.web.MockMultipartFile mp4File = new org.springframework.mock.web.MockMultipartFile(
+            "videoFile",
+            "short.mp4",
+            "video/mp4",
+            new byte[] {0, 0, 0, 24, 'f', 't', 'y', 'p', 'm', 'p', '4', '2'}
+        );
+        UploadedInstagramReelResult fileRes = shortController.publishYoutubeShortMultipart(
+            "shortVid123",
+            "Epic Boss Clutch",
+            "https://www.youtube.com/shorts/shortVid123",
+            "Final combo",
+            "Custom hook caption",
+            mp4File,
+            new CustomUserDetails(user)
+        ).getBody();
+        assertThat(fileRes).isNotNull();
+        assertThat(fileRes.mediaId()).isEqualTo("IG_SHORT_MED_1");
     }
 
     private static String extractQueryParam(String url, String key) {
