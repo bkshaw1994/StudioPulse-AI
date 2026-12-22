@@ -64,22 +64,60 @@ describe("creatorRank milestone and stamp system", () => {
     assert.equal(summary.stampedCount, 3);
   });
 
-  it("unlocks subscriber and likes milestone stamps progressively up to max tier", () => {
+  it("unlocks subscriber, channel likes, video likes, and Short likes milestone stamps progressively up to max tier", () => {
     const silver = computeCreatorRankSummary(
       makeSnapshot({
         subscriberText: "250K subscribers",
         channelTotalViews: 2_500_000,
         totalLikes: 1_500,
         videoCount: 60,
+        videos: [
+          {
+            videoId: "vid1",
+            title: "Deep Dive",
+            url: "https://youtube.com/watch?v=vid1",
+            thumbnailUrl: "",
+            publishedAt: "2026-12-01T00:00:00Z",
+            views: 25_000,
+            ratingAverage: 0,
+            ratingCount: 620,
+            descriptionSnippet: "",
+            shortVideo: false,
+            titleLength: 9,
+          },
+          {
+            videoId: "short1",
+            title: "Quick Tip",
+            url: "https://youtube.com/shorts/short1",
+            thumbnailUrl: "",
+            publishedAt: "2026-12-02T00:00:00Z",
+            views: 9_000,
+            ratingAverage: 0,
+            ratingCount: 140,
+            descriptionSnippet: "",
+            shortVideo: true,
+            titleLength: 9,
+          },
+        ],
       })
     );
     assert.equal(silver.currentRank?.rankTitle, "Silver Creator");
     assert.equal(silver.nextRank?.rankTitle, "Gold Creator");
     assert.equal(silver.remainingSubscribersToNext, 750_000);
     assert.equal(silver.likes, 1_500);
+    assert.equal(silver.topLongVideoLikes, 620);
+    assert.equal(silver.topShortLikes, 140);
     assert.deepEqual(
       silver.stamps.filter((s) => s.category === "likes" && s.unlocked).map((s) => s.id),
       ["likes-100", "likes-500", "likes-1k"]
+    );
+    assert.deepEqual(
+      silver.stamps.filter((s) => s.category === "video_likes" && s.unlocked).map((s) => s.id),
+      ["video-likes-25", "video-likes-50", "video-likes-100", "video-likes-500"]
+    );
+    assert.deepEqual(
+      silver.stamps.filter((s) => s.category === "short_likes" && s.unlocked).map((s) => s.id),
+      ["short-likes-25", "short-likes-50", "short-likes-100"]
     );
 
     const redDiamond = computeCreatorRankSummary(
@@ -88,6 +126,34 @@ describe("creatorRank milestone and stamp system", () => {
         channelTotalViews: 50_000_000,
         totalLikes: 1_200_000,
         videoCount: 100,
+        videos: [
+          {
+            videoId: "top-vid",
+            title: "Viral Long",
+            url: "https://youtube.com/watch?v=top-vid",
+            thumbnailUrl: "",
+            publishedAt: "2026-12-01T00:00:00Z",
+            views: 500_000,
+            ratingAverage: 0,
+            ratingCount: 15_000,
+            descriptionSnippet: "",
+            shortVideo: false,
+            titleLength: 10,
+          },
+          {
+            videoId: "top-short",
+            title: "Viral Short",
+            url: "https://youtube.com/shorts/top-short",
+            thumbnailUrl: "",
+            publishedAt: "2026-12-02T00:00:00Z",
+            views: 300_000,
+            ratingAverage: 0,
+            ratingCount: 12_000,
+            descriptionSnippet: "",
+            shortVideo: true,
+            titleLength: 11,
+          },
+        ],
       })
     );
     assert.equal(redDiamond.currentRank?.rankTitle, "Red Diamond");
@@ -104,6 +170,8 @@ describe("creatorRank milestone and stamp system", () => {
     assert.equal(hidden.subscribers, null);
     assert.equal(hidden.views, null);
     assert.equal(hidden.likes, null);
+    assert.equal(hidden.topLongVideoLikes, null);
+    assert.equal(hidden.topShortLikes, null);
     assert.equal(hidden.currentRank, null);
     assert.equal(hidden.stampedCount, 0);
   });

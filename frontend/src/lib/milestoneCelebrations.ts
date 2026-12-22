@@ -7,7 +7,8 @@ export type CelebrationMetric =
   | "channel_views"
   | "channel_likes"
   | "video_views"
-  | "video_likes";
+  | "video_likes"
+  | "short_likes";
 
 export interface ShareableMilestone {
   id: string;
@@ -33,11 +34,13 @@ const VIDEO_VIEW_THRESHOLDS = [
   { value: 1_000_000, label: "1M video views" },
 ];
 
-const VIDEO_LIKE_THRESHOLDS = [
-  { value: 100, label: "100 video likes" },
-  { value: 500, label: "500 video likes" },
-  { value: 1_000, label: "1K video likes" },
-  { value: 10_000, label: "10K video likes" },
+const SINGLE_LIKE_THRESHOLDS = [
+  { value: 25, labelSuffix: "likes" },
+  { value: 50, labelSuffix: "likes" },
+  { value: 100, labelSuffix: "likes" },
+  { value: 500, labelSuffix: "likes" },
+  { value: 1_000, labelSuffix: "likes" },
+  { value: 10_000, labelSuffix: "likes" },
 ];
 
 const CHANNEL_LIKE_THRESHOLDS = [
@@ -126,13 +129,17 @@ export function getShareableMilestones(
       });
     }
 
-    const videoLikes = highestReached(VIDEO_LIKE_THRESHOLDS, video.ratingCount);
-    if (videoLikes && video.url) {
+    const uploadLikes = highestReached(SINGLE_LIKE_THRESHOLDS, video.ratingCount);
+    if (uploadLikes && video.url) {
+      const compactLikes = compactCount(uploadLikes.value);
+      const isShort = Boolean(video.shortVideo);
       milestones.push({
-        id: `video-likes-${video.videoId}`,
-        metric: "video_likes",
-        label: `${videoLikes.label}: ${videoTitle}`,
-        title: `${compactCount(videoLikes.value)} likes on "${videoTitle}"`,
+        id: `${isShort ? "short-likes" : "video-likes"}-${video.videoId}`,
+        metric: isShort ? "short_likes" : "video_likes",
+        label: `${compactLikes} ${isShort ? "Short" : "video"} ${uploadLikes.labelSuffix}: ${videoTitle}`,
+        title: isShort
+          ? `${compactLikes} likes on Short "${videoTitle}"`
+          : `${compactLikes} likes on "${videoTitle}"`,
         value: video.ratingCount,
         videoUrl: video.url,
       });
@@ -147,9 +154,10 @@ export function buildCelebrationPost(
   milestone: ShareableMilestone
 ): string {
   const channelTitle = snapshot.channelTitle.trim() || "our channel";
-  const milestoneMessage = milestone.metric.startsWith("video_")
-    ? `We're celebrating ${milestone.title} on ${channelTitle}!`
-    : `We're celebrating ${channelTitle} reaching ${milestone.title}!`;
+  const milestoneMessage =
+    milestone.metric.startsWith("video_") || milestone.metric.startsWith("short_")
+      ? `We're celebrating ${milestone.title} on ${channelTitle}!`
+      : `We're celebrating ${channelTitle} reaching ${milestone.title}!`;
 
   return [
     `🎉 ${milestoneMessage}`,

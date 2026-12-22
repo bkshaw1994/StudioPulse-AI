@@ -37,6 +37,19 @@ function makeSnapshot(overrides: Partial<ChannelSnapshotDto> = {}): ChannelSnaps
         shortVideo: false,
         titleLength: 11,
       },
+      {
+        videoId: "short123456",
+        title: "Viral Moment",
+        url: "https://youtube.com/shorts/short123456",
+        thumbnailUrl: "",
+        publishedAt: "2026-12-02T00:00:00Z",
+        views: 15_000,
+        ratingAverage: 0,
+        ratingCount: 80,
+        descriptionSnippet: "",
+        shortVideo: true,
+        titleLength: 12,
+      },
     ],
     channelTotalViews: 175_000,
     ...overrides,
@@ -44,7 +57,7 @@ function makeSnapshot(overrides: Partial<ChannelSnapshotDto> = {}): ChannelSnaps
 }
 
 describe("milestone celebrations", () => {
-  it("detects achieved subscriber, channel view, channel like, video view, and video like milestones", () => {
+  it("detects achieved subscriber, channel view, channel like, video, and Short like milestones", () => {
     const milestones = getShareableMilestones(makeSnapshot());
 
     assert.deepEqual(
@@ -55,12 +68,15 @@ describe("milestone celebrations", () => {
         "channel-likes-1000",
         "video-views-video123456",
         "video-likes-video123456",
+        "video-views-short123456",
+        "short-likes-short123456",
       ]
     );
     assert.equal(milestones[0].value, 1_700);
     assert.equal(milestones[2].title, "1K likes");
     assert.equal(milestones[3].title, '100K views on "A big video"');
     assert.equal(milestones[4].title, '1K likes on "A big video"');
+    assert.equal(milestones[6].title, '50 likes on Short "Viral Moment"');
   });
 
   it("does not mistake recent video views for lifetime channel views", () => {

@@ -1,7 +1,13 @@
 import type { ChannelSnapshotDto } from "../types/api";
-import { extractChannelLikesCount } from "./liveStats.ts";
+import { computeFormatLikesStats, extractChannelLikesCount } from "./liveStats.ts";
 
-export type StampCategory = "subscribers" | "views" | "likes" | "uploads";
+export type StampCategory =
+  | "subscribers"
+  | "views"
+  | "likes"
+  | "video_likes"
+  | "short_likes"
+  | "uploads";
 
 export type StampTierTone =
   | "muted"
@@ -37,6 +43,8 @@ export interface CreatorProfileRankSummary {
   subscribers: number | null;
   views: number | null;
   likes: number | null;
+  topLongVideoLikes: number | null;
+  topShortLikes: number | null;
   uploads: number | null;
   currentRank: RankTierDefinition | null;
   nextRank: RankTierDefinition | null;
@@ -140,7 +148,7 @@ export const SUBSCRIBER_RANKS: RankTierDefinition[] = [
 
 interface SecondaryMilestoneDef {
   id: string;
-  category: "views" | "likes" | "uploads";
+  category: "views" | "likes" | "video_likes" | "short_likes" | "uploads";
   rankTitle: string;
   stampLabel: string;
   threshold: number;
@@ -253,6 +261,73 @@ const LIKES_MILESTONES: SecondaryMilestoneDef[] = [
   },
 ];
 
+function buildSingleUploadLikeMilestones(
+  category: "video_likes" | "short_likes",
+  noun: "video" | "Short"
+): SecondaryMilestoneDef[] {
+  const prefix = category === "video_likes" ? "video-likes" : "short-likes";
+  const badgePrefix = noun === "video" ? "VIDEO" : "SHORT";
+  return [
+    {
+      id: `${prefix}-25`,
+      category,
+      rankTitle: "Warm Reception",
+      stampLabel: `25 ${badgePrefix} LIKES`,
+      threshold: 25,
+      thresholdLabel: `25 likes on a ${noun}`,
+      tone: "emerald",
+    },
+    {
+      id: `${prefix}-50`,
+      category,
+      rankTitle: "Viewer Favorite",
+      stampLabel: `50 ${badgePrefix} LIKES`,
+      threshold: 50,
+      thresholdLabel: `50 likes on a ${noun}`,
+      tone: "emerald",
+    },
+    {
+      id: `${prefix}-100`,
+      category,
+      rankTitle: "Centurion Hit",
+      stampLabel: `100 ${badgePrefix} LIKES`,
+      threshold: 100,
+      thresholdLabel: `100 likes on a ${noun}`,
+      tone: "pulse",
+    },
+    {
+      id: `${prefix}-500`,
+      category,
+      rankTitle: "Standout Release",
+      stampLabel: `500 ${badgePrefix} LIKES`,
+      threshold: 500,
+      thresholdLabel: `500 likes on a ${noun}`,
+      tone: "accent",
+    },
+    {
+      id: `${prefix}-1k`,
+      category,
+      rankTitle: "Viral Engagement",
+      stampLabel: `1K ${badgePrefix} LIKES`,
+      threshold: 1_000,
+      thresholdLabel: `1K likes on a ${noun}`,
+      tone: "amber",
+    },
+    {
+      id: `${prefix}-10k`,
+      category,
+      rankTitle: "Fan Classic",
+      stampLabel: `10K ${badgePrefix} LIKES`,
+      threshold: 10_000,
+      thresholdLabel: `10K likes on a ${noun}`,
+      tone: "rose",
+    },
+  ];
+}
+
+const VIDEO_LIKE_MILESTONES = buildSingleUploadLikeMilestones("video_likes", "video");
+const SHORT_LIKE_MILESTONES = buildSingleUploadLikeMilestones("short_likes", "Short");
+
 const UPLOAD_MILESTONES: SecondaryMilestoneDef[] = [
   {
     id: "uploads-1",
@@ -338,6 +413,8 @@ export function computeCreatorRankSummary(
     subscriberStampsBase.length +
     VIEWS_MILESTONES.length +
     LIKES_MILESTONES.length +
+    VIDEO_LIKE_MILESTONES.length +
+    SHORT_LIKE_MILESTONES.length +
     UPLOAD_MILESTONES.length;
 
   if (!snapshot) {
@@ -355,6 +432,8 @@ export function computeCreatorRankSummary(
       })),
       ...VIEWS_MILESTONES.map((m) => ({ ...m, unlocked: false, progressPct: 0 })),
       ...LIKES_MILESTONES.map((m) => ({ ...m, unlocked: false, progressPct: 0 })),
+      ...VIDEO_LIKE_MILESTONES.map((m) => ({ ...m, unlocked: false, progressPct: 0 })),
+      ...SHORT_LIKE_MILESTONES.map((m) => ({ ...m, unlocked: false, progressPct: 0 })),
       ...UPLOAD_MILESTONES.map((m) => ({ ...m, unlocked: false, progressPct: 0 })),
     ];
 
@@ -363,6 +442,8 @@ export function computeCreatorRankSummary(
       subscribers: null,
       views: null,
       likes: null,
+      topLongVideoLikes: null,
+      topShortLikes: null,
       uploads: null,
       currentRank: null,
       nextRank: null,
@@ -389,6 +470,9 @@ export function computeCreatorRankSummary(
       ? viewsCandidate
       : null;
   const likes = extractChannelLikesCount(snapshot);
+  const formatLikes = computeFormatLikesStats(snapshot);
+  const topLongVideoLikes = formatLikes.topLongVideoLikes;
+  const topShortLikes = formatLikes.topShortLikes;
   const uploads = Math.max(snapshot.videoCount ?? 0, (snapshot.videos ?? []).length);
 
   let currentRank: RankTierDefinition | null = null;
@@ -440,6 +524,16 @@ export function computeCreatorRankSummary(
       unlocked: likes != null && likes >= m.threshold,
       progressPct: clampProgressPct(likes, m.threshold),
     })),
+    ...VIDEO_LIKE_MILESTONES.map((m) => ({
+      ...m,
+      unlocked: topLongVideoLikes != null && topLongVideoLikes >= m.threshold,
+      progressPct: clampProgressPct(topLongVideoLikes, m.threshold),
+    })),
+    ...SHORT_LIKE_MILESTONES.map((m) => ({
+      ...m,
+      unlocked: topShortLikes != null && topShortLikes >= m.threshold,
+      progressPct: clampProgressPct(topShortLikes, m.threshold),
+    })),
     ...UPLOAD_MILESTONES.map((m) => ({
       ...m,
       unlocked: uploads >= m.threshold,
@@ -454,6 +548,8 @@ export function computeCreatorRankSummary(
     subscribers,
     views,
     likes,
+    topLongVideoLikes,
+    topShortLikes,
     uploads,
     currentRank,
     nextRank,

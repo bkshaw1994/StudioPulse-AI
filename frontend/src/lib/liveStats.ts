@@ -13,6 +13,75 @@ export interface LiveStatsSummary {
   commentsDisplay: string;
 }
 
+export interface FormatLikesStats {
+  longVideosCount: number;
+  shortsCount: number;
+  longLikesCount: number | null;
+  longLikesDisplay: string;
+  avgLongLikesDisplay: string;
+  shortLikesCount: number | null;
+  shortLikesDisplay: string;
+  avgShortLikesDisplay: string;
+  topLongVideoLikes: number | null;
+  topShortLikes: number | null;
+}
+
+/** Breaks down channel likes across Long Videos and Shorts, including averages and top single-upload highs. */
+export function computeFormatLikesStats(snapshot: ChannelSnapshotDto | null): FormatLikesStats {
+  if (!snapshot) {
+    return {
+      longVideosCount: 0,
+      shortsCount: 0,
+      longLikesCount: null,
+      longLikesDisplay: "—",
+      avgLongLikesDisplay: "—",
+      shortLikesCount: null,
+      shortLikesDisplay: "—",
+      avgShortLikesDisplay: "—",
+      topLongVideoLikes: null,
+      topShortLikes: null,
+    };
+  }
+
+  let longVideosCount = 0;
+  let shortsCount = 0;
+  let longLikesSum = 0;
+  let shortLikesSum = 0;
+  let topLongVideoLikes: number | null = null;
+  let topShortLikes: number | null = null;
+
+  for (const video of snapshot.videos ?? []) {
+    const likes = Number.isFinite(video.ratingCount) && video.ratingCount > 0 ? Math.round(video.ratingCount) : 0;
+    if (video.shortVideo) {
+      shortsCount += 1;
+      shortLikesSum += likes;
+      topShortLikes = topShortLikes == null ? likes : Math.max(topShortLikes, likes);
+    } else {
+      longVideosCount += 1;
+      longLikesSum += likes;
+      topLongVideoLikes = topLongVideoLikes == null ? likes : Math.max(topLongVideoLikes, likes);
+    }
+  }
+
+  const longLikesCount = longVideosCount > 0 ? longLikesSum : null;
+  const shortLikesCount = shortsCount > 0 ? shortLikesSum : null;
+  const avgLongLikes = longLikesCount != null ? Math.round(longLikesCount / longVideosCount) : null;
+  const avgShortLikes = shortLikesCount != null ? Math.round(shortLikesCount / shortsCount) : null;
+
+  return {
+    longVideosCount,
+    shortsCount,
+    longLikesCount,
+    longLikesDisplay: formatLiveCount(longLikesCount),
+    avgLongLikesDisplay: formatLiveCount(avgLongLikes),
+    shortLikesCount,
+    shortLikesDisplay: formatLiveCount(shortLikesCount),
+    avgShortLikesDisplay: formatLiveCount(avgShortLikes),
+    topLongVideoLikes,
+    topShortLikes,
+  };
+}
+
 /** Computes total channel likes from live snapshot totals and per-video like counts without fabricating zeroes when no metrics exist. */
 export function extractChannelLikesCount(snapshot: ChannelSnapshotDto | null): number | null {
   if (!snapshot) return null;

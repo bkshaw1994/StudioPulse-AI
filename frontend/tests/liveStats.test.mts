@@ -1,6 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
+  computeFormatLikesStats,
   computeLiveStatsSummary,
   formatLiveCount,
   formatLiveCurrencyUsd,
@@ -138,5 +139,32 @@ describe("liveStats helpers", () => {
     assert.equal(noVideos.likesDisplay, "—");
     assert.equal(noVideos.commentsDisplay, "—");
     assert.equal(noVideos.moneyEarnedDisplay, "—");
+  });
+
+  it("computes per-video and Shorts likes totals, averages, and highs", () => {
+    assert.deepEqual(computeFormatLikesStats(null), {
+      longVideosCount: 0,
+      shortsCount: 0,
+      longLikesCount: null,
+      longLikesDisplay: "—",
+      avgLongLikesDisplay: "—",
+      shortLikesCount: null,
+      shortLikesDisplay: "—",
+      avgShortLikesDisplay: "—",
+      topLongVideoLikes: null,
+      topShortLikes: null,
+    });
+
+    const stats = computeFormatLikesStats(makeSnapshot());
+    assert.equal(stats.longVideosCount, 1);
+    assert.equal(stats.shortsCount, 1);
+    assert.equal(stats.longLikesCount, 100);
+    assert.equal(stats.longLikesDisplay, "100");
+    assert.equal(stats.avgLongLikesDisplay, "100");
+    assert.equal(stats.shortLikesCount, 80);
+    assert.equal(stats.shortLikesDisplay, "80");
+    assert.equal(stats.avgShortLikesDisplay, "80");
+    assert.equal(stats.topLongVideoLikes, 100);
+    assert.equal(stats.topShortLikes, 80);
   });
 });
