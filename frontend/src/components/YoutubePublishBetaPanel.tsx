@@ -7,6 +7,7 @@ import {
   ExternalLink,
   FlaskConical,
   History,
+  Instagram,
   KeyRound,
   Link2,
   Loader2,
@@ -24,6 +25,7 @@ import { useAutoRefreshRequest } from "@/hooks/useAutoRefreshRequest";
 import { api } from "@/lib/api";
 import {
   ChannelVideoDto,
+  InstagramConnectionStatusResponse,
   LiveYoutubeVideoResponse,
   PublishingKitDto,
   UpdateYoutubeVideoResponse,
@@ -62,6 +64,20 @@ export function YoutubePublishBetaPanel({
   const [connectingOauth, setConnectingOauth] = useState(false);
   const [disconnecting, setDisconnecting] = useState(false);
 
+  // Instagram Reels Business OAuth
+  const [igStatus, setIgStatus] = useState<InstagramConnectionStatusResponse | null>(null);
+  const [showIgCredForm, setShowIgCredForm] = useState(false);
+  const [showIgTokenForm, setShowIgTokenForm] = useState(false);
+  const [igAppId, setIgAppId] = useState("");
+  const [igAppSecret, setIgAppSecret] = useState("");
+  const [igConfigId, setIgConfigId] = useState("2255617182006059");
+  const [igToken, setIgToken] = useState("");
+  const [igUserIdInput, setIgUserIdInput] = useState("");
+  const [savingIgCreds, setSavingIgCreds] = useState(false);
+  const [connectingIg, setConnectingIg] = useState(false);
+  const [connectingIgToken, setConnectingIgToken] = useState(false);
+  const [disconnectingIg, setDisconnectingIg] = useState(false);
+
   // Video selection & live editor
   const [videoIdInput, setVideoIdInput] = useState(initialVideo?.videoId ?? "");
   const [loadingLive, setLoadingLive] = useState(false);
@@ -92,12 +108,22 @@ export function YoutubePublishBetaPanel({
   const loadStatus = useCallback(async (silent = false) => {
     if (!silent) setLoadingStatus(true);
     try {
-      const [s, revList] = await Promise.all([
+      const [s, revList, instagram] = await Promise.all([
         api.getYoutubePublishStatus(),
         api.listYoutubeRevisions().catch(() => []),
+        api.getInstagramStatus().catch(() => null),
       ]);
       setStatus(s);
       setRevisions(revList);
+      if (instagram) {
+        setIgStatus(instagram);
+        if (instagram.configId) {
+          setIgConfigId(instagram.configId);
+        }
+        if (!instagram.oauthConfigured && !instagram.connected) {
+          setShowIgCredForm(true);
+        }
+      }
       if (!s.oauthConfigured) {
         setShowCredForm(true);
       }
@@ -243,6 +269,83 @@ export function YoutubePublishBetaPanel({
       setError(err instanceof Error ? err.message : "Failed to disconnect YouTube OAuth");
     } finally {
       setDisconnecting(false);
+    }
+  };
+
+  const handleSaveIgCredentials = async (e: FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setBannerNotice(null);
+    setSavingIgCreds(true);
+    try {
+      const updated = await api.saveInstagramCredentials({
+        appId: igAppId.trim(),
+        appSecret: igAppSecret.trim(),
+        configId: igConfigId.trim() || "2255617182006059",
+      });
+      setIgStatus(updated);
+      setIgAppSecret("");
+      setShowIgCredForm(false);
+      setBannerNotice(
+        `Saved encrypted Meta App credentials (${updated.appIdMasked ?? "configured"}) with Configuration ID ${updated.configId ?? "2255617182006059"}. Click Connect Instagram Reels (OAuth).`
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to save Meta App credentials");
+    } finally {
+      setSavingIgCreds(false);
+    }
+  };
+
+  const handleConnectInstagramOauth = async () => {
+    setError(null);
+    setConnectingIg(true);
+    try {
+      const res = await api.getInstagramAuthorizeUrl();
+      window.location.href = res.authorizeUrl;
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to start Instagram OAuth flow");
+      setConnectingIg(false);
+    }
+  };
+
+  const handleConnectInstagramWithToken = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!igToken.trim()) {
+      setError("Paste a Meta / Instagram Graph access token.");
+      return;
+    }
+    setError(null);
+    setBannerNotice(null);
+    setConnectingIgToken(true);
+    try {
+      const updated = await api.connectInstagramWithToken({
+        accessToken: igToken.trim(),
+        igUserId: igUserIdInput.trim() || undefined,
+      });
+      setIgStatus(updated);
+      setIgToken("");
+      setShowIgTokenForm(false);
+      setBannerNotice(
+        `Connected Instagram Reels${updated.connectedUsername ? ` (@${updated.connectedUsername})` : ""}! You can now upload 9:16 Reels directly from Shorts Queue.`
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to connect Instagram Graph token");
+    } finally {
+      setConnectingIgToken(false);
+    }
+  };
+
+  const handleDisconnectInstagram = async () => {
+    setError(null);
+    setDisconnectingIg(true);
+    try {
+      const updated = await api.disconnectInstagram();
+      setIgStatus(updated);
+      setBannerNotice("Disconnected Instagram Reels account.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to disconnect Instagram account");
+    } finally {
+      setDisconnectingIg(false);
     }
   };
 
@@ -544,6 +647,203 @@ export function YoutubePublishBetaPanel({
                 className="inline-flex items-center gap-1.5 rounded-xl bg-studio-amber px-4 py-2 text-xs font-semibold text-studio-accent-ink hover:opacity-90 disabled:opacity-50"
               >
                 {connectingToken && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                Connect Using Token
+              </button>
+            </div>
+          </form>
+        )}
+      </section>
+
+      {/* Instagram Reels OAuth Connection Panel */}
+      <section
+        id="instagram-reels"
+        className="rounded-2xl border border-studio-border bg-studio-surface p-5 space-y-4"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="space-y-1">
+            <h3 className="text-sm font-semibold text-studio-ink flex items-center gap-2">
+              <Instagram className="h-4 w-4 text-fuchsia-400" />
+              Instagram Reels Publishing Connection (Meta Login for Business)
+            </h3>
+            <p className="text-xs text-studio-muted">
+              Connect your Instagram Professional account using Configuration ID{" "}
+              <code className="font-mono text-studio-ink">{igStatus?.configId || igConfigId}</code> to publish 9:16 Reels directly from Shorts Queue (AES-256-GCM encrypted at rest).
+            </p>
+          </div>
+
+          {loadingStatus ? (
+            <Loader2 className="h-4 w-4 animate-spin text-fuchsia-400" />
+          ) : igStatus?.connected ? (
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-studio-emerald/40 bg-studio-emerald/15 px-3 py-1 text-xs font-semibold text-studio-emerald">
+              <CheckCircle2 className="h-3.5 w-3.5" />
+              Connected: {igStatus.connectedUsername ? `@${igStatus.connectedUsername}` : "Instagram Reels"}
+            </span>
+          ) : (
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-studio-border bg-studio-bg px-3 py-1 text-xs font-medium text-studio-muted">
+              Not Connected
+            </span>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2.5">
+          <button
+            type="button"
+            disabled={!igStatus?.oauthConfigured || connectingIg}
+            onClick={handleConnectInstagramOauth}
+            className="inline-flex items-center gap-2 rounded-xl bg-fuchsia-600 px-4 py-2 text-xs font-semibold text-white hover:bg-fuchsia-500 disabled:opacity-50"
+          >
+            {connectingIg ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <Instagram className="h-3.5 w-3.5" />
+            )}
+            <span>{igStatus?.connected ? "Reconnect Instagram Reels (OAuth)" : "Connect Instagram Reels (OAuth)"}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setShowIgTokenForm((prev) => !prev)}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-studio-border bg-studio-bg px-3 py-2 text-xs font-medium text-studio-ink hover:border-fuchsia-400"
+          >
+            <KeyRound className="h-3.5 w-3.5 text-fuchsia-400" />
+            <span>{showIgTokenForm ? "Hide Graph Token Paste" : "Paste Meta Graph Token"}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setShowIgCredForm((prev) => !prev)}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-studio-border bg-studio-bg px-3 py-2 text-xs font-medium text-studio-ink hover:border-fuchsia-400"
+          >
+            {showIgCredForm ? "Hide Meta App Setup" : "Configure Meta App ID/Secret"}
+          </button>
+
+          {igStatus?.connected && (
+            <button
+              type="button"
+              disabled={disconnectingIg}
+              onClick={handleDisconnectInstagram}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-studio-rose/35 bg-studio-rose/10 px-3 py-2 text-xs font-medium text-studio-rose hover:bg-studio-rose/20 disabled:opacity-50"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              Disconnect
+            </button>
+          )}
+        </div>
+
+        {showIgCredForm && (
+          <div className="rounded-xl border border-studio-border bg-studio-bg p-4 space-y-4">
+            <div className="space-y-1.5 text-xs text-studio-muted">
+              <p className="font-semibold text-studio-ink">Meta Developer Console Setup (Facebook Login for Business):</p>
+              <ol className="list-decimal pl-4 space-y-1">
+                <li>Open your Meta App Dashboard &rarr; <strong className="text-studio-ink">Facebook Login for Business &rarr; Settings</strong>.</li>
+                <li>Add this Valid OAuth Redirect URI:</li>
+              </ol>
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                <code className="rounded-lg border border-studio-border bg-studio-surface px-2.5 py-1 font-mono text-[11px] text-studio-ink">
+                  {igStatus?.redirectUri || "http://localhost:8080/api/instagram/oauth/callback"}
+                </code>
+                <CopyButton
+                  text={igStatus?.redirectUri || "http://localhost:8080/api/instagram/oauth/callback"}
+                  label="Copy URI"
+                />
+              </div>
+              {igStatus?.appIdMasked && (
+                <p className="text-[11px] text-studio-emerald pt-1">
+                  Saved encrypted Meta App ID: <code className="font-mono">{igStatus.appIdMasked}</code>
+                </p>
+              )}
+            </div>
+
+            <form onSubmit={handleSaveIgCredentials} className="grid gap-3 sm:grid-cols-3">
+              <div>
+                <label className="block text-[11px] font-medium uppercase tracking-wider text-studio-muted mb-1">
+                  Meta App ID
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={igAppId}
+                  onChange={(e) => setIgAppId(e.target.value)}
+                  placeholder="123456789012345"
+                  className="w-full rounded-xl border border-studio-border bg-studio-surface px-3 py-2 text-xs text-studio-ink focus:border-fuchsia-400 focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-medium uppercase tracking-wider text-studio-muted mb-1">
+                  Meta App Secret
+                </label>
+                <input
+                  type="password"
+                  required
+                  value={igAppSecret}
+                  onChange={(e) => setIgAppSecret(e.target.value)}
+                  placeholder="Meta App Secret"
+                  className="w-full rounded-xl border border-studio-border bg-studio-surface px-3 py-2 text-xs text-studio-ink focus:border-fuchsia-400 focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-medium uppercase tracking-wider text-studio-muted mb-1">
+                  Configuration ID
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={igConfigId}
+                  onChange={(e) => setIgConfigId(e.target.value)}
+                  placeholder="2255617182006059"
+                  className="w-full rounded-xl border border-studio-border bg-studio-surface px-3 py-2 font-mono text-xs text-studio-ink focus:border-fuchsia-400 focus:outline-none"
+                />
+              </div>
+              <div className="sm:col-span-3 flex justify-end">
+                <button
+                  type="submit"
+                  disabled={savingIgCreds}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-fuchsia-600 px-4 py-2 text-xs font-semibold text-white hover:bg-fuchsia-500 disabled:opacity-50"
+                >
+                  {savingIgCreds && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                  Save Encrypted Meta Credentials
+                </button>
+              </div>
+            </form>
+          </div>
+        )}
+
+        {showIgTokenForm && (
+          <form onSubmit={handleConnectInstagramWithToken} className="rounded-xl border border-studio-border bg-studio-bg p-4 space-y-3">
+            <div className="grid gap-3 sm:grid-cols-3">
+              <div className="sm:col-span-2">
+                <label className="block text-[11px] font-medium uppercase tracking-wider text-studio-muted mb-1">
+                  Meta / Instagram Graph Access Token
+                </label>
+                <input
+                  type="password"
+                  required
+                  value={igToken}
+                  onChange={(e) => setIgToken(e.target.value)}
+                  placeholder="EAAB..."
+                  className="w-full rounded-xl border border-studio-border bg-studio-surface px-3 py-2 text-xs font-mono text-studio-ink focus:border-fuchsia-400 focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-medium uppercase tracking-wider text-studio-muted mb-1">
+                  Optional IG User ID
+                </label>
+                <input
+                  type="text"
+                  value={igUserIdInput}
+                  onChange={(e) => setIgUserIdInput(e.target.value)}
+                  placeholder="178414..."
+                  className="w-full rounded-xl border border-studio-border bg-studio-surface px-3 py-2 text-xs font-mono text-studio-ink focus:border-fuchsia-400 focus:outline-none"
+                />
+              </div>
+            </div>
+            <div className="flex justify-end">
+              <button
+                type="submit"
+                disabled={connectingIgToken}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-fuchsia-600 px-4 py-2 text-xs font-semibold text-white hover:bg-fuchsia-500 disabled:opacity-50"
+              >
+                {connectingIgToken && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
                 Connect Using Token
               </button>
             </div>

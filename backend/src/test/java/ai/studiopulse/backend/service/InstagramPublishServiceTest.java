@@ -127,7 +127,7 @@ class InstagramPublishServiceTest {
         String state = extractQueryParam(authorizeUrl, "state");
         var callbackRes = controller.handleOauthCallback("meta-code-1", state, null);
         assertThat(callbackRes.getHeaders().getLocation().toString())
-            .contains("/shorts-queue?ig_oauth=connected");
+            .contains("/youtube-publish?ig_oauth=connected");
 
         InstagramConnectionStatusResponse connected = controller.getStatus(principal).getBody();
         assertThat(connected.connected()).isTrue();

@@ -25,6 +25,12 @@ export default function YoutubePublishBetaPage() {
     if (errParam) {
       setOauthError(errParam);
     }
+    const igOauth = params.get("ig_oauth");
+    if (igOauth === "connected") {
+      setOauthNotice("Instagram Reels connected successfully via Meta Business Login! You can now publish 9:16 Reels directly from Shorts Queue.");
+    } else if (igOauth === "error") {
+      setOauthError(params.get("ig_message") || "Instagram OAuth failed. Check Meta App ID, Secret, and Redirect URI.");
+    }
     const vid = params.get("videoId");
     if (vid) {
       setInitialVideoId(vid);

@@ -191,16 +191,16 @@ public class InstagramPublishService {
     public String handleOauthCallback(String code, String state, String error) {
         String frontendBase = getFrontendBaseUrl();
         if (hasText(error)) {
-            return frontendBase + "/shorts-queue?ig_oauth=error&ig_message=" + urlEncode(error);
+            return frontendBase + "/youtube-publish?ig_oauth=error&ig_message=" + urlEncode(error);
         }
         if (!hasText(code) || !hasText(state)) {
-            return frontendBase + "/shorts-queue?ig_oauth=error&ig_message="
+            return frontendBase + "/youtube-publish?ig_oauth=error&ig_message="
                 + urlEncode("Missing authorization code or state parameter.");
         }
 
         UUID userId = consumeOauthState(state);
         if (userId == null) {
-            return frontendBase + "/shorts-queue?ig_oauth=error&ig_message="
+            return frontendBase + "/youtube-publish?ig_oauth=error&ig_message="
                 + urlEncode("OAuth state expired or invalid. Start Instagram Connect again.");
         }
 
@@ -219,7 +219,7 @@ public class InstagramPublishService {
                 HttpRequest.newBuilder().uri(URI.create(tokenUrl)).timeout(Duration.ofSeconds(12)).GET().build()
             );
             if (tokenRes.statusCode() < 200 || tokenRes.statusCode() >= 300) {
-                return frontendBase + "/shorts-queue?ig_oauth=error&ig_message="
+                return frontendBase + "/youtube-publish?ig_oauth=error&ig_message="
                     + urlEncode(extractMetaError(tokenRes.body()));
             }
 
@@ -227,7 +227,7 @@ public class InstagramPublishService {
             String shortLivedToken = tokenJson.path("access_token").asText("");
             long expiresIn = tokenJson.path("expires_in").asLong(3600L);
             if (!hasText(shortLivedToken)) {
-                return frontendBase + "/shorts-queue?ig_oauth=error&ig_message="
+                return frontendBase + "/youtube-publish?ig_oauth=error&ig_message="
                     + urlEncode("Meta OAuth did not return an access token.");
             }
 
@@ -263,10 +263,10 @@ public class InstagramPublishService {
             user.setInstagramAccountUsername(identity.username());
             saveAndSyncUser(user);
 
-            return frontendBase + "/shorts-queue?ig_oauth=connected";
+            return frontendBase + "/youtube-publish?ig_oauth=connected";
         } catch (Exception ex) {
             String message = ex.getMessage() != null ? ex.getMessage() : "Meta Instagram connection failed";
-            return frontendBase + "/shorts-queue?ig_oauth=error&ig_message=" + urlEncode(message);
+            return frontendBase + "/youtube-publish?ig_oauth=error&ig_message=" + urlEncode(message);
         }
     }
 
