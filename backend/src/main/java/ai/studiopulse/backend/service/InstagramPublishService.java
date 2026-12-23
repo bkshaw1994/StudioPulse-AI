@@ -850,9 +850,9 @@ public class InstagramPublishService {
         HttpRequest binaryReq = HttpRequest.newBuilder()
             .uri(URI.create(uploadUri))
             .header("Authorization", "OAuth " + oauth.accessToken())
-            .header("file_offset", "0")
+            .header("offset", "0")
             .header("file_size", String.valueOf(videoBytes.length))
-            .header("Content-Type", hasText(mimeType) ? mimeType : "application/octet-stream")
+            .header("Content-Type", "application/octet-stream")
             .timeout(Duration.ofMinutes(3))
             .POST(HttpRequest.BodyPublishers.ofByteArray(videoBytes))
             .build();
@@ -861,7 +861,8 @@ public class InstagramPublishService {
             throw new AiServiceException(
                 HttpStatus.BAD_GATEWAY,
                 "Instagram Video Upload Failed",
-                "Meta rejected video binary upload: " + extractMetaError(binaryRes.body())
+                "Meta rejected video binary upload (HTTP " + binaryRes.statusCode() + "): "
+                    + extractMetaError(binaryRes.body())
             );
         }
 
@@ -1665,6 +1666,13 @@ public class InstagramPublishService {
             }
         } catch (Exception ignored) {
             // Fall through
+        }
+        String trimmed = body.trim();
+        if (trimmed.startsWith("<")) {
+            Matcher titleMatcher = Pattern.compile("<title>(.*?)</title>", Pattern.CASE_INSENSITIVE | Pattern.DOTALL)
+                .matcher(trimmed);
+            String title = titleMatcher.find() ? titleMatcher.group(1).replaceAll("\\s+", " ").trim() : "HTML error page";
+            return title + " (ensure MP4 uses H.264 video + AAC audio and matches Instagram Reels upload requirements)";
         }
         return body.length() > 220 ? body.substring(0, 220) : body;
     }

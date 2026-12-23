@@ -159,7 +159,7 @@ class InstagramPublishServiceTest {
         assertThat(binaryUploadReq.get()).isNotNull();
         assertThat(binaryUploadReq.get().headers().firstValue("Authorization"))
             .contains("OAuth IG_LONG_TOKEN");
-        assertThat(binaryUploadReq.get().headers().firstValue("file_offset")).contains("0");
+        assertThat(binaryUploadReq.get().headers().firstValue("offset")).contains("0");
 
         // Direct token connect + disconnect
         InstagramConnectionStatusResponse tokenConn = controller.connectWithToken(
@@ -922,6 +922,29 @@ class InstagramPublishServiceTest {
         assertThat(hybridOverview.username()).isEqualTo("SilentQuestPS5");
         assertThat(hybridSvc.uploadReelVideo(user.getId(), "Hybrid", new byte[] {1, 2}, "video/mp4", null).permalink())
             .isEqualTo("https://www.instagram.com/reel/HYB1/");
+
+        // 6. HTML error page returned by rupload is summarized cleanly without dumping raw HTML
+        var htmlFailSvc = new InstagramPublishService(
+            userRepository,
+            encryptionService,
+            appProperties,
+            objectMapper,
+            (StringRedisTemplate) null,
+            req -> {
+                String u = req.uri().toString();
+                if (u.contains("/17841405556667778/media")) {
+                    return new TransportResponse(200, "{\"id\":\"CONT_HTML_1\"}");
+                }
+                if (u.contains("rupload.facebook.com")) {
+                    return new TransportResponse(400, "<!DOCTYPE html><html><head><title>Facebook | Error</title></head><body>Oops</body></html>");
+                }
+                return new TransportResponse(404, "{}");
+            },
+            ms -> {}
+        );
+        assertThatThrownBy(() -> htmlFailSvc.uploadReelVideo(user.getId(), "cap", new byte[] {1, 2}, "video/mp4", null))
+            .isInstanceOf(AiServiceException.class)
+            .hasMessageContaining("Facebook | Error");
     }
 
     private static String extractQueryParam(String url, String key) {
