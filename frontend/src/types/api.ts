@@ -460,6 +460,43 @@ export interface GeneratedThumbnailImageResponse {
 
 export type QueuedShortStatus = "READY" | "SCHEDULED" | "POSTED";
 export type ShortCutMode = "SINGLE" | "MIX";
+export type ShortEditStyle =
+  | "AUTO"
+  | "VIRAL_HYPE"
+  | "GAMING_ADRENALINE"
+  | "CINEMATIC_EPIC"
+  | "CRISP_TUTORIAL";
+
+export interface TimedCaptionBeatDto {
+  startSeconds: number;
+  endSeconds: number;
+  text: string;
+  highlightWord: string;
+}
+
+export interface AiEditPlanDto {
+  presetName: string;
+  hookBannerText: string;
+  ctaBannerText: string;
+  accentColorHex: string;
+  motionCurve: string;
+  colorMood: string;
+  audioProfile: string;
+  transitionStyle: string;
+  pacingMultiplier: number;
+  trimSilence: boolean;
+  progressBar: boolean;
+  aiRationale: string;
+  captionBeats: TimedCaptionBeatDto[];
+}
+
+export interface BatchEnhanceShortsResponse {
+  totalShorts: number;
+  enhancedPlanCount: number;
+  reRenderedClipCount: number;
+  pendingVideoCutCount: number;
+  shorts: QueuedShortResponse[];
+}
 
 export interface QueuedShortResponse {
   id: string;
@@ -494,6 +531,9 @@ export interface QueuedShortResponse {
   cutClipError: string | null;
   createdAt: string;
   updatedAt: string;
+  editStyle?: string;
+  aiEditNotes?: string | null;
+  editPlan?: AiEditPlanDto | null;
 }
 
 export interface PostProgressResponse {

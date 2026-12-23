@@ -554,7 +554,7 @@ class ShortsQueueServiceTest {
     }
 
     @Test
-    void createsMixShortSummarizingFullVideoIntoMultiplePartsAndValidatesMode() {
+    void createsMixShortSummarizingFullVideoIntoMultiplePartsAndValidatesMode() throws Exception {
         when(settingsService.resolveKeyForExecution(userId, false)).thenReturn(new ResolvedApiKey("byok", true));
         when(youtubeIngestionService.fetchVideoDetails("MixVid12345", "https://www.youtube.com/@bkshaw1994"))
             .thenReturn(new ChannelVideoDto(
@@ -720,5 +720,87 @@ class ShortsQueueServiceTest {
 
         assertThatThrownBy(() -> igController.postQueuedShortToInstagramAutoCut(fallbackMix.id(), false, igPrincipal))
             .isInstanceOf(ai.studiopulse.backend.exception.BadRequestException.class);
+
+        // AI Enhance Single + Batch Shorts across presets + local MP4 clip re-render
+        Path enhanceTempDir = Files.createTempDirectory("shorts-enhance-test");
+        VideoCutService enhanceCutSvc = new VideoCutService(
+            enhanceTempDir,
+            (cmd, timeout) -> {
+                Files.write(Path.of(cmd.getLast()), new byte[] {0, 0, 0, 24, 'f', 't', 'y', 'p'});
+                return new VideoCutService.CommandResult(0, "ok");
+            },
+            "/usr/bin/ffmpeg",
+            "/usr/bin/yt-dlp"
+        );
+        ShortsQueueService.ShortDraftCaller editDirectorCaller = (apiKey, model, prompt, cfg) -> """
+            {
+              "presetName": "GAMING_ADRENALINE",
+              "hookBannerText": "INSANE CLUTCH WIN",
+              "ctaBannerText": "FULL FIGHT IN CAPTION",
+              "accentColorHex": "#FF3D71",
+              "motionCurve": "HEARTBEAT_PULSE",
+              "colorMood": "NEON_PUNCH",
+              "audioProfile": "HYPE_BASS",
+              "transitionStyle": "ZOOM_FLASH",
+              "pacingMultiplier": 1.05,
+              "trimSilence": true,
+              "progressBar": true,
+              "aiRationale": "Heartbeat zoom with neon punch and bass boost for maximum gaming retention.",
+              "captionBeats": [
+                {"startSeconds": 0.3, "endSeconds": 3.0, "text": "Watch this unreal comeback", "highlightWord": "unreal"},
+                {"startSeconds": 3.2, "endSeconds": 6.5, "text": "Zero health clutch parry!", "highlightWord": "clutch"}
+              ]
+            }
+            """;
+        Mockito.doReturn(new ResolvedApiKey("test-key", false))
+            .when(settingsService).resolveKeyForExecution(userId, false);
+        when(youtubeIngestionService.fetchVideoDetails("MixFallback1", null))
+            .thenReturn(new ChannelVideoDto(
+                "MixFallback1", "Epic Boss Clutch PS5", "https://www.youtube.com/watch?v=MixFallback1",
+                null, "2026-12-01T10:00:00Z", 1200L, 4.9, 90L, "Boss fight",
+                false, 20, 600, 10L, 120.0, 240.0, 12L, true,
+                "[00:12] Watch this clutch boss parry combo\n[02:15] Huge win on the final phase"
+            ));
+
+        ShortsQueueService aiEnhanceSvc = new ShortsQueueService(
+            repository, projectService, settingsService, youtubeIngestionService, null, enhanceCutSvc, appProperties, objectMapper, editDirectorCaller
+        );
+        // Simulate existing ready clip on disk for fallbackMix
+        Path existingClip = enhanceTempDir.resolve(fallbackMix.id() + ".mp4");
+        Files.write(existingClip, new byte[] {1, 2, 3, 4});
+        QueuedShort storedFallback = db.get(fallbackMix.id());
+        storedFallback.setCutClipStatus("READY");
+        storedFallback.setCutClipPath(existingClip.toString());
+
+        ShortsQueueController enhanceController = new ShortsQueueController(aiEnhanceSvc, Mockito.mock(HistoryService.class));
+        QueuedShortResponse singleEnhanced = enhanceController.enhanceQueuedShort(
+            fallbackMix.id(),
+            new ai.studiopulse.backend.dto.ShortsQueueDtos.EnhanceShortRequest("GAMING_ADRENALINE", true, "Faster zoom punch"),
+            igPrincipal
+        ).getBody();
+        assertThat(singleEnhanced).isNotNull();
+        assertThat(singleEnhanced.editStyle()).isEqualTo("GAMING_ADRENALINE");
+        assertThat(singleEnhanced.onScreenText()).isEqualTo("INSANE CLUTCH WIN");
+        assertThat(singleEnhanced.editPlan()).isNotNull();
+        assertThat(singleEnhanced.editPlan().captionBeats()).hasSize(2);
+        assertThat(singleEnhanced.cutClipReady()).isTrue();
+
+        // Update editStyle via PATCH switches deterministic preset cleanly
+        QueuedShortResponse patchedStyle = aiEnhanceSvc.updateQueuedShort(
+            fallbackMix.id(),
+            new UpdateQueuedShortRequest(null, null, null, null, null, null, null, null, null, null, "CINEMATIC_EPIC"),
+            userId
+        );
+        assertThat(patchedStyle.editStyle()).isEqualTo("CINEMATIC_EPIC");
+        assertThat(patchedStyle.editPlan().colorMood()).isEqualTo("HIGH_CONTRAST_EPIC");
+
+        // Batch enhance all user Shorts
+        var batchRes = enhanceController.enhanceAllQueuedShorts(
+            new ai.studiopulse.backend.dto.ShortsQueueDtos.EnhanceShortRequest("AUTO", false, "Bright pop"),
+            igPrincipal
+        ).getBody();
+        assertThat(batchRes).isNotNull();
+        assertThat(batchRes.enhancedPlanCount()).isEqualTo(batchRes.totalShorts());
+        assertThat(batchRes.reRenderedClipCount()).isEqualTo(1);
     }
 }

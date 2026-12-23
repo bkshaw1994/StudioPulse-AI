@@ -128,6 +128,16 @@ public class QueuedShort {
     @Column(name = "cut_clip_error", length = 500)
     private String cutClipError;
 
+    @Column(name = "edit_style", nullable = false, length = 32)
+    @Builder.Default
+    private String editStyle = "VIRAL_HYPE";
+
+    @Column(name = "ai_edit_notes", length = 400)
+    private String aiEditNotes;
+
+    @Column(name = "edit_plan_json", columnDefinition = "TEXT")
+    private String editPlanJson;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
 

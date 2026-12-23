@@ -422,6 +422,9 @@ public class SupabaseSyncService {
         m.put("cut_clip_status", q.getCutClipStatus());
         m.put("cut_clip_path", q.getCutClipPath());
         m.put("cut_clip_error", q.getCutClipError());
+        m.put("edit_style", q.getEditStyle() != null ? q.getEditStyle() : "VIRAL_HYPE");
+        m.put("ai_edit_notes", q.getAiEditNotes());
+        m.put("edit_plan_json", q.getEditPlanJson());
         m.put("created_at", q.getCreatedAt() != null ? q.getCreatedAt().toString() : null);
         m.put("updated_at", q.getUpdatedAt() != null ? q.getUpdatedAt().toString() : null);
         return m;

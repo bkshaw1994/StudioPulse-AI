@@ -885,6 +885,7 @@ export const api = {
     autoCreated?: boolean;
     regenerate?: boolean;
     cutMode?: ShortCutMode;
+    editStyle?: string;
   }) =>
     request<QueuedShortResponse>("/api/shorts-queue/from-video", {
       method: "POST",
@@ -920,12 +921,44 @@ export const api = {
       status?: string;
       scheduledForIso?: string;
       cutMode?: ShortCutMode;
+      editStyle?: string;
     }
   ) =>
     request<QueuedShortResponse>(`/api/shorts-queue/${encodeURIComponent(shortId)}`, {
       method: "PATCH",
       body: JSON.stringify(payload),
     }),
+
+  enhanceQueuedShort: (
+    shortId: string,
+    payload: {
+      editStyle?: string;
+      regenerateWithAi?: boolean;
+      customDirection?: string;
+    } = {}
+  ) =>
+    request<QueuedShortResponse>(
+      `/api/shorts-queue/${encodeURIComponent(shortId)}/ai-enhance`,
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      }
+    ),
+
+  enhanceAllQueuedShorts: (
+    payload: {
+      editStyle?: string;
+      regenerateWithAi?: boolean;
+      customDirection?: string;
+    } = {}
+  ) =>
+    request<import("../types/api").BatchEnhanceShortsResponse>(
+      "/api/shorts-queue/ai-enhance-all",
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      }
+    ),
 
   deleteQueuedShort: (shortId: string) =>
     request<void>(`/api/shorts-queue/${encodeURIComponent(shortId)}`, {

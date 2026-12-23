@@ -1,5 +1,7 @@
 package ai.studiopulse.backend.service;
 
+import ai.studiopulse.backend.dto.ShortsQueueDtos.AiEditPlanDto;
+import ai.studiopulse.backend.dto.ShortsQueueDtos.TimedCaptionBeatDto;
 import ai.studiopulse.backend.exception.BadRequestException;
 import ai.studiopulse.backend.security.UploadSecurityValidator;
 import lombok.extern.slf4j.Slf4j;
@@ -74,6 +76,20 @@ public class VideoCutService {
         String clipTimeRange,
         String onScreenText
     ) {
+        return cutYoutubeClipToShort(shortId, sourceVideoId, clipTimeRange, onScreenText, null);
+    }
+
+    /**
+     * Cuts and enhances a queued Short directly from its YouTube source, optionally applying
+     * an AI Edit Plan (motion curve, color grade, ASS kinetic captions, retention bar, and audio boost).
+     */
+    public Path cutYoutubeClipToShort(
+        UUID shortId,
+        String sourceVideoId,
+        String clipTimeRange,
+        String onScreenText,
+        AiEditPlanDto editPlan
+    ) {
         if (sourceVideoId == null || !sourceVideoId.matches("^[A-Za-z0-9_-]{6,15}$")) {
             throw new BadRequestException("Invalid source YouTube video ID");
         }
@@ -87,6 +103,7 @@ public class VideoCutService {
 
         String runToken = shortId + "_" + UUID.randomUUID().toString().substring(0, 8);
         Path outputClip = clipsDirectory.resolve(shortId + ".mp4");
+        Path rawClip = clipsDirectory.resolve(shortId + "_raw.mp4");
         Path stagedOutput = clipsDirectory.resolve(runToken + "_out.mp4");
         List<Path> tempFiles = new ArrayList<>();
         tempFiles.add(stagedOutput);
@@ -103,21 +120,28 @@ public class VideoCutService {
                     clipsDirectory.resolve(runToken + "_src.%(ext)s"),
                     tempSource
                 );
-                encodeVerticalShort(
-                    ffmpeg,
-                    tempSource,
-                    stagedOutput,
-                    needsLocalSeek ? single.startSeconds() : -1,
-                    single.durationSeconds(),
-                    onScreenText,
-                    false,
-                    false
-                );
+                int encodeStartSec = needsLocalSeek ? single.startSeconds() : -1;
+                if (editPlan != null) {
+                    encodeRawVerticalBase(ffmpeg, tempSource, rawClip, encodeStartSec, single.durationSeconds());
+                    renderAiEnhancedShort(ffmpeg, runToken, rawClip, stagedOutput, single.durationSeconds(), editPlan, onScreenText, false, tempFiles);
+                } else {
+                    encodeVerticalShort(
+                        ffmpeg,
+                        tempSource,
+                        stagedOutput,
+                        encodeStartSec,
+                        single.durationSeconds(),
+                        onScreenText,
+                        false,
+                        false
+                    );
+                }
                 Files.move(stagedOutput, outputClip, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
                 return outputClip;
             }
 
             List<Path> partOutputs = new ArrayList<>();
+            List<Integer> partDurations = new ArrayList<>();
             Path reusableFullSource = null;
             for (int i = 0; i < windows.size(); i++) {
                 CutTimeWindow partWindow = windows.get(i);
@@ -147,20 +171,30 @@ public class VideoCutService {
                     }
                 }
 
-                String partOverlay = i == 0 ? onScreenText : "";
-                encodeVerticalShort(
-                    ffmpeg,
-                    segmentInput,
-                    encodedPart,
-                    encodeStartSec,
-                    partWindow.durationSeconds(),
-                    partOverlay,
-                    i > 0,
-                    i < windows.size() - 1
-                );
+                if (editPlan != null) {
+                    encodeRawVerticalBase(ffmpeg, segmentInput, encodedPart, encodeStartSec, partWindow.durationSeconds());
+                } else {
+                    String partOverlay = i == 0 ? onScreenText : "";
+                    encodeVerticalShort(
+                        ffmpeg,
+                        segmentInput,
+                        encodedPart,
+                        encodeStartSec,
+                        partWindow.durationSeconds(),
+                        partOverlay,
+                        i > 0,
+                        i < windows.size() - 1
+                    );
+                }
                 partOutputs.add(encodedPart);
+                partDurations.add(partWindow.durationSeconds());
             }
-            concatenateNormalizedParts(ffmpeg, runToken, partOutputs, stagedOutput, tempFiles);
+            if (editPlan != null) {
+                int combinedDur = mergePartsWithTransitions(ffmpeg, runToken, partOutputs, partDurations, rawClip, editPlan, tempFiles);
+                renderAiEnhancedShort(ffmpeg, runToken, rawClip, stagedOutput, combinedDur, editPlan, onScreenText, false, tempFiles);
+            } else {
+                concatenateNormalizedParts(ffmpeg, runToken, partOutputs, stagedOutput, tempFiles);
+            }
             Files.move(stagedOutput, outputClip, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
             return outputClip;
         } catch (BadRequestException bre) {
@@ -268,6 +302,19 @@ public class VideoCutService {
         String clipTimeRange,
         String onScreenText
     ) {
+        return cutUploadedSourceToShort(shortId, sourceVideoBytes, clipTimeRange, onScreenText, null);
+    }
+
+    /**
+     * Cuts and enhances a queued Short from a user-uploaded source video file.
+     */
+    public Path cutUploadedSourceToShort(
+        UUID shortId,
+        byte[] sourceVideoBytes,
+        String clipTimeRange,
+        String onScreenText,
+        AiEditPlanDto editPlan
+    ) {
         if (sourceVideoBytes == null || sourceVideoBytes.length == 0) {
             throw new BadRequestException("Uploaded long video clip is empty");
         }
@@ -280,6 +327,7 @@ public class VideoCutService {
         String runToken = shortId + "_" + UUID.randomUUID().toString().substring(0, 8);
         Path tempSource = clipsDirectory.resolve(runToken + "_upload.mp4");
         Path outputClip = clipsDirectory.resolve(shortId + ".mp4");
+        Path rawClip = clipsDirectory.resolve(shortId + "_raw.mp4");
         Path stagedOutput = clipsDirectory.resolve(runToken + "_out.mp4");
         List<Path> tempFiles = new ArrayList<>();
         tempFiles.add(tempSource);
@@ -289,39 +337,55 @@ public class VideoCutService {
 
             if (windows.size() == 1) {
                 CutTimeWindow window = windows.getFirst();
-                encodeVerticalShort(
-                    ffmpeg,
-                    tempSource,
-                    stagedOutput,
-                    window.startSeconds(),
-                    window.durationSeconds(),
-                    onScreenText,
-                    false,
-                    false
-                );
+                if (editPlan != null) {
+                    encodeRawVerticalBase(ffmpeg, tempSource, rawClip, window.startSeconds(), window.durationSeconds());
+                    renderAiEnhancedShort(ffmpeg, runToken, rawClip, stagedOutput, window.durationSeconds(), editPlan, onScreenText, false, tempFiles);
+                } else {
+                    encodeVerticalShort(
+                        ffmpeg,
+                        tempSource,
+                        stagedOutput,
+                        window.startSeconds(),
+                        window.durationSeconds(),
+                        onScreenText,
+                        false,
+                        false
+                    );
+                }
                 Files.move(stagedOutput, outputClip, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
                 return outputClip;
             }
 
             List<Path> partOutputs = new ArrayList<>();
+            List<Integer> partDurations = new ArrayList<>();
             for (int i = 0; i < windows.size(); i++) {
                 CutTimeWindow window = windows.get(i);
                 Path encodedPart = clipsDirectory.resolve(runToken + "_up" + i + ".mp4");
                 tempFiles.add(encodedPart);
-                String partOverlay = i == 0 ? onScreenText : "";
-                encodeVerticalShort(
-                    ffmpeg,
-                    tempSource,
-                    encodedPart,
-                    window.startSeconds(),
-                    window.durationSeconds(),
-                    partOverlay,
-                    i > 0,
-                    i < windows.size() - 1
-                );
+                if (editPlan != null) {
+                    encodeRawVerticalBase(ffmpeg, tempSource, encodedPart, window.startSeconds(), window.durationSeconds());
+                } else {
+                    String partOverlay = i == 0 ? onScreenText : "";
+                    encodeVerticalShort(
+                        ffmpeg,
+                        tempSource,
+                        encodedPart,
+                        window.startSeconds(),
+                        window.durationSeconds(),
+                        partOverlay,
+                        i > 0,
+                        i < windows.size() - 1
+                    );
+                }
                 partOutputs.add(encodedPart);
+                partDurations.add(window.durationSeconds());
             }
-            concatenateNormalizedParts(ffmpeg, runToken, partOutputs, stagedOutput, tempFiles);
+            if (editPlan != null) {
+                int combinedDur = mergePartsWithTransitions(ffmpeg, runToken, partOutputs, partDurations, rawClip, editPlan, tempFiles);
+                renderAiEnhancedShort(ffmpeg, runToken, rawClip, stagedOutput, combinedDur, editPlan, onScreenText, false, tempFiles);
+            } else {
+                concatenateNormalizedParts(ffmpeg, runToken, partOutputs, stagedOutput, tempFiles);
+            }
             Files.move(stagedOutput, outputClip, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
             return outputClip;
         } catch (BadRequestException bre) {
@@ -333,6 +397,80 @@ public class VideoCutService {
         }
     }
 
+    /**
+     * Re-renders an existing cut Short (preferring preserved raw base) with updated AI post-production.
+     */
+    public Optional<Path> enhanceExistingClip(
+        UUID shortId,
+        Path currentClipPath,
+        int durationSeconds,
+        String onScreenText,
+        AiEditPlanDto editPlan
+    ) {
+        if (shortId == null || editPlan == null) {
+            return Optional.empty();
+        }
+        Optional<String> ffmpegOpt = resolveFfmpegExecutable();
+        if (ffmpegOpt.isEmpty()) {
+            return Optional.empty();
+        }
+        ensureDirectory();
+        Path rawClip = clipsDirectory.resolve(shortId + "_raw.mp4");
+        Path outputClip = clipsDirectory.resolve(shortId + ".mp4");
+        boolean usingLegacyOutputAsInput = !Files.isRegularFile(rawClip);
+        Path sourceInput = !usingLegacyOutputAsInput
+            ? rawClip
+            : (currentClipPath != null && Files.isRegularFile(currentClipPath) ? currentClipPath : outputClip);
+        if (!Files.isRegularFile(sourceInput)) {
+            return Optional.empty();
+        }
+
+        String runToken = shortId + "_enh_" + UUID.randomUUID().toString().substring(0, 8);
+        Path stagedOutput = clipsDirectory.resolve(runToken + "_out.mp4");
+        List<Path> tempFiles = new ArrayList<>();
+        tempFiles.add(stagedOutput);
+        try {
+            if (usingLegacyOutputAsInput) {
+                Files.copy(sourceInput, rawClip, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                sourceInput = rawClip;
+            }
+            renderAiEnhancedShort(
+                ffmpegOpt.get(),
+                runToken,
+                sourceInput,
+                stagedOutput,
+                Math.max(6, durationSeconds),
+                editPlan,
+                onScreenText,
+                usingLegacyOutputAsInput,
+                tempFiles
+            );
+            Files.move(stagedOutput, outputClip, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            return Optional.of(outputClip);
+        } catch (Exception ex) {
+            log.warn("Local AI clip enhancement failed for {}: {}", shortId, ex.getMessage());
+            return Optional.empty();
+        } finally {
+            tempFiles.forEach(VideoCutService::deleteQuietly);
+        }
+    }
+
+    public boolean hasLocalClipSource(UUID shortId, String cutClipPath) {
+        if (shortId == null) return false;
+        if (Files.isRegularFile(clipsDirectory.resolve(shortId + "_raw.mp4"))) {
+            return true;
+        }
+        if (cutClipPath != null && !cutClipPath.isBlank()) {
+            try {
+                Path safe = UploadSecurityValidator.resolveContainedPath(clipsDirectory, cutClipPath);
+                if (Files.isRegularFile(safe)) return true;
+            } catch (Exception ignored) {
+                // ignore invalid path
+            }
+        }
+        return Files.isRegularFile(clipsDirectory.resolve(shortId + ".mp4"));
+    }
+
     public Path getClipsDirectory() {
         return clipsDirectory.toAbsolutePath().normalize();
     }
@@ -342,6 +480,11 @@ public class VideoCutService {
         try {
             Path safePath = UploadSecurityValidator.resolveContainedPath(clipsDirectory, pathText);
             Files.deleteIfExists(safePath);
+            String fileName = safePath.getFileName() != null ? safePath.getFileName().toString() : "";
+            if (fileName.endsWith(".mp4")) {
+                String stem = fileName.substring(0, fileName.length() - 4);
+                Files.deleteIfExists(safePath.resolveSibling(stem + "_raw.mp4"));
+            }
         } catch (Exception ignored) {
             // Best-effort cleanup
         }
@@ -582,6 +725,428 @@ public class VideoCutService {
         cmd.add("+faststart");
         cmd.add(output.toString());
         return cmd;
+    }
+
+    private void encodeRawVerticalBase(
+        String ffmpeg,
+        Path input,
+        Path output,
+        int startSeconds,
+        int durationSeconds
+    ) throws IOException, InterruptedException {
+        List<String> cmd = new ArrayList<>();
+        cmd.add(ffmpeg);
+        cmd.add("-y");
+        if (startSeconds >= 0) {
+            cmd.add("-ss");
+            cmd.add(String.valueOf(startSeconds));
+        }
+        cmd.add("-i");
+        cmd.add(input.toString());
+        cmd.add("-t");
+        cmd.add(String.valueOf(Math.max(2, durationSeconds)));
+        cmd.add("-vf");
+        cmd.add("crop='min(iw,ih*9/16)':'min(ih,iw*16/9)':'(iw-ow)/2':'(ih-oh)/2',scale=1080:1920:flags=lanczos,setsar=1,fps=30");
+        cmd.add("-pix_fmt");
+        cmd.add("yuv420p");
+        cmd.add("-c:v");
+        cmd.add("libx264");
+        cmd.add("-preset");
+        cmd.add("veryfast");
+        cmd.add("-crf");
+        cmd.add("20");
+        cmd.add("-c:a");
+        cmd.add("aac");
+        cmd.add("-ar");
+        cmd.add("44100");
+        cmd.add("-ac");
+        cmd.add("2");
+        cmd.add("-b:a");
+        cmd.add("128k");
+        cmd.add("-movflags");
+        cmd.add("+faststart");
+        cmd.add(output.toString());
+        CommandResult res = commandRunner.run(cmd, Duration.ofSeconds(120));
+        if (res.exitCode() != 0 || !Files.exists(output)) {
+            throw new IllegalStateException("FFmpeg raw vertical extraction failed: " + tailOutput(res.output()));
+        }
+    }
+
+    private int mergePartsWithTransitions(
+        String ffmpeg,
+        String runToken,
+        List<Path> partOutputs,
+        List<Integer> partDurations,
+        Path mergedOutput,
+        AiEditPlanDto editPlan,
+        List<Path> tempFiles
+    ) throws IOException, InterruptedException {
+        int totalNominal = partDurations.stream().mapToInt(Integer::intValue).sum();
+        if (partOutputs.size() >= 2 && partDurations.stream().allMatch(d -> d >= 3)) {
+            String filterComplex = buildMixXfadeFilterComplex(partDurations, editPlan.transitionStyle());
+            List<String> xfadeCmd = new ArrayList<>();
+            xfadeCmd.add(ffmpeg);
+            xfadeCmd.add("-y");
+            for (Path part : partOutputs) {
+                xfadeCmd.add("-i");
+                xfadeCmd.add(part.toString());
+            }
+            xfadeCmd.add("-filter_complex");
+            xfadeCmd.add(filterComplex);
+            xfadeCmd.add("-map");
+            xfadeCmd.add("[vout]");
+            xfadeCmd.add("-map");
+            xfadeCmd.add("[aout]");
+            xfadeCmd.add("-pix_fmt");
+            xfadeCmd.add("yuv420p");
+            xfadeCmd.add("-c:v");
+            xfadeCmd.add("libx264");
+            xfadeCmd.add("-preset");
+            xfadeCmd.add("veryfast");
+            xfadeCmd.add("-crf");
+            xfadeCmd.add("20");
+            xfadeCmd.add("-c:a");
+            xfadeCmd.add("aac");
+            xfadeCmd.add("-ar");
+            xfadeCmd.add("44100");
+            xfadeCmd.add("-ac");
+            xfadeCmd.add("2");
+            xfadeCmd.add("-b:a");
+            xfadeCmd.add("128k");
+            xfadeCmd.add("-movflags");
+            xfadeCmd.add("+faststart");
+            xfadeCmd.add(mergedOutput.toString());
+
+            CommandResult xfadeRes = commandRunner.run(xfadeCmd, Duration.ofSeconds(180));
+            if (xfadeRes.exitCode() == 0 && Files.exists(mergedOutput)) {
+                double overlap = (partOutputs.size() - 1) * 0.22;
+                return Math.max(6, (int) Math.round(totalNominal - overlap));
+            }
+        }
+        concatenateNormalizedParts(ffmpeg, runToken, partOutputs, mergedOutput, tempFiles);
+        return Math.max(6, totalNominal);
+    }
+
+    static String buildMixXfadeFilterComplex(List<Integer> partDurationsSec, String transitionStyle) {
+        String normalizedStyle = transitionStyle != null ? transitionStyle.trim().toUpperCase(Locale.ROOT) : "WHIP_SLIDE";
+        List<String> transitions = switch (normalizedStyle) {
+            case "ZOOM_FLASH" -> List.of("fadefast", "radial", "smoothleft", "zoomin");
+            case "SMOOTH_DISSOLVE" -> List.of("dissolve", "fade", "smoothright");
+            default -> List.of("slideleft", "wipeleft", "fadefast", "slideright");
+        };
+        double fadeDur = 0.22;
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < partDurationsSec.size(); i++) {
+            sb.append("[").append(i).append(":v]settb=AVTB,setpts=PTS-STARTPTS[vp").append(i).append("];");
+            sb.append("[").append(i).append(":a]asetpts=PTS-STARTPTS[ap").append(i).append("];");
+        }
+        double runningDur = partDurationsSec.getFirst();
+        String prevVideo = "vp0";
+        String prevAudio = "ap0";
+        for (int i = 1; i < partDurationsSec.size(); i++) {
+            double offset = Math.max(0.5, runningDur - fadeDur);
+            boolean last = i == partDurationsSec.size() - 1;
+            String outVideo = last ? "vout" : "vx" + i;
+            String outAudio = last ? "aout" : "ax" + i;
+            String tr = transitions.get((i - 1) % transitions.size());
+            sb.append("[").append(prevVideo).append("][vp").append(i).append("]")
+                .append("xfade=transition=").append(tr)
+                .append(":duration=").append(String.format(Locale.ROOT, "%.2f", fadeDur))
+                .append(":offset=").append(String.format(Locale.ROOT, "%.2f", offset))
+                .append("[").append(outVideo).append("];");
+            sb.append("[").append(prevAudio).append("][ap").append(i).append("]")
+                .append("acrossfade=d=").append(String.format(Locale.ROOT, "%.2f", fadeDur))
+                .append(":c1=tri:c2=tri[").append(outAudio).append("]");
+            if (!last) {
+                sb.append(";");
+            }
+            runningDur += partDurationsSec.get(i) - fadeDur;
+            prevVideo = outVideo;
+            prevAudio = outAudio;
+        }
+        return sb.toString();
+    }
+
+    private void renderAiEnhancedShort(
+        String ffmpeg,
+        String runToken,
+        Path rawInput,
+        Path output,
+        int durationSeconds,
+        AiEditPlanDto editPlan,
+        String fallbackOnScreenText,
+        boolean suppressDuplicateHook,
+        List<Path> tempFiles
+    ) throws IOException, InterruptedException {
+        Path assPath = clipsDirectory.resolve(runToken + "_captions.ass");
+        tempFiles.add(assPath);
+        String assScript = buildAssSubtitleScript(editPlan, fallbackOnScreenText, durationSeconds, suppressDuplicateHook);
+        Files.writeString(assPath, assScript, StandardCharsets.UTF_8);
+
+        double pacing = sanitizePacing(editPlan.pacingMultiplier());
+        int pacedDuration = Math.max(4, (int) Math.round(durationSeconds / pacing));
+
+        List<String> fullCmd = buildAiEnhanceCommand(
+            ffmpeg, rawInput, output, pacedDuration, editPlan, assPath, true, true
+        );
+        CommandResult fullRes = commandRunner.run(fullCmd, Duration.ofSeconds(180));
+        if (fullRes.exitCode() == 0 && Files.exists(output)) {
+            return;
+        }
+
+        // Fallback cleanly if ASS/zoompan is unsupported by a minimalist ffmpeg build
+        List<String> fallbackCmd = buildAiEnhanceCommand(
+            ffmpeg, rawInput, output, pacedDuration, editPlan, null, false, false
+        );
+        CommandResult fallbackRes = commandRunner.run(fallbackCmd, Duration.ofSeconds(150));
+        if (fallbackRes.exitCode() != 0 || !Files.exists(output)) {
+            throw new IllegalStateException("FFmpeg AI edit render failed: " + tailOutput(fallbackRes.output()));
+        }
+    }
+
+    private List<String> buildAiEnhanceCommand(
+        String ffmpeg,
+        Path input,
+        Path output,
+        int pacedDurationSeconds,
+        AiEditPlanDto plan,
+        Path assPath,
+        boolean useZoompan,
+        boolean useAss
+    ) {
+        String vf = buildEnhancedVideoFilter(plan, pacedDurationSeconds, assPath, useZoompan, useAss);
+        String af = buildEnhancedAudioFilter(plan, false, false, pacedDurationSeconds);
+        return List.of(
+            ffmpeg,
+            "-y",
+            "-i", input.toString(),
+            "-vf", vf,
+            "-af", af,
+            "-pix_fmt", "yuv420p",
+            "-c:v", "libx264",
+            "-preset", "veryfast",
+            "-crf", "22",
+            "-c:a", "aac",
+            "-ar", "44100",
+            "-ac", "2",
+            "-b:a", "128k",
+            "-movflags", "+faststart",
+            output.toString()
+        );
+    }
+
+    static String buildEnhancedVideoFilter(
+        AiEditPlanDto plan,
+        int durationSeconds,
+        Path assPath,
+        boolean useZoompan,
+        boolean useAss
+    ) {
+        StringBuilder vf = new StringBuilder(
+            "crop='min(iw,ih*9/16)':'min(ih,iw*16/9)':'(iw-ow)/2':'(ih-oh)/2'"
+        );
+        double pacing = sanitizePacing(plan.pacingMultiplier());
+        if (pacing > 1.01) {
+            vf.append(",setpts=PTS/").append(String.format(Locale.ROOT, "%.3f", pacing));
+        }
+        vf.append(",fps=30");
+
+        if (useZoompan) {
+            String motion = plan.motionCurve() != null ? plan.motionCurve().toUpperCase(Locale.ROOT) : "PUNCH_ZOOM";
+            String zoomExpr = switch (motion) {
+                case "HEARTBEAT_PULSE" -> "1.02+0.06*pow(sin(in*3.14159/45),4)";
+                case "SLOW_PUSH" -> "min(1.10,1.0+0.0008*in)";
+                case "DYNAMIC_DRIFT" -> "1.06";
+                default -> "1.0+0.07*if(lt(in,45),in/45,pow(sin((in-45)*3.14159/90),2))";
+            };
+            String xExpr = "DYNAMIC_DRIFT".equals(motion)
+                ? "(iw-iw/zoom)/2+0.32*(iw-iw/zoom)*sin(in*3.14159/120)"
+                : "iw/2-(iw/zoom/2)";
+            vf.append(",scale=1188:2112:flags=bilinear")
+                .append(",zoompan=z='").append(zoomExpr)
+                .append("':x='").append(xExpr)
+                .append("':y='ih/2-(ih/zoom/2)':d=1:s=1080x1920:fps=30");
+        } else {
+            vf.append(",scale=1080:1920:flags=lanczos");
+        }
+        vf.append(",setsar=1");
+
+        String colorMood = plan.colorMood() != null ? plan.colorMood().toUpperCase(Locale.ROOT) : "APPETIZING_WARM";
+        switch (colorMood) {
+            case "NEON_PUNCH" -> vf.append(
+                ",eq=contrast=1.11:brightness=0.01:saturation=1.24,vibrance=intensity=0.20,colorbalance=rs=-0.01:gs=0.01:bs=0.03,unsharp=5:5:0.70:5:5:0.0,vignette=PI/6"
+            );
+            case "HIGH_CONTRAST_EPIC" -> vf.append(
+                ",eq=contrast=1.12:brightness=0.00:saturation=1.16,vibrance=intensity=0.14,colorbalance=rs=0.02:gs=0.00:bs=-0.01,unsharp=5:5:0.68:5:5:0.0,vignette=PI/5.5"
+            );
+            case "CRISP_CLEAN" -> vf.append(
+                ",eq=contrast=1.06:brightness=0.02:saturation=1.12,vibrance=intensity=0.10,unsharp=5:5:0.55:5:5:0.0"
+            );
+            default -> vf.append(
+                ",eq=contrast=1.08:brightness=0.02:saturation=1.20,vibrance=intensity=0.16,colorbalance=rs=0.025:gs=0.01:bs=-0.02:rh=0.02:gh=0.01:bh=-0.01,unsharp=5:5:0.62:5:5:0.0,vignette=PI/7"
+            );
+        }
+
+        if (useAss && assPath != null) {
+            vf.append(",ass='").append(escapeFilterPath(assPath.toString())).append("'");
+        }
+        if (plan.progressBar()) {
+            String hex = sanitizeHexColor(plan.accentColorHex());
+            vf.append(",drawbox=x=0:y=ih-12:w=iw:h=12:color=black@0.45:t=fill")
+                .append(",drawbox=x=0:y=ih-12:w='iw*min(1,t/")
+                .append(Math.max(4, durationSeconds))
+                .append(".0)':h=12:color=").append(hex).append("@0.95:t=fill");
+        }
+        return vf.toString();
+    }
+
+    static String buildEnhancedAudioFilter(
+        AiEditPlanDto plan,
+        boolean fadeIn,
+        boolean fadeOut,
+        int durationSeconds
+    ) {
+        String profile = plan.audioProfile() != null ? plan.audioProfile().toUpperCase(Locale.ROOT) : "PUNCHY_VOICE";
+        StringBuilder af = new StringBuilder();
+        switch (profile) {
+            case "HYPE_BASS" -> af.append(
+                "highpass=f=55,bass=g=2.5:f=95,treble=g=2.0:f=5500,acompressor=threshold=-17dB:ratio=3.5:attack=4:release=50,dynaudnorm=f=110:g=11"
+            );
+            case "CLEAN_PODCAST" -> af.append(
+                "highpass=f=90,equalizer=f=2800:t=q:w=1.2:g=2.0,acompressor=threshold=-19dB:ratio=2.5:attack=8:release=80,dynaudnorm=f=150:g=15"
+            );
+            default -> af.append(
+                "highpass=f=85,equalizer=f=3200:t=q:w=1.4:g=2.5,acompressor=threshold=-18dB:ratio=3:attack=5:release=60,dynaudnorm=f=120:g=13"
+            );
+        }
+        double pacing = sanitizePacing(plan.pacingMultiplier());
+        if (pacing > 1.01) {
+            af.append(",atempo=").append(String.format(Locale.ROOT, "%.3f", pacing));
+        }
+        if (fadeIn) {
+            af.append(",afade=t=in:st=0:d=").append(String.format(Locale.ROOT, "%.2f", MIX_AUDIO_FADE_SECONDS));
+        }
+        if (fadeOut) {
+            af.append(",afade=t=out:st=")
+                .append(String.format(Locale.ROOT, "%.2f", Math.max(0, durationSeconds - MIX_AUDIO_FADE_SECONDS)))
+                .append(":d=").append(String.format(Locale.ROOT, "%.2f", MIX_AUDIO_FADE_SECONDS));
+        }
+        return af.toString();
+    }
+
+    static String buildAssSubtitleScript(
+        AiEditPlanDto plan,
+        String fallbackOnScreenText,
+        int durationSeconds,
+        boolean suppressHookBanner
+    ) {
+        String accentBgr = toAssBgrColor(plan.accentColorHex());
+        double pacing = sanitizePacing(plan.pacingMultiplier());
+        StringBuilder ass = new StringBuilder();
+        ass.append("[Script Info]\n")
+            .append("ScriptType: v4.00+\n")
+            .append("PlayResX: 1080\n")
+            .append("PlayResY: 1920\n\n")
+            .append("[V4+ Styles]\n")
+            .append("Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n")
+            .append("Style: Hook,Arial,58,").append(accentBgr).append(",&H000000FF,&H00101016,&HCC0A0A12,-1,0,0,0,100,100,1,0,3,20,0,8,64,64,195,1\n")
+            .append("Style: Caption,Arial,62,&H00FFFFFF,").append(accentBgr).append(",&H00000000,&HAA000000,-1,0,0,0,100,100,0,0,1,7,4,2,72,72,410,1\n")
+            .append("Style: Cta,Arial,44,&H00FFFFFF,").append(accentBgr).append(",&H00000000,&HBB111118,-1,0,0,0,100,100,1,0,3,14,0,2,64,64,120,1\n\n")
+            .append("[Events]\n")
+            .append("Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n");
+
+        if (!suppressHookBanner) {
+            String hookText = (plan.hookBannerText() != null && !plan.hookBannerText().isBlank())
+                ? plan.hookBannerText()
+                : fallbackOnScreenText;
+            if (hookText != null && !hookText.isBlank()) {
+                double hookEnd = Math.min(3.2, Math.max(2.0, durationSeconds / pacing));
+                ass.append("Dialogue: 0,0:00:00.00,").append(formatAssTime(hookEnd))
+                    .append(",Hook,,0,0,0,,{\\fad(120,180)\\fscx85\\fscy85\\t(0,180,\\fscx105\\fscy105)}")
+                    .append(escapeAssText(hookText.trim().toUpperCase(Locale.ROOT)))
+                    .append("\n");
+            }
+        }
+
+        List<TimedCaptionBeatDto> beats = plan.captionBeats();
+        if (beats != null) {
+            for (TimedCaptionBeatDto beat : beats) {
+                if (beat == null || beat.text() == null || beat.text().isBlank()) continue;
+                double s = Math.max(0.0, beat.startSeconds() / pacing);
+                double e = Math.max(s + 0.6, beat.endSeconds() / pacing);
+                if (s >= durationSeconds) continue;
+                String formattedText = formatHighlightedAssLine(beat.text(), beat.highlightWord(), accentBgr);
+                ass.append("Dialogue: 0,").append(formatAssTime(s)).append(",").append(formatAssTime(e))
+                    .append(",Caption,,0,0,0,,{\\fad(60,60)\\fscx94\\fscy94\\t(0,120,\\fscx100\\fscy100)}")
+                    .append(formattedText)
+                    .append("\n");
+            }
+        }
+
+        if (plan.ctaBannerText() != null && !plan.ctaBannerText().isBlank() && durationSeconds >= 8) {
+            double totalPaced = Math.max(6.0, durationSeconds / pacing);
+            double ctaStart = Math.max(3.5, totalPaced - 2.6);
+            ass.append("Dialogue: 0,").append(formatAssTime(ctaStart)).append(",").append(formatAssTime(totalPaced))
+                .append(",Cta,,0,0,0,,{\\fad(140,140)}")
+                .append(escapeAssText(plan.ctaBannerText().trim().toUpperCase(Locale.ROOT)))
+                .append("\n");
+        }
+        return ass.toString();
+    }
+
+    private static String formatHighlightedAssLine(String line, String highlightWord, String accentBgr) {
+        String safe = escapeAssText(line.trim());
+        if (highlightWord == null || highlightWord.isBlank()) {
+            return safe;
+        }
+        String cleanWord = escapeAssText(highlightWord.trim());
+        int idx = safe.toLowerCase(Locale.ROOT).indexOf(cleanWord.toLowerCase(Locale.ROOT));
+        if (idx < 0) {
+            return safe;
+        }
+        String before = safe.substring(0, idx);
+        String match = safe.substring(idx, idx + cleanWord.length()).toUpperCase(Locale.ROOT);
+        String after = safe.substring(idx + cleanWord.length());
+        return before + "{\\c" + accentBgr + "}" + match + "{\\c&H00FFFFFF&}" + after;
+    }
+
+    static String toAssBgrColor(String hexColor) {
+        String clean = sanitizeHexColor(hexColor).substring(1);
+        String r = clean.substring(0, 2);
+        String g = clean.substring(2, 4);
+        String b = clean.substring(4, 6);
+        return "&H00" + b + g + r + "&";
+    }
+
+    private static String sanitizeHexColor(String hexColor) {
+        if (hexColor != null && hexColor.trim().matches("^#[0-9A-Fa-f]{6}$")) {
+            return hexColor.trim().toUpperCase(Locale.ROOT);
+        }
+        return "#00EAFF";
+    }
+
+    private static double sanitizePacing(double raw) {
+        if (Double.isNaN(raw) || raw < 1.0) return 1.0;
+        return Math.min(1.08, raw);
+    }
+
+    private static String formatAssTime(double seconds) {
+        int centi = Math.max(0, (int) Math.round(seconds * 100.0));
+        int hrs = centi / 360000;
+        int rem = centi % 360000;
+        int mins = rem / 6000;
+        int sec = (rem % 6000) / 100;
+        int cs = rem % 100;
+        return String.format(Locale.ROOT, "%d:%02d:%02d.%02d", hrs, mins, sec, cs);
+    }
+
+    private static String escapeAssText(String text) {
+        return text
+            .replace("\\", " ")
+            .replace("{", "(")
+            .replace("}", ")")
+            .replace("\r", "")
+            .replace("\n", "\\N");
     }
 
     public static List<CutTimeWindow> parseTimeWindows(String clipTimeRange) {
