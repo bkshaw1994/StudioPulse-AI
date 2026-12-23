@@ -34,6 +34,8 @@ import java.net.URI;
 import java.net.URLEncoder;
 import java.net.http.HttpRequest;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -41,9 +43,11 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
 import java.util.function.IntConsumer;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -782,6 +786,8 @@ public class InstagramPublishService {
 
         if (progressListener != null) progressListener.accept(10);
 
+        byte[] preparedBytes = normalizeVideoForInstagramReels(videoBytes);
+
         String trimmedCaption = caption != null ? caption.trim() : "";
         if (trimmedCaption.length() > 2200) {
             trimmedCaption = trimmedCaption.substring(0, 2200);
@@ -851,13 +857,20 @@ public class InstagramPublishService {
             .uri(URI.create(uploadUri))
             .header("Authorization", "OAuth " + oauth.accessToken())
             .header("offset", "0")
-            .header("file_size", String.valueOf(videoBytes.length))
-            .header("Content-Type", "application/octet-stream")
+            .header("file_size", String.valueOf(preparedBytes.length))
+            .header("Content-Type", "video/mp4")
             .timeout(Duration.ofMinutes(3))
-            .POST(HttpRequest.BodyPublishers.ofByteArray(videoBytes))
+            .POST(HttpRequest.BodyPublishers.ofByteArray(preparedBytes))
             .build();
         TransportResponse binaryRes = httpTransport.execute(binaryReq);
         if (binaryRes.statusCode() < 200 || binaryRes.statusCode() >= 300) {
+            log.warn(
+                "Meta Reels binary upload failed: status={}, uri={}, bytes={}, body={}",
+                binaryRes.statusCode(),
+                uploadUri,
+                preparedBytes.length,
+                binaryRes.body()
+            );
             throw new AiServiceException(
                 HttpStatus.BAD_GATEWAY,
                 "Instagram Video Upload Failed",
@@ -898,6 +911,112 @@ public class InstagramPublishService {
         String permalink = fetchMediaPermalink(graphBase, mediaId, oauth.accessToken(), oauth.username());
         if (progressListener != null) progressListener.accept(100);
         return new UploadedInstagramReelResult(mediaId, permalink);
+    }
+
+    byte[] normalizeVideoForInstagramReels(byte[] rawBytes) {
+        if (rawBytes == null || rawBytes.length < 4096 || videoCutService == null) {
+            return rawBytes;
+        }
+        Optional<String> ffmpegOpt = videoCutService.resolveFfmpegExecutable();
+        if (ffmpegOpt.isEmpty()) {
+            return rawBytes;
+        }
+        String ffmpeg = ffmpegOpt.get();
+        Path inFile = null;
+        Path outFile = null;
+        try {
+            inFile = Files.createTempFile("studiopulse-ig-in-", ".mp4");
+            outFile = Files.createTempFile("studiopulse-ig-out-", ".mp4");
+            Files.write(inFile, rawBytes);
+            if (runReelsTranscode(ffmpeg, inFile, outFile, false) && Files.size(outFile) > 1024) {
+                return Files.readAllBytes(outFile);
+            }
+            if (runReelsTranscode(ffmpeg, inFile, outFile, true) && Files.size(outFile) > 1024) {
+                return Files.readAllBytes(outFile);
+            }
+        } catch (Exception ex) {
+            log.debug("Skipping Instagram Reels FFmpeg normalization fallback: {}", ex.getMessage());
+        } finally {
+            deleteTempQuietly(inFile);
+            deleteTempQuietly(outFile);
+        }
+        return rawBytes;
+    }
+
+    private boolean runReelsTranscode(String ffmpeg, Path inFile, Path outFile, boolean synthAudio)
+        throws IOException, InterruptedException {
+        List<String> cmd = new ArrayList<>();
+        cmd.add(ffmpeg);
+        cmd.add("-y");
+        cmd.add("-i");
+        cmd.add(inFile.toString());
+        if (synthAudio) {
+            cmd.add("-f");
+            cmd.add("lavfi");
+            cmd.add("-i");
+            cmd.add("anullsrc=channel_layout=stereo:sample_rate=48000");
+        }
+        cmd.add("-vf");
+        cmd.add("scale=w='min(1080,iw)':h='trunc(ow/dar/2)*2',setsar=1");
+        cmd.add("-pix_fmt");
+        cmd.add("yuv420p");
+        cmd.add("-r");
+        cmd.add("30");
+        cmd.add("-g");
+        cmd.add("60");
+        cmd.add("-c:v");
+        cmd.add("libx264");
+        cmd.add("-profile:v");
+        cmd.add("high");
+        cmd.add("-level:v");
+        cmd.add("4.0");
+        cmd.add("-preset");
+        cmd.add("veryfast");
+        cmd.add("-crf");
+        cmd.add("23");
+        if (synthAudio) {
+            cmd.add("-map");
+            cmd.add("0:v:0");
+            cmd.add("-map");
+            cmd.add("1:a:0");
+        } else {
+            cmd.add("-map");
+            cmd.add("0:v:0");
+            cmd.add("-map");
+            cmd.add("0:a:0");
+        }
+        cmd.add("-c:a");
+        cmd.add("aac");
+        cmd.add("-ar");
+        cmd.add("48000");
+        cmd.add("-ac");
+        cmd.add("2");
+        cmd.add("-b:a");
+        cmd.add("128k");
+        cmd.add("-shortest");
+        cmd.add("-movflags");
+        cmd.add("+faststart");
+        cmd.add(outFile.toString());
+
+        ProcessBuilder pb = new ProcessBuilder(cmd);
+        pb.redirectErrorStream(true);
+        Process process = pb.start();
+        process.getInputStream().readAllBytes();
+        boolean finished = process.waitFor(90, TimeUnit.SECONDS);
+        if (!finished) {
+            process.destroyForcibly();
+            return false;
+        }
+        return process.exitValue() == 0;
+    }
+
+    private static void deleteTempQuietly(Path path) {
+        if (path == null) return;
+        try {
+            Files.deleteIfExists(path);
+        } catch (IOException ignored) {
+            // Best-effort temp file cleanup
+        }
     }
 
     private void waitForContainerFinished(

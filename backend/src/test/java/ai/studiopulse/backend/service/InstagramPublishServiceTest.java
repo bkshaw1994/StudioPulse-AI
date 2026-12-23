@@ -160,6 +160,7 @@ class InstagramPublishServiceTest {
         assertThat(binaryUploadReq.get().headers().firstValue("Authorization"))
             .contains("OAuth IG_LONG_TOKEN");
         assertThat(binaryUploadReq.get().headers().firstValue("offset")).contains("0");
+        assertThat(binaryUploadReq.get().headers().firstValue("Content-Type")).contains("video/mp4");
 
         // Direct token connect + disconnect
         InstagramConnectionStatusResponse tokenConn = controller.connectWithToken(
@@ -764,7 +765,7 @@ class InstagramPublishServiceTest {
     }
 
     @Test
-    void nonNumericHandleResolutionRepairAndPublishErrors() {
+    void nonNumericHandleResolutionRepairAndPublishErrors() throws Exception {
         // 1. Pasting "@SilentQuestPS5" or URL resolves numeric ID from /me/accounts
         var handleToNumericSvc = new InstagramPublishService(
             userRepository,
@@ -945,6 +946,43 @@ class InstagramPublishServiceTest {
         assertThatThrownBy(() -> htmlFailSvc.uploadReelVideo(user.getId(), "cap", new byte[] {1, 2}, "video/mp4", null))
             .isInstanceOf(AiServiceException.class)
             .hasMessageContaining("Facebook | Error");
+
+        // 7. normalizeVideoForInstagramReels handles missing ffmpeg, primary transcode, and silent-audio fallback cleanly
+        var smallBytes = new byte[] {1, 2, 3};
+        assertThat(htmlFailSvc.normalizeVideoForInstagramReels(smallBytes)).isSameAs(smallBytes);
+
+        byte[] largeRaw = new byte[5000];
+        java.nio.file.Path fakeFfmpeg = java.nio.file.Files.createTempFile("fake-ffmpeg-", ".sh");
+        fakeFfmpeg.toFile().setExecutable(true);
+        java.nio.file.Files.writeString(
+            fakeFfmpeg,
+            "#!/bin/sh\n"
+                + "out=\"\"\n"
+                + "has_null=0\n"
+                + "for a in \"$@\"; do\n"
+                + "  if [ \"$a\" = \"anullsrc=channel_layout=stereo:sample_rate=48000\" ]; then has_null=1; fi\n"
+                + "  out=\"$a\"\n"
+                + "done\n"
+                + "if [ \"$has_null\" = \"1\" ]; then\n"
+                + "  dd if=/dev/zero of=\"$out\" bs=2048 count=1 2>/dev/null\n"
+                + "  exit 0\n"
+                + "fi\n"
+                + "exit 1\n"
+        );
+        try {
+            VideoCutService cutMock = Mockito.mock(VideoCutService.class);
+            when(cutMock.resolveFfmpegExecutable()).thenReturn(Optional.of(fakeFfmpeg.toAbsolutePath().toString()));
+            org.springframework.test.util.ReflectionTestUtils.setField(htmlFailSvc, "videoCutService", cutMock);
+
+            byte[] normalizedFallback = htmlFailSvc.normalizeVideoForInstagramReels(largeRaw);
+            assertThat(normalizedFallback).hasSize(2048);
+
+            // Empty ffmpeg falls back to original bytes cleanly
+            when(cutMock.resolveFfmpegExecutable()).thenReturn(Optional.empty());
+            assertThat(htmlFailSvc.normalizeVideoForInstagramReels(largeRaw)).isSameAs(largeRaw);
+        } finally {
+            java.nio.file.Files.deleteIfExists(fakeFfmpeg);
+        }
     }
 
     private static String extractQueryParam(String url, String key) {
