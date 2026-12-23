@@ -9,6 +9,7 @@ import {
   Eye,
   Film,
   Flame,
+  Instagram,
   Search,
   ThumbsUp,
   TrendingUp,
@@ -28,13 +29,20 @@ import {
   getGraphDateRangeLabel,
   type GraphDateRange,
 } from "@/lib/graphDateRange";
+import { instagramUsesPlayMetrics } from "@/lib/instagramAnalytics";
 import { paginateItems } from "@/lib/pagination";
-import { ChannelSnapshotDto, ChannelVideoDto } from "@/types/api";
+import {
+  ChannelSnapshotDto,
+  ChannelVideoDto,
+  InstagramOverviewResponse,
+} from "@/types/api";
 
 interface ChannelAnalyticsDashboardProps {
   snapshot: ChannelSnapshotDto;
   onPackageVideo?: (video: ChannelVideoDto) => void;
   showVideoList?: boolean;
+  platform?: "youtube" | "instagram";
+  instagramOverview?: InstagramOverviewResponse | null;
 }
 
 type SortKey = "newest" | "most_viewed" | "least_viewed" | "most_engaged";
@@ -43,7 +51,19 @@ type FormatFilter = "all" | "long" | "short";
 export function ChannelAnalyticsDashboard({
   snapshot,
   showVideoList = true,
+  platform = "youtube",
+  instagramOverview = null,
 }: ChannelAnalyticsDashboardProps) {
+  const isInstagram = platform === "instagram";
+  const usesPlays = !isInstagram || instagramUsesPlayMetrics(instagramOverview);
+  const metricTitle = isInstagram ? (usesPlays ? "Plays" : "Interactions") : "Views";
+  const metricWord = isInstagram ? (usesPlays ? "plays" : "interactions") : "views";
+  const longLabel = isInstagram ? "Feed / Carousel" : "Long-Form";
+  const shortLabel = isInstagram ? "Reels" : "Shorts";
+  const longShortBadge = isInstagram ? "FEED" : "LONG";
+  const shortBadge = isInstagram ? "REEL" : "SHORT";
+  const shortSingular = isInstagram ? "Reel" : "Short";
+  const longSingular = isInstagram ? "Feed" : "Long";
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
   const [hoveredCumIdx, setHoveredCumIdx] = useState<number | null>(null);
   const [graphRange, setGraphRange] = useState<GraphDateRange>("all");
@@ -191,16 +211,34 @@ export function ChannelAnalyticsDashboard({
               <div className="flex flex-wrap items-center gap-2">
                 <h2 className="text-lg font-bold text-studio-ink">{snapshot.channelTitle}</h2>
                 {snapshot.subscriberText && (
-                  <span className="inline-flex items-center gap-1 rounded-full border border-studio-accent/35 bg-studio-accent/10 px-2.5 py-0.5 text-[11px] font-semibold text-studio-accent">
-                    <Users className="h-3 w-3" />
+                  <span
+                    className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
+                      isInstagram
+                        ? "border-fuchsia-500/40 bg-fuchsia-500/15 text-fuchsia-200"
+                        : "border-studio-accent/35 bg-studio-accent/10 text-studio-accent"
+                    }`}
+                  >
+                    {isInstagram ? (
+                      <Instagram className="h-3 w-3" />
+                    ) : (
+                      <Users className="h-3 w-3" />
+                    )}
                     {snapshot.subscriberText}
                   </span>
                 )}
                 {snapshot.oauthAnalyticsSynced && (
                   <span className="inline-flex items-center gap-1 rounded-full border border-studio-emerald/40 bg-studio-emerald/15 px-2.5 py-0.5 text-[11px] font-semibold text-studio-emerald">
-                    OAuth Sync ({snapshot.videoCount} videos
-                    {(snapshot.totalWatchTimeHours ?? 0) > 0 ? ` • ${snapshot.totalWatchTimeHours}h watch time` : ""}
-                    {(snapshot.totalSubscribersGained ?? 0) > 0 ? ` • +${snapshot.totalSubscribersGained} subs` : ""})
+                    {isInstagram
+                      ? `IG Graph Sync (${instagramOverview?.mediaCount ?? snapshot.videoCount} media • ${(instagramOverview?.totalRecentLikes ?? 0).toLocaleString()} likes • ${(instagramOverview?.totalRecentComments ?? 0).toLocaleString()} comments • ${instagramOverview?.totalReelsPublishedFromStudio ?? 0} Studio Reels)`
+                      : `OAuth Sync (${snapshot.videoCount} videos${
+                          (snapshot.totalWatchTimeHours ?? 0) > 0
+                            ? ` • ${snapshot.totalWatchTimeHours}h watch time`
+                            : ""
+                        }${
+                          (snapshot.totalSubscribersGained ?? 0) > 0
+                            ? ` • +${snapshot.totalSubscribersGained} subs`
+                            : ""
+                        })`}
                   </span>
                 )}
               </div>
@@ -218,11 +256,20 @@ export function ChannelAnalyticsDashboard({
 
           <div className="flex flex-wrap items-center gap-2">
             <Link
-              href="/video-analytics"
+              href={isInstagram ? "/shorts-queue" : "/video-analytics"}
               className="inline-flex items-center gap-1.5 rounded-xl border border-studio-border bg-studio-bg px-3 py-2 text-xs font-medium text-studio-ink hover:border-studio-pulse"
             >
-              <Film className="h-3.5 w-3.5 text-studio-pulse" />
-              Video Analytics ({snapshot.videoCount})
+              {isInstagram ? (
+                <>
+                  <Instagram className="h-3.5 w-3.5 text-fuchsia-400" />
+                  Shorts Queue ({instagramOverview?.totalReelsPublishedFromStudio ?? 0} Reels)
+                </>
+              ) : (
+                <>
+                  <Film className="h-3.5 w-3.5 text-studio-pulse" />
+                  Video Analytics ({snapshot.videoCount})
+                </>
+              )}
             </Link>
           </div>
         </div>
@@ -237,51 +284,70 @@ export function ChannelAnalyticsDashboard({
       {/* KPI Strip */}
       <div className="grid grid-cols-1 min-[420px]:grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
         <KpiCard
-          label="Fetched Videos"
+          label={isInstagram ? "Recent Media" : "Fetched Videos"}
           value={String(snapshot.videoCount)}
-          sub="Latest catalog"
-          icon={<Film className="h-3.5 w-3.5 text-studio-accent" />}
+          sub={
+            isInstagram && instagramOverview?.mediaCount != null
+              ? `${instagramOverview.mediaCount.toLocaleString()} total posts`
+              : "Latest catalog"
+          }
+          icon={
+            isInstagram ? (
+              <Instagram className="h-3.5 w-3.5 text-fuchsia-400" />
+            ) : (
+              <Film className="h-3.5 w-3.5 text-studio-accent" />
+            )
+          }
         />
         <KpiCard
-          label="Total Views"
+          label={`Total ${metricTitle}`}
           value={formatCompact(snapshot.totalViews)}
-          sub="Across catalog"
+          sub={
+            isInstagram
+              ? `${(instagramOverview?.totalRecentLikes ?? 0).toLocaleString()} likes • ${(instagramOverview?.totalRecentComments ?? 0).toLocaleString()} cmts`
+              : "Across catalog"
+          }
           icon={<Eye className="h-3.5 w-3.5 text-studio-pulse" />}
         />
         <KpiCard
-          label="Avg Views / Video"
+          label={`Avg ${metricTitle} / ${isInstagram ? "Post" : "Video"}`}
           value={formatCompact(Math.round(snapshot.averageViews))}
           sub={`Median ${formatCompact(snapshot.medianViews)}`}
           icon={<BarChart3 className="h-3.5 w-3.5 text-studio-emerald" />}
         />
         <KpiCard
-          label="Top Video Peak"
+          label={isInstagram ? "Top Post Peak" : "Top Video Peak"}
           value={formatCompact(snapshot.maxViews)}
           sub={`${(snapshot.maxViews / avgViews).toFixed(1)}x avg`}
           icon={<Flame className="h-3.5 w-3.5 text-studio-rose" />}
         />
         <KpiCard
-          label="Upload Cadence"
+          label={isInstagram ? "Post Cadence" : "Upload Cadence"}
           value={
             snapshot.averageDaysBetweenUploads > 0
               ? `${snapshot.averageDaysBetweenUploads}d`
               : "—"
           }
-          sub="Avg days / upload"
+          sub={isInstagram ? "Avg days / post" : "Avg days / upload"}
           icon={<Calendar className="h-3.5 w-3.5 text-studio-amber" />}
         />
         <KpiCard
           label="Format Mix"
-          value={`${snapshot.longFormCount}L / ${snapshot.shortsCount}S`}
-          sub="Long vs Shorts"
+          value={
+            isInstagram
+              ? `${snapshot.shortsCount}R / ${snapshot.longFormCount}F`
+              : `${snapshot.longFormCount}L / ${snapshot.shortsCount}S`
+          }
+          sub={isInstagram ? "Reels vs Feed" : "Long vs Shorts"}
           icon={<TrendingUp className="h-3.5 w-3.5 text-studio-accent" />}
         />
       </div>
 
       {snapshot.videos.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-studio-border bg-studio-surface/50 p-8 text-center text-sm text-studio-muted">
-          Could not fetch public recent videos for this channel URL yet. Check that the channel
-          handle is valid and public, then use the Refresh button in the header.
+          {isInstagram
+            ? "No recent Instagram Reels or media posts were returned yet for this account."
+            : "Could not fetch public recent videos for this channel URL yet. Check that the channel handle is valid and public, then use the Refresh button in the header."}
         </div>
       ) : (
         <>
@@ -292,10 +358,10 @@ export function ChannelAnalyticsDashboard({
               <div className="flex flex-wrap items-start justify-between gap-2">
                 <div>
                   <h3 className="text-sm font-semibold text-studio-ink">
-                    Views per Upload ({getGraphDateRangeLabel(graphRange)})
+                    {metricTitle} per {isInstagram ? "Post" : "Upload"} ({getGraphDateRangeLabel(graphRange)})
                   </h3>
                   <p className="text-[11px] text-studio-muted">
-                    Hover or tap any bar to compare against its own format average (Long vs Shorts)
+                    Hover or tap any bar to compare against its own format average ({longLabel} vs {shortLabel})
                   </p>
                 </div>
                 <GraphRangeButtons value={graphRange} onChange={handleGraphRangeChange} />
@@ -303,11 +369,11 @@ export function ChannelAnalyticsDashboard({
               <div className="flex flex-wrap items-center gap-2">
                 <span className="inline-flex items-center gap-1.5 rounded-full border border-studio-border bg-studio-bg px-2.5 py-0.5 text-[11px] text-studio-ink">
                   <span className="h-2.5 w-2.5 rounded-sm bg-studio-accent" />
-                  Long Video
+                  {longLabel}
                 </span>
                 <span className="inline-flex items-center gap-1.5 rounded-full border border-studio-border bg-studio-bg px-2.5 py-0.5 text-[11px] text-studio-ink">
                   <span className="h-2.5 w-2.5 rounded-sm bg-studio-rose" />
-                  Short Video
+                  {shortLabel}
                 </span>
                 <span className="inline-flex items-center gap-1.5 rounded-full border border-studio-amber/40 bg-studio-bg px-2.5 py-0.5 font-mono text-[11px] text-studio-amber">
                   <span className="w-3 border-t-2 border-dashed border-studio-amber" />
@@ -316,13 +382,13 @@ export function ChannelAnalyticsDashboard({
                 {longMetrics.count > 0 && (
                   <span className="inline-flex items-center gap-1.5 rounded-full border border-studio-accent/40 bg-studio-bg px-2.5 py-0.5 font-mono text-[11px] text-studio-accent">
                     <span className="w-3 border-t-2 border-dashed border-studio-accent" />
-                    Long Avg: {formatCompact(Math.round(longMetrics.avgViews))}
+                    {longSingular} Avg: {formatCompact(Math.round(longMetrics.avgViews))}
                   </span>
                 )}
                 {shortMetrics.count > 0 && (
                   <span className="inline-flex items-center gap-1.5 rounded-full border border-studio-rose/40 bg-studio-bg px-2.5 py-0.5 font-mono text-[11px] text-studio-rose">
                     <span className="w-3 border-t-2 border-dotted border-studio-rose" />
-                    Short Avg: {formatCompact(Math.round(shortMetrics.avgViews))}
+                    {shortSingular} Avg: {formatCompact(Math.round(shortMetrics.avgViews))}
                   </span>
                 )}
               </div>
@@ -375,7 +441,7 @@ export function ChannelAnalyticsDashboard({
                     },
                     {
                       key: "long",
-                      label: "Long Avg",
+                      label: `${longSingular} Avg`,
                       value: longMetrics.avgViews,
                       color: "rgb(var(--studio-accent))",
                       dash: "7 3",
@@ -385,7 +451,7 @@ export function ChannelAnalyticsDashboard({
                     },
                     {
                       key: "short",
-                      label: "Short Avg",
+                      label: `${shortSingular} Avg`,
                       value: shortMetrics.avgViews,
                       color: "rgb(var(--studio-rose))",
                       dash: "2 3",
@@ -486,14 +552,14 @@ export function ChannelAnalyticsDashboard({
                               : "bg-studio-accent/15 text-studio-accent"
                           }`}
                         >
-                          {hoveredVideo.shortVideo ? "SHORT" : "LONG"}
+                          {hoveredVideo.shortVideo ? shortBadge : longShortBadge}
                         </span>
                         {hoveredVideo.title}
                       </span>
                       <span className="font-mono text-studio-accent">
-                        {hoveredVideo.views.toLocaleString()} views (
+                        {hoveredVideo.views.toLocaleString()} {metricWord} (
                         {fmtDelta >= 0 ? "+" : ""}
-                        {fmtDelta}% vs {hoveredVideo.shortVideo ? "Short" : "Long"} avg)
+                        {fmtDelta}% vs {hoveredVideo.shortVideo ? shortSingular : longSingular} avg)
                       </span>
                     </div>
                   );
@@ -507,10 +573,10 @@ export function ChannelAnalyticsDashboard({
               <div className="flex flex-wrap items-start justify-between gap-2">
                 <div>
                   <h3 className="text-sm font-semibold text-studio-ink">
-                    Cumulative View Trajectory ({getGraphDateRangeLabel(graphRange)})
+                    Cumulative {metricTitle} Trajectory ({getGraphDateRangeLabel(graphRange)})
                   </h3>
                   <p className="text-[11px] text-studio-muted">
-                    Total, Long-Form, and Shorts catalog growth curves from oldest to latest upload
+                    Total, {longLabel}, and {shortLabel} catalog growth curves from oldest to latest post
                   </p>
                 </div>
                 <GraphRangeButtons value={graphRange} onChange={handleGraphRangeChange} />
@@ -523,13 +589,13 @@ export function ChannelAnalyticsDashboard({
                 {longMetrics.count > 0 && (
                   <span className="inline-flex items-center gap-1.5 rounded-full border border-studio-accent/35 bg-studio-bg px-2.5 py-0.5 font-mono text-[11px] text-studio-accent">
                     <span className="w-3 border-t-2 border-studio-accent" />
-                    Long: {longMetrics.totalViews.toLocaleString()}
+                    {longSingular}: {longMetrics.totalViews.toLocaleString()}
                   </span>
                 )}
                 {shortMetrics.count > 0 && (
                   <span className="inline-flex items-center gap-1.5 rounded-full border border-studio-rose/35 bg-studio-bg px-2.5 py-0.5 font-mono text-[11px] text-studio-rose">
                     <span className="w-3 border-t-2 border-dashed border-studio-rose" />
-                    Shorts: {shortMetrics.totalViews.toLocaleString()}
+                    {shortLabel}: {shortMetrics.totalViews.toLocaleString()}
                   </span>
                 )}
               </div>
@@ -675,12 +741,12 @@ export function ChannelAnalyticsDashboard({
                       </span>
                       {longMetrics.count > 0 && (
                         <span className="text-studio-accent">
-                          Long: {cumulativeSeries[hoveredCumIdx].cumulativeLong.toLocaleString()}
+                          {longSingular}: {cumulativeSeries[hoveredCumIdx].cumulativeLong.toLocaleString()}
                         </span>
                       )}
                       {shortMetrics.count > 0 && (
                         <span className="text-studio-rose">
-                          Shorts: {cumulativeSeries[hoveredCumIdx].cumulativeShort.toLocaleString()}
+                          {shortLabel}: {cumulativeSeries[hoveredCumIdx].cumulativeShort.toLocaleString()}
                         </span>
                       )}
                     </div>
@@ -694,7 +760,7 @@ export function ChannelAnalyticsDashboard({
             <section className="rounded-2xl border border-studio-border bg-studio-surface p-5 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h3 className="text-sm font-semibold text-studio-ink">
-                  Top 5 Performing Uploads ({getGraphDateRangeLabel(graphRange)})
+                  Top 5 Performing {isInstagram ? "Posts" : "Uploads"} ({getGraphDateRangeLabel(graphRange)})
                 </h3>
                 <GraphRangeButtons value={graphRange} onChange={handleGraphRangeChange} />
               </div>
@@ -713,7 +779,7 @@ export function ChannelAnalyticsDashboard({
                           #{idx + 1} {v.title}
                         </span>
                         <span className="shrink-0 font-mono text-studio-accent">
-                          {formatCompact(v.views)} views
+                          {formatCompact(v.views)} {metricWord}
                         </span>
                       </div>
                       <div className="h-2 w-full overflow-hidden rounded-full bg-studio-bg border border-studio-border">
@@ -733,7 +799,7 @@ export function ChannelAnalyticsDashboard({
             <section className="rounded-2xl border border-studio-border bg-studio-surface p-5 space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h3 className="text-sm font-semibold text-studio-ink">
-                  Format Mix &amp; Title Length Health ({getGraphDateRangeLabel(graphRange)})
+                  Format Mix &amp; {isInstagram ? "Hook Caption" : "Title Length"} Health ({getGraphDateRangeLabel(graphRange)})
                 </h3>
                 <GraphRangeButtons value={graphRange} onChange={handleGraphRangeChange} />
               </div>
@@ -786,10 +852,11 @@ export function ChannelAnalyticsDashboard({
                     <div className="flex items-center gap-2">
                       <span className="h-2.5 w-2.5 rounded-full bg-studio-accent shrink-0" />
                       <span className="text-studio-ink">
-                        Long-Form: <strong>{graphLongCount}</strong>
+                        {longLabel}: <strong>{graphLongCount}</strong>
                         {longMetrics.count > 0 && (
                           <span className="ml-1.5 font-mono text-[11px] text-studio-muted">
-                            (avg {formatCompact(Math.round(longMetrics.avgViews))}, {longMetrics.avgEngagementPct}% eng)
+                            (avg {formatCompact(Math.round(longMetrics.avgViews))}
+                            {!isInstagram ? `, ${longMetrics.avgEngagementPct}% eng` : ""})
                           </span>
                         )}
                       </span>
@@ -797,10 +864,11 @@ export function ChannelAnalyticsDashboard({
                     <div className="flex items-center gap-2">
                       <span className="h-2.5 w-2.5 rounded-full bg-studio-rose shrink-0" />
                       <span className="text-studio-ink">
-                        Shorts: <strong>{graphShortCount}</strong>
+                        {shortLabel}: <strong>{graphShortCount}</strong>
                         {shortMetrics.count > 0 && (
                           <span className="ml-1.5 font-mono text-[11px] text-studio-muted">
-                            (avg {formatCompact(Math.round(shortMetrics.avgViews))}, {shortMetrics.avgEngagementPct}% eng)
+                            (avg {formatCompact(Math.round(shortMetrics.avgViews))}
+                            {!isInstagram ? `, ${shortMetrics.avgEngagementPct}% eng` : ""})
                           </span>
                         )}
                       </span>
@@ -811,7 +879,9 @@ export function ChannelAnalyticsDashboard({
                 {/* Mobile Title Length Health */}
                 <div className="space-y-2.5 rounded-xl border border-studio-border bg-studio-bg p-3.5">
                   <p className="text-xs font-semibold text-studio-ink">
-                    Mobile Title Limits (&le;60ch Long / &le;50ch Shorts)
+                    {isInstagram
+                      ? "Reel Hook Limits (<=50ch before ...more)"
+                      : "Mobile Title Limits (<=60ch Long / <=50ch Shorts)"}
                   </p>
                   <div className="flex h-3 w-full overflow-hidden rounded-full bg-studio-surface">
                     <div
@@ -850,10 +920,14 @@ export function ChannelAnalyticsDashboard({
             <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
               <div>
                 <h3 className="text-sm font-semibold text-studio-ink">
-                  Fetched Channel Videos ({filteredVideos.length})
+                  {isInstagram
+                    ? `Recent Instagram Media (${filteredVideos.length})`
+                    : `Fetched Channel Videos (${filteredVideos.length})`}
                 </h3>
                 <p className="text-xs text-studio-muted">
-                  Click any video title, thumbnail, or Optimize &amp; Copy to inspect its details and copy suggested YouTube Studio updates.
+                  {isInstagram
+                    ? "Live Instagram Reels and Feed posts sorted by plays, interactions, or recency."
+                    : "Click any video title, thumbnail, or Optimize & Copy to inspect its details and copy suggested YouTube Studio updates."}
                 </p>
               </div>
 
@@ -875,8 +949,8 @@ export function ChannelAnalyticsDashboard({
                   className="flex-1 sm:flex-none rounded-xl border border-studio-border bg-studio-bg px-2.5 py-1.5 text-xs text-studio-ink focus:border-studio-accent focus:outline-none"
                 >
                   <option value="all">All Formats</option>
-                  <option value="long">Long-Form</option>
-                  <option value="short">Shorts</option>
+                  <option value="long">{longLabel}</option>
+                  <option value="short">{shortLabel}</option>
                 </select>
 
                 <select
@@ -885,9 +959,9 @@ export function ChannelAnalyticsDashboard({
                   className="flex-1 sm:flex-none rounded-xl border border-studio-border bg-studio-bg px-2.5 py-1.5 text-xs text-studio-ink focus:border-studio-accent focus:outline-none"
                 >
                   <option value="newest">Newest First</option>
-                  <option value="most_viewed">Most Viewed</option>
-                  <option value="least_viewed">Lowest Viewed</option>
-                  <option value="most_engaged">Most Ratings</option>
+                  <option value="most_viewed">Most {metricTitle}</option>
+                  <option value="least_viewed">Lowest {metricTitle}</option>
+                  <option value="most_engaged">Most Interactions</option>
                 </select>
               </div>
             </div>
@@ -907,14 +981,30 @@ export function ChannelAnalyticsDashboard({
                   >
                     <div className="flex flex-col sm:flex-row sm:items-start gap-3 min-w-0 flex-1">
                       {video.thumbnailUrl && (
-                        <Link href={`/videos/${video.videoId}`} className="shrink-0 w-full sm:w-auto">
-                          {/* eslint-disable-next-line @next/next/no-img-element */}
-                          <img
-                            src={video.thumbnailUrl}
-                            alt={video.title}
-                            className="w-full sm:w-28 aspect-video sm:aspect-auto sm:h-16 rounded-lg border border-studio-border object-cover transition hover:border-studio-accent"
-                          />
-                        </Link>
+                        isInstagram ? (
+                          <a
+                            href={video.url}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="shrink-0 w-full sm:w-auto"
+                          >
+                            {/* eslint-disable-next-line @next/next/no-img-element */}
+                            <img
+                              src={video.thumbnailUrl}
+                              alt={video.title}
+                              className="w-full sm:w-28 aspect-video sm:aspect-auto sm:h-16 rounded-lg border border-studio-border object-cover transition hover:border-fuchsia-400"
+                            />
+                          </a>
+                        ) : (
+                          <Link href={`/videos/${video.videoId}`} className="shrink-0 w-full sm:w-auto">
+                            {/* eslint-disable-next-line @next/next/no-img-element */}
+                            <img
+                              src={video.thumbnailUrl}
+                              alt={video.title}
+                              className="w-full sm:w-28 aspect-video sm:aspect-auto sm:h-16 rounded-lg border border-studio-border object-cover transition hover:border-studio-accent"
+                            />
+                          </Link>
+                        )
                       )}
                       <div className="min-w-0 space-y-1">
                         <div className="flex flex-wrap items-center gap-1.5">
@@ -925,7 +1015,7 @@ export function ChannelAnalyticsDashboard({
                                 : "bg-studio-accent/15 text-studio-accent"
                             }`}
                           >
-                            {video.shortVideo ? "SHORT" : "LONG VIDEO"}
+                            {video.shortVideo ? shortBadge : longShortBadge}
                           </span>
                           <span className="font-mono text-[11px] text-studio-muted">
                             {video.publishedAt ? video.publishedAt.slice(0, 10) : "—"}
@@ -944,17 +1034,28 @@ export function ChannelAnalyticsDashboard({
                           </span>
                         </div>
 
-                        <Link
-                          href={`/videos/${video.videoId}`}
-                          className="block text-sm font-semibold text-studio-ink line-clamp-1 hover:text-studio-accent transition"
-                        >
-                          {video.title}
-                        </Link>
+                        {isInstagram ? (
+                          <a
+                            href={video.url}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="block text-sm font-semibold text-studio-ink line-clamp-1 hover:text-fuchsia-300 transition"
+                          >
+                            {video.title}
+                          </a>
+                        ) : (
+                          <Link
+                            href={`/videos/${video.videoId}`}
+                            className="block text-sm font-semibold text-studio-ink line-clamp-1 hover:text-studio-accent transition"
+                          >
+                            {video.title}
+                          </Link>
+                        )}
 
                         <div className="flex flex-wrap items-center gap-3 text-xs text-studio-muted">
                           <span className="inline-flex items-center gap-1 font-mono text-studio-ink">
                             <Eye className="h-3.5 w-3.5 text-studio-pulse" />
-                            {video.views.toLocaleString()} views
+                            {video.views.toLocaleString()} {metricWord}
                           </span>
                           <span
                             className={`rounded-full px-2 py-0.5 text-[10px] font-mono ${
@@ -963,12 +1064,14 @@ export function ChannelAnalyticsDashboard({
                                 : "bg-studio-amber/15 text-studio-amber"
                             }`}
                           >
-                            {aboveAvg ? `+${deltaPct}%` : `${deltaPct}%`} vs {video.shortVideo ? "Short" : "Long"} avg
+                            {aboveAvg ? `+${deltaPct}%` : `${deltaPct}%`} vs {video.shortVideo ? shortSingular : longSingular} avg
                           </span>
                           <span className="inline-flex items-center gap-1 font-mono">
                             <ThumbsUp className="h-3 w-3 text-studio-accent" />
-                            {video.ratingCount.toLocaleString()} (
-                            {video.views > 0 ? ((video.ratingCount / video.views) * 100).toFixed(2) : "0.00"}%)
+                            {video.ratingCount.toLocaleString()}
+                            {isInstagram
+                              ? ` (${video.commentsCount ?? 0} cmts)`
+                              : ` (${video.views > 0 ? ((video.ratingCount / video.views) * 100).toFixed(2) : "0.00"}%)`}
                           </span>
                         </div>
                       </div>
@@ -982,15 +1085,17 @@ export function ChannelAnalyticsDashboard({
                         className="inline-flex items-center gap-1 rounded-lg border border-studio-border bg-studio-surface px-2.5 py-1.5 text-xs text-studio-muted hover:text-studio-ink"
                       >
                         <ExternalLink className="h-3.5 w-3.5" />
-                        Watch
+                        {isInstagram ? "Open Reel" : "Watch"}
                       </a>
-                      <Link
-                        href={`/videos/${video.videoId}`}
-                        className="inline-flex items-center gap-1.5 rounded-lg bg-studio-accent px-3 py-1.5 text-xs font-semibold text-studio-accent-ink hover:opacity-90"
-                      >
-                        <Wand2 className="h-3.5 w-3.5" />
-                        Optimize &amp; Copy
-                      </Link>
+                      {!isInstagram && (
+                        <Link
+                          href={`/videos/${video.videoId}`}
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-studio-accent px-3 py-1.5 text-xs font-semibold text-studio-accent-ink hover:opacity-90"
+                        >
+                          <Wand2 className="h-3.5 w-3.5" />
+                          Optimize &amp; Copy
+                        </Link>
+                      )}
                     </div>
                   </div>
                 );
