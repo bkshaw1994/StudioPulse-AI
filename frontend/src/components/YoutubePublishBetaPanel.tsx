@@ -24,9 +24,11 @@ import {
 } from "lucide-react";
 import { CopyButton } from "@/components/CopyButton";
 import { HydrationSafeDateTime } from "@/components/HydrationSafeDateTime";
+import { MetricSummaryGrid } from "@/components/MetricSummaryGrid";
 import { useAutoRefreshRequest } from "@/hooks/useAutoRefreshRequest";
 import { api } from "@/lib/api";
-import { safeOauthAuthorizeUrl } from "@/lib/safeUrl";
+import { extractYoutubeVideoId } from "@/lib/platformConfig";
+import { safeHttpUrl, safeOauthAuthorizeUrl } from "@/lib/safeUrl";
 import {
   ChannelVideoDto,
   InstagramConnectionStatusResponse,
@@ -198,7 +200,7 @@ export function YoutubePublishBetaPanel({
     }
   }, [initialVideo]);
 
-  const activeVideoId = useMemo(() => extractVideoId(videoIdInput), [videoIdInput]);
+  const activeVideoId = useMemo(() => extractYoutubeVideoId(videoIdInput), [videoIdInput]);
 
   const activeKit = useMemo(() => {
     if (suggestedKit) return suggestedKit;
@@ -524,15 +526,13 @@ export function YoutubePublishBetaPanel({
           </div>
           <div className="space-y-1">
             <div className="flex flex-wrap items-center gap-2">
-              <h2 className="text-sm font-bold text-studio-ink">Direct YouTube Publish</h2>
+              <h2 className="text-sm font-bold text-studio-ink">Connections &amp; Direct Publish</h2>
               <span className="rounded-full bg-studio-amber/20 border border-studio-amber/40 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-studio-amber">
-                BETA &bull; ISOLATED TAB
+                YOUTUBE &amp; INSTAGRAM
               </span>
             </div>
             <p className="text-xs text-studio-muted leading-relaxed">
-              Experimental YouTube Data API v3 (<code className="font-mono">videos.update</code>) integration.
-              Changes submitted here overwrite your live video&apos;s title, description, chapters, and tags on YouTube.
-              Your Copy Studio workflow remains untouched in the main studio tabs.
+              Connect your YouTube and Instagram Business/Creator accounts in one place to unlock direct Reels publishing, Short uploads, auto-replies, and live video updates.
             </p>
           </div>
         </div>
@@ -1410,9 +1410,9 @@ export function YoutubePublishBetaPanel({
                     </div>
                     {igOverview.username && igOverview.username !== "instagram_creator" && (
                       <a
-                        href={`https://www.instagram.com/${igOverview.username.replace(/^@/, "")}/`}
+                        href={`https://www.instagram.com/${encodeURIComponent(igOverview.username.replace(/^@/, ""))}/`}
                         target="_blank"
-                        rel="noreferrer"
+                        rel="noopener noreferrer"
                         className="inline-flex items-center gap-1 text-[11px] font-semibold text-fuchsia-300 hover:underline"
                       >
                         View Profile <ExternalLink className="h-3 w-3" />
@@ -1420,41 +1420,38 @@ export function YoutubePublishBetaPanel({
                     )}
                   </div>
                 )}
-                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 text-xs">
-                  <div className="rounded-xl border border-studio-border bg-studio-bg p-3">
-                    <p className="text-[11px] text-studio-muted">Followers</p>
-                    <p className="mt-0.5 font-mono font-bold text-studio-ink">
-                      {igOverview.followersCount != null ? igOverview.followersCount.toLocaleString() : "—"}
-                    </p>
-                  </div>
-                  <div className="rounded-xl border border-studio-border bg-studio-bg p-3">
-                    <p className="text-[11px] text-studio-muted">Total Media</p>
-                    <p className="mt-0.5 font-mono font-bold text-studio-ink">
-                      {igOverview.mediaCount != null ? igOverview.mediaCount.toLocaleString() : "—"}
-                    </p>
-                  </div>
-                  <div className="rounded-xl border border-studio-border bg-studio-bg p-3">
-                    <p className="text-[11px] text-studio-muted">Recent Likes</p>
-                    <p className="mt-0.5 font-mono font-bold text-fuchsia-300">
-                      {igOverview.totalRecentLikes.toLocaleString()}
-                    </p>
-                  </div>
-                  <div className="rounded-xl border border-studio-border bg-studio-bg p-3">
-                    <p className="text-[11px] text-studio-muted">Recent Comments</p>
-                    <p className="mt-0.5 font-mono font-bold text-studio-pulse">
-                      {igOverview.totalRecentComments.toLocaleString()}
-                    </p>
-                  </div>
-                  <div className="rounded-xl border border-studio-border bg-studio-bg p-3">
-                    <p className="text-[11px] text-studio-muted">Recent Views</p>
-                    <p className="mt-0.5 font-mono font-bold text-studio-emerald">
-                      {igOverview.totalRecentPlays > 0 ||
-                      igOverview.recentMedia.some((m) => m.playsCount != null)
-                        ? igOverview.totalRecentPlays.toLocaleString()
-                        : "—"}
-                    </p>
-                  </div>
-                </div>
+                <MetricSummaryGrid
+                  columns={5}
+                  items={[
+                    {
+                      label: "Followers",
+                      value: igOverview.followersCount != null ? igOverview.followersCount.toLocaleString() : "—",
+                    },
+                    {
+                      label: "Total Media",
+                      value: igOverview.mediaCount != null ? igOverview.mediaCount.toLocaleString() : "—",
+                    },
+                    {
+                      label: "Recent Likes",
+                      value: igOverview.totalRecentLikes.toLocaleString(),
+                      valueClassName: "text-fuchsia-300",
+                    },
+                    {
+                      label: "Recent Comments",
+                      value: igOverview.totalRecentComments.toLocaleString(),
+                      valueClassName: "text-studio-pulse",
+                    },
+                    {
+                      label: "Recent Views",
+                      value:
+                        igOverview.totalRecentPlays > 0 ||
+                        igOverview.recentMedia.some((m) => m.playsCount != null)
+                          ? igOverview.totalRecentPlays.toLocaleString()
+                          : "—",
+                      valueClassName: "text-studio-emerald",
+                    },
+                  ]}
+                />
 
                 {igOverview.note && (
                   <p className="rounded-xl border border-studio-amber/40 bg-studio-amber/10 px-3 py-2 text-[11px] text-studio-amber">
@@ -1464,7 +1461,9 @@ export function YoutubePublishBetaPanel({
 
                 {igOverview.recentMedia.length > 0 && (
                   <div className="space-y-2">
-                    {igOverview.recentMedia.slice(0, 5).map((item) => (
+                    {igOverview.recentMedia.slice(0, 5).map((item) => {
+                      const safePermalink = safeHttpUrl(item.permalink);
+                      return (
                       <div
                         key={item.id}
                         className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-studio-border bg-studio-bg px-3 py-2 text-xs"
@@ -1479,18 +1478,19 @@ export function YoutubePublishBetaPanel({
                             {item.playsCount != null && ` • Views: ${item.playsCount.toLocaleString()}`}
                           </p>
                         </div>
-                        {item.permalink && (
+                        {safePermalink && (
                           <a
-                            href={item.permalink}
+                            href={safePermalink}
                             target="_blank"
-                            rel="noreferrer"
+                            rel="noopener noreferrer"
                             className="inline-flex items-center gap-1 text-[11px] font-semibold text-fuchsia-300 hover:underline"
                           >
                             View Reel <ExternalLink className="h-3 w-3" />
                           </a>
                         )}
                       </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 )}
               </div>
@@ -1500,16 +1500,4 @@ export function YoutubePublishBetaPanel({
       </Tabs>
     </div>
   );
-}
-
-function extractVideoId(raw: string): string {
-  const trimmed = raw.trim();
-  if (!trimmed) return "";
-  if (/^[A-Za-z0-9_-]{6,15}$/.test(trimmed)) {
-    return trimmed;
-  }
-  const match = trimmed.match(
-    /(?:youtube\.com\/(?:watch\?v=|shorts\/|embed\/|live\/)|youtu\.be\/)([A-Za-z0-9_-]{6,15})/
-  );
-  return match?.[1] ?? "";
 }

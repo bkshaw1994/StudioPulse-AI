@@ -18,6 +18,10 @@ import {
 } from "lucide-react";
 import { GraphRangeButtons } from "@/components/GraphRangeButtons";
 import { PaginationBar } from "@/components/PaginationBar";
+import {
+  getPlatformUiMeta,
+  formatCompactCount,
+} from "@/lib/platformConfig";
 import { safeHttpUrl } from "@/lib/safeUrl";
 import {
   computeFormatMetrics,
@@ -57,14 +61,15 @@ export function ChannelAnalyticsDashboard({
 }: ChannelAnalyticsDashboardProps) {
   const isInstagram = platform === "instagram";
   const usesPlays = !isInstagram || instagramUsesPlayMetrics(instagramOverview);
-  const metricTitle = isInstagram ? (usesPlays ? "Views" : "Interactions") : "Views";
-  const metricWord = isInstagram ? (usesPlays ? "views" : "interactions") : "views";
-  const longLabel = isInstagram ? "Feed / Carousel" : "Long-Form";
-  const shortLabel = isInstagram ? "Reels" : "Shorts";
-  const longShortBadge = isInstagram ? "FEED" : "LONG";
-  const shortBadge = isInstagram ? "REEL" : "SHORT";
-  const shortSingular = isInstagram ? "Reel" : "Short";
-  const longSingular = isInstagram ? "Feed" : "Long";
+  const platformMeta = getPlatformUiMeta(platform, usesPlays);
+  const metricTitle = platformMeta.metricTitle;
+  const metricWord = platformMeta.metricWord;
+  const longLabel = platformMeta.longFormatLabel;
+  const shortLabel = platformMeta.shortFormatLabel;
+  const longShortBadge = platformMeta.longBadge;
+  const shortBadge = platformMeta.shortBadge;
+  const shortSingular = platformMeta.shortSingular;
+  const longSingular = platformMeta.longSingular;
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
   const [hoveredCumIdx, setHoveredCumIdx] = useState<number | null>(null);
   const [graphRange, setGraphRange] = useState<GraphDateRange>("all");
@@ -302,7 +307,7 @@ export function ChannelAnalyticsDashboard({
         />
         <KpiCard
           label={`Total ${metricTitle}`}
-          value={formatCompact(snapshot.totalViews)}
+          value={formatCompactCount(snapshot.totalViews)}
           sub={
             isInstagram
               ? `${(instagramOverview?.totalRecentLikes ?? 0).toLocaleString()} likes • ${(instagramOverview?.totalRecentComments ?? 0).toLocaleString()} cmts`
@@ -312,13 +317,13 @@ export function ChannelAnalyticsDashboard({
         />
         <KpiCard
           label={`Avg ${metricTitle} / ${isInstagram ? "Post" : "Video"}`}
-          value={formatCompact(Math.round(snapshot.averageViews))}
-          sub={`Median ${formatCompact(snapshot.medianViews)}`}
+          value={formatCompactCount(Math.round(snapshot.averageViews))}
+          sub={`Median ${formatCompactCount(snapshot.medianViews)}`}
           icon={<BarChart3 className="h-3.5 w-3.5 text-studio-emerald" />}
         />
         <KpiCard
           label={isInstagram ? "Top Post Peak" : "Top Video Peak"}
-          value={formatCompact(snapshot.maxViews)}
+          value={formatCompactCount(snapshot.maxViews)}
           sub={`${(snapshot.maxViews / avgViews).toFixed(1)}x avg`}
           icon={<Flame className="h-3.5 w-3.5 text-studio-rose" />}
         />
@@ -378,18 +383,18 @@ export function ChannelAnalyticsDashboard({
                 </span>
                 <span className="inline-flex items-center gap-1.5 rounded-full border border-studio-amber/40 bg-studio-bg px-2.5 py-0.5 font-mono text-[11px] text-studio-amber">
                   <span className="w-3 border-t-2 border-dashed border-studio-amber" />
-                  Overall Avg: {formatCompact(Math.round(graphAvgRaw))}
+                  Overall Avg: {formatCompactCount(Math.round(graphAvgRaw))}
                 </span>
                 {longMetrics.count > 0 && (
                   <span className="inline-flex items-center gap-1.5 rounded-full border border-studio-accent/40 bg-studio-bg px-2.5 py-0.5 font-mono text-[11px] text-studio-accent">
                     <span className="w-3 border-t-2 border-dashed border-studio-accent" />
-                    {longSingular} Avg: {formatCompact(Math.round(longMetrics.avgViews))}
+                    {longSingular} Avg: {formatCompactCount(Math.round(longMetrics.avgViews))}
                   </span>
                 )}
                 {shortMetrics.count > 0 && (
                   <span className="inline-flex items-center gap-1.5 rounded-full border border-studio-rose/40 bg-studio-bg px-2.5 py-0.5 font-mono text-[11px] text-studio-rose">
                     <span className="w-3 border-t-2 border-dotted border-studio-rose" />
-                    {shortSingular} Avg: {formatCompact(Math.round(shortMetrics.avgViews))}
+                    {shortSingular} Avg: {formatCompactCount(Math.round(shortMetrics.avgViews))}
                   </span>
                 )}
               </div>
@@ -422,7 +427,7 @@ export function ChannelAnalyticsDashboard({
                           fontSize="10"
                           fontFamily="monospace"
                         >
-                          {formatCompact(Math.round(maxViews * pct))}
+                          {formatCompactCount(Math.round(maxViews * pct))}
                         </text>
                       </g>
                     );
@@ -485,7 +490,7 @@ export function ChannelAnalyticsDashboard({
                             fontWeight="700"
                             fontFamily="monospace"
                           >
-                            {ref.label} ({formatCompact(Math.round(ref.value))})
+                            {ref.label} ({formatCompactCount(Math.round(ref.value))})
                           </text>
                         </g>
                       );
@@ -634,7 +639,7 @@ export function ChannelAnalyticsDashboard({
                           fontSize="10"
                           fontFamily="monospace"
                         >
-                          {formatCompact(Math.round(maxCumulative * pct))}
+                          {formatCompactCount(Math.round(maxCumulative * pct))}
                         </text>
                       </g>
                     );
@@ -780,7 +785,7 @@ export function ChannelAnalyticsDashboard({
                           #{idx + 1} {v.title}
                         </span>
                         <span className="shrink-0 font-mono text-studio-accent">
-                          {formatCompact(v.views)} {metricWord}
+                          {formatCompactCount(v.views)} {metricWord}
                         </span>
                       </div>
                       <div className="h-2 w-full overflow-hidden rounded-full bg-studio-bg border border-studio-border">
@@ -856,7 +861,7 @@ export function ChannelAnalyticsDashboard({
                         {longLabel}: <strong>{graphLongCount}</strong>
                         {longMetrics.count > 0 && (
                           <span className="ml-1.5 font-mono text-[11px] text-studio-muted">
-                            (avg {formatCompact(Math.round(longMetrics.avgViews))}
+                            (avg {formatCompactCount(Math.round(longMetrics.avgViews))}
                             {!isInstagram ? `, ${longMetrics.avgEngagementPct}% eng` : ""})
                           </span>
                         )}
@@ -868,7 +873,7 @@ export function ChannelAnalyticsDashboard({
                         {shortLabel}: <strong>{graphShortCount}</strong>
                         {shortMetrics.count > 0 && (
                           <span className="ml-1.5 font-mono text-[11px] text-studio-muted">
-                            (avg {formatCompact(Math.round(shortMetrics.avgViews))}
+                            (avg {formatCompactCount(Math.round(shortMetrics.avgViews))}
                             {!isInstagram ? `, ${shortMetrics.avgEngagementPct}% eng` : ""})
                           </span>
                         )}
@@ -1146,10 +1151,4 @@ function KpiCard({
       <p className="mt-0.5 text-[10px] text-studio-muted">{sub}</p>
     </div>
   );
-}
-
-function formatCompact(num: number): string {
-  if (num >= 1_000_000) return `${(num / 1_000_000).toFixed(1)}M`;
-  if (num >= 1_000) return `${(num / 1_000).toFixed(1)}K`;
-  return String(num);
 }

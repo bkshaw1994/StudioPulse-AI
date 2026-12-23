@@ -1,28 +1,26 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { Tab, TabList, TabPanel, Tabs } from "react-tabs";
+import { useEffect, useMemo, useState } from "react";
 import {
   ArrowRight,
   Film,
-  Instagram,
   Loader2,
   Sparkles,
   Target,
   TrendingUp,
-  Tv,
-  Wrench,
 } from "lucide-react";
 import { ChannelAnalyticsDashboard } from "@/components/ChannelAnalyticsDashboard";
 import { ChannelAuditCard } from "@/components/ChannelAuditCard";
 import { ChannelDiagnosticsGrid } from "@/components/ChannelDiagnosticsGrid";
+import { PlatformConnectPrompt } from "@/components/PlatformConnectPrompt";
+import { PlatformTabs } from "@/components/PlatformTabs";
+import { SegmentedTabs } from "@/components/SegmentedTabs";
 import { StudioShell } from "@/components/StudioShell";
 import {
   DataLoadingState,
   StudioLoadingState,
 } from "@/components/LoadingState";
-import { useAutoRefreshRequest } from "@/hooks/useAutoRefreshRequest";
 import { api } from "@/lib/api";
 import { computeFormatMetrics, getTitleLimitForVideo } from "@/lib/formatMetrics";
 import {
@@ -31,13 +29,11 @@ import {
   cleanInstagramHandle,
   type ChannelDiagnosticItem,
 } from "@/lib/instagramAnalytics";
+import type { CreatorPlatform } from "@/lib/platformConfig";
 import { useAppDispatch } from "@/store/hooks";
 import { useStudioWorkspace } from "@/store/useStudioWorkspace";
 import { refreshProjectRuns, upsertRun } from "@/store/workspaceSlice";
-import {
-  GenerationRunResponse,
-  InstagramOverviewResponse,
-} from "@/types/api";
+import { GenerationRunResponse } from "@/types/api";
 
 type ChannelSectionTab = "overview" | "improvements";
 
@@ -47,6 +43,8 @@ export default function ChannelAnalyticsPage() {
     user,
     channel,
     snapshot,
+    instagramOverview,
+    loadingInstagram,
     runs,
     aiStatus,
     loading,
@@ -62,37 +60,17 @@ export default function ChannelAnalyticsPage() {
   const auditRun = generatedAuditRun ?? latestAuditFromRuns;
 
   const [activeTab, setActiveTab] = useState<ChannelSectionTab>("overview");
-  const [platformTabIndex, setPlatformTabIndex] = useState(0);
-  const [instagramOverview, setInstagramOverview] =
-    useState<InstagramOverviewResponse | null>(null);
-  const [loadingInstagram, setLoadingInstagram] = useState(true);
+  const [platform, setPlatform] = useState<CreatorPlatform>("youtube");
   const [runningAudit, setRunningAudit] = useState(false);
   const [pipelineStage, setPipelineStage] = useState<string>("IDLE");
   const [localError, setLocalError] = useState<string | null>(null);
   const error = localError ?? workspaceError;
 
-  const loadInstagramAnalytics = useCallback(async (silent = false) => {
-    if (!silent) setLoadingInstagram(true);
-    try {
-      const overview = await api.getInstagramOverview().catch(() => null);
-      if (overview) {
-        setInstagramOverview(overview);
-      }
-    } finally {
-      if (!silent) setLoadingInstagram(false);
-    }
-  }, []);
-
   useEffect(() => {
     if (typeof window !== "undefined" && window.location.hash === "#instagram") {
-      setPlatformTabIndex(1);
+      setPlatform("instagram");
     }
-    void loadInstagramAnalytics();
-  }, [loadInstagramAnalytics]);
-
-  useAutoRefreshRequest(() => {
-    void loadInstagramAnalytics(true);
-  });
+  }, []);
 
   const igSnapshot = useMemo(
     () =>
@@ -241,121 +219,54 @@ export default function ChannelAnalyticsPage() {
           : "Connect a channel"
       }
       headerActions={
-        <>
-          <Link
-            href="/video-analytics"
-            className="inline-flex items-center gap-1.5 rounded-xl border border-studio-border bg-studio-bg px-3 py-1.5 text-xs font-medium text-studio-ink hover:border-studio-accent"
-          >
-            <Film className="h-3.5 w-3.5 text-studio-accent" />
-            Content Analytics
-            <ArrowRight className="h-3 w-3" />
-          </Link>
-          {channel && platformTabIndex === 0 && (
-            <button
-              type="button"
-              disabled={runningAudit}
-              onClick={handleRunChannelImprovements}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-studio-accent px-3.5 py-1.5 text-xs font-semibold text-studio-accent-ink hover:opacity-90 disabled:opacity-50"
-            >
-              {runningAudit ? (
-                <>
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  <span>Analyzing...</span>
-                </>
-              ) : (
-                <>
-                  <Wrench className="h-3.5 w-3.5" />
-                  <span>Analyze Improvements</span>
-                </>
-              )}
-            </button>
-          )}
-        </>
+        <Link
+          href={platform === "instagram" ? "/video-analytics#instagram" : "/video-analytics"}
+          className="inline-flex items-center gap-1.5 rounded-xl border border-studio-border bg-studio-bg px-3 py-1.5 text-xs font-medium text-studio-ink hover:border-studio-accent"
+        >
+          <Film className="h-3.5 w-3.5 text-studio-accent" />
+          Content Analytics
+          <ArrowRight className="h-3 w-3" />
+        </Link>
       }
     >
       <main className="mx-auto w-full max-w-[1440px] px-3 sm:px-6 py-4 sm:py-6 space-y-5 sm:space-y-6">
-        <Tabs
-          selectedIndex={platformTabIndex}
-          onSelect={(index) => setPlatformTabIndex(index)}
-        >
-          <TabList className="flex flex-wrap items-center gap-2 rounded-2xl border border-studio-border bg-studio-surface p-1.5">
-            <Tab
-              className="inline-flex items-center gap-2 rounded-xl border border-transparent px-4 py-2 text-xs font-semibold text-studio-muted hover:text-studio-ink cursor-pointer outline-none transition"
-              selectedClassName="!border-studio-accent/45 !bg-studio-accent/15 !text-studio-ink"
-            >
-              <Tv className="h-4 w-4 text-studio-accent" />
-              <span>YouTube</span>
-              {channel && (
-                <span className="rounded-full bg-studio-bg px-2 py-0.5 text-[10px] font-mono text-studio-muted">
-                  {snapshot?.videoCount ?? 0} videos
-                </span>
-              )}
-            </Tab>
-            <Tab
-              className="inline-flex items-center gap-2 rounded-xl border border-transparent px-4 py-2 text-xs font-semibold text-studio-muted hover:text-studio-ink cursor-pointer outline-none transition"
-              selectedClassName="!border-fuchsia-500/45 !bg-fuchsia-500/15 !text-fuchsia-200"
-            >
-              <Instagram className="h-4 w-4 text-fuchsia-400" />
-              <span>Instagram</span>
-              {instagramOverview?.connected && (
-                <span className="rounded-full bg-studio-bg px-2 py-0.5 text-[10px] font-mono text-fuchsia-300">
-                  {igHandle ? `@${igHandle}` : "Connected"}
-                </span>
-              )}
-            </Tab>
-          </TabList>
-
-          <TabPanel className="hidden" selectedClassName="!block space-y-5 pt-5">
-            {!channel ? (
-              <div className="rounded-2xl border border-dashed border-studio-border bg-studio-surface p-10 text-center space-y-3">
-                <Tv className="h-8 w-8 text-studio-accent mx-auto" />
-                <h2 className="text-base font-bold text-studio-ink">No YouTube Channel Connected</h2>
-                <p className="text-xs text-studio-muted">
-                  Connect your YouTube channel on the Channel Studio page first to unlock YouTube analytics and areas of improvement.
-                </p>
-                <Link
-                  href="/dashboard"
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-studio-accent px-4 py-2 text-xs font-semibold text-studio-accent-ink"
-                >
-                  Connect YouTube Channel
-                </Link>
-              </div>
+        <PlatformTabs
+          platform={platform}
+          onChange={setPlatform}
+          youtubeBadge={channel ? `${snapshot?.videoCount ?? 0} videos` : null}
+          instagramBadge={
+            instagramOverview?.connected ? (igHandle ? `@${igHandle}` : "Connected") : null
+          }
+          youtubePanel={
+            !channel ? (
+              <PlatformConnectPrompt
+                platform="youtube"
+                featureName="channel overview graphs and growth diagnostics"
+              />
             ) : (
               <>
-                {/* Channel Section Option Tabs: Channel Graphs Overview vs Areas of Improvement */}
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div className="flex flex-wrap sm:inline-flex w-full sm:w-auto rounded-2xl border border-studio-border bg-studio-surface p-1 gap-1">
-                    <button
-                      type="button"
-                      onClick={() => setActiveTab("overview")}
-                      className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold transition ${
-                        activeTab === "overview"
-                          ? "bg-studio-accent text-studio-accent-ink"
-                          : "text-studio-muted hover:text-studio-ink"
-                      }`}
-                    >
-                      <TrendingUp className="h-3.5 w-3.5" />
-                      Channel Overview &amp; Graphs
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setActiveTab("improvements")}
-                      className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold transition ${
-                        activeTab === "improvements"
-                          ? "bg-studio-amber text-studio-accent-ink"
-                          : "text-studio-muted hover:text-studio-ink"
-                      }`}
-                    >
-                      <Target className="h-3.5 w-3.5" />
-                      Channel Areas of Improvement
-                      {diagnostics.filter((d) => d.severity !== "good").length > 0 && (
-                        <span className="rounded-full bg-black/20 px-1.5 py-0.5 text-[10px] font-bold">
-                          {diagnostics.filter((d) => d.severity !== "good").length}
-                        </span>
-                      )}
-                    </button>
-                  </div>
-                </div>
+                <SegmentedTabs
+                  label="YouTube channel analytics sections"
+                  value={activeTab}
+                  onChange={setActiveTab}
+                  fullWidthOnMobile
+                  items={[
+                    {
+                      id: "overview",
+                      label: "Overview & Graphs",
+                      icon: <TrendingUp className="h-3.5 w-3.5" />,
+                      tone: "accent",
+                    },
+                    {
+                      id: "improvements",
+                      label: "Areas of Improvement",
+                      icon: <Target className="h-3.5 w-3.5" />,
+                      badge:
+                        diagnostics.filter((d) => d.severity !== "good").length || undefined,
+                      tone: "amber",
+                    },
+                  ]}
+                />
 
                 {error && (
                   <div className="rounded-xl border border-studio-rose/40 bg-studio-rose/10 px-4 py-3 text-xs text-studio-rose">
@@ -367,8 +278,8 @@ export default function ChannelAnalyticsPage() {
                   <div className="rounded-2xl border border-studio-amber/40 bg-studio-surface p-4 flex items-center gap-3 text-xs">
                     <Loader2 className="h-4 w-4 animate-spin text-studio-amber shrink-0" />
                     <span>
-                      Running AI Channel Audit ({pipelineStage}) to identify channel areas of improvement,
-                      comment/like boosters, and subscriber growth ideas...
+                      Running AI Channel Audit ({pipelineStage}) to find engagement blockers, bio
+                      improvements, and subscriber growth ideas...
                     </span>
                   </div>
                 )}
@@ -378,22 +289,21 @@ export default function ChannelAnalyticsPage() {
                     {loadingSnapshot && !snapshot ? (
                       <DataLoadingState label="Loading channel analytics..." />
                     ) : snapshot ? (
-                      <ChannelAnalyticsDashboard
-                        snapshot={snapshot}
-                        showVideoList={false}
-                      />
+                      <ChannelAnalyticsDashboard snapshot={snapshot} showVideoList={false} />
                     ) : null}
 
-                    {/* Slim Link Banner to Improvements Tab */}
                     {snapshot && (
                       <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-studio-amber/40 bg-studio-surface px-5 py-4">
                         <div className="space-y-0.5">
                           <p className="inline-flex items-center gap-2 text-sm font-bold text-studio-ink">
                             <Target className="h-4 w-4 text-studio-amber" />
-                            Channel Areas of Improvement ({diagnostics.filter((d) => d.severity !== "good").length} flagged)
+                            Next Step: Fix{" "}
+                            {diagnostics.filter((d) => d.severity !== "good").length} Highlighted
+                            Growth Opportunities
                           </p>
                           <p className="text-xs text-studio-muted">
-                            Review format-aware channel diagnostics, bio fixes, and AI growth playbooks in the Improvements tab.
+                            See beginner-friendly title, hook, and cadence improvements in Areas of
+                            Improvement.
                           </p>
                         </div>
                         <button
@@ -401,7 +311,7 @@ export default function ChannelAnalyticsPage() {
                           onClick={() => setActiveTab("improvements")}
                           className="inline-flex items-center gap-1.5 rounded-xl bg-studio-amber px-4 py-2 text-xs font-semibold text-studio-accent-ink hover:opacity-90"
                         >
-                          Open Channel Improvements
+                          View Improvements
                           <ArrowRight className="h-3.5 w-3.5" />
                         </button>
                       </div>
@@ -411,7 +321,6 @@ export default function ChannelAnalyticsPage() {
 
                 {activeTab === "improvements" && (
                   <div className="space-y-6">
-                    {/* Live Channel Diagnostics */}
                     <section className="rounded-2xl border border-studio-border bg-studio-surface p-5 space-y-4">
                       <div className="flex flex-wrap items-center justify-between gap-3">
                         <div>
@@ -420,7 +329,8 @@ export default function ChannelAnalyticsPage() {
                             Channel Areas of Improvement (Catalog Diagnostics)
                           </h2>
                           <p className="text-xs text-studio-muted">
-                            Data-driven gaps identified directly from your fetched YouTube channel catalog and upload metrics.
+                            Data-driven gaps identified directly from your YouTube uploads and
+                            viewer engagement metrics.
                           </p>
                         </div>
                         <button
@@ -430,14 +340,15 @@ export default function ChannelAnalyticsPage() {
                           className="inline-flex items-center gap-1.5 rounded-xl bg-studio-accent px-4 py-2 text-xs font-semibold text-studio-accent-ink hover:opacity-90 disabled:opacity-50"
                         >
                           <Sparkles className="h-3.5 w-3.5" />
-                          {auditRun?.channelAudit ? "Run AI Improvement Audit Again" : "Generate Full AI Improvement Plan"}
+                          {auditRun?.channelAudit
+                            ? "Run AI Improvement Audit Again"
+                            : "Generate Full AI Improvement Plan"}
                         </button>
                       </div>
 
                       <ChannelDiagnosticsGrid items={diagnostics} />
                     </section>
 
-                    {/* Deep AI Channel Improvement Audit */}
                     {auditRun?.channelAudit ? (
                       <ChannelAuditCard audit={auditRun.channelAudit} />
                     ) : (
@@ -447,63 +358,116 @@ export default function ChannelAnalyticsPage() {
                           Run Deep AI Channel Improvement Audit
                         </h3>
                         <p className="text-xs text-studio-muted max-w-lg mx-auto">
-                          Click Generate Full AI Improvement Plan above to get AI-diagnosed critical gaps, channel bio/banner rewrites, comment engagement scripts, and ideas to grow views, likes, and subscribers.
+                          Click Generate Full AI Improvement Plan above for bio/banner rewrites,
+                          comment engagement prompts, and ideas to grow views and subscribers.
                         </p>
                       </div>
                     )}
                   </div>
                 )}
               </>
-            )}
-          </TabPanel>
-
-          <TabPanel className="hidden" selectedClassName="!block space-y-5 pt-5">
-            {loadingInstagram && !instagramOverview ? (
+            )
+          }
+          instagramPanel={
+            loadingInstagram && !instagramOverview ? (
               <DataLoadingState label="Loading Instagram account analytics..." />
             ) : !instagramOverview?.connected || !igSnapshot ? (
-              <div className="rounded-2xl border border-dashed border-fuchsia-500/40 bg-studio-surface p-10 text-center space-y-3">
-                <Instagram className="h-8 w-8 text-fuchsia-400 mx-auto" />
-                <h2 className="text-base font-bold text-studio-ink">
-                  No Instagram Professional Account Connected
-                </h2>
-                <p className="text-xs text-studio-muted max-w-md mx-auto">
-                  Connect your Instagram Business/Creator account in Direct Publish to inspect follower counts, Reel play/interaction graphs, format splits, and growth diagnostics here.
-                </p>
-                <Link
-                  href="/youtube-publish#instagram-reels"
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-fuchsia-600 px-4 py-2 text-xs font-semibold text-white hover:bg-fuchsia-500"
-                >
-                  <Instagram className="h-3.5 w-3.5" />
-                  Connect Instagram Reels
-                </Link>
-              </div>
+              <PlatformConnectPrompt
+                platform="instagram"
+                featureName="follower growth, Reel play graphs, and engagement tips"
+              />
             ) : (
               <>
-                <ChannelAnalyticsDashboard
-                  snapshot={igSnapshot}
-                  platform="instagram"
-                  instagramOverview={instagramOverview}
-                  showVideoList={true}
+                <SegmentedTabs
+                  label="Instagram channel analytics sections"
+                  value={activeTab}
+                  onChange={setActiveTab}
+                  fullWidthOnMobile
+                  items={[
+                    {
+                      id: "overview",
+                      label: "Overview & Graphs",
+                      icon: <TrendingUp className="h-3.5 w-3.5" />,
+                      tone: "fuchsia",
+                    },
+                    {
+                      id: "improvements",
+                      label: "Areas of Improvement",
+                      icon: <Target className="h-3.5 w-3.5" />,
+                      badge:
+                        igDiagnostics.filter((d) => d.severity !== "good").length || undefined,
+                      tone: "amber",
+                    },
+                  ]}
                 />
 
-                {igDiagnostics.length > 0 && (
+                {activeTab === "overview" && (
+                  <>
+                    <ChannelAnalyticsDashboard
+                      snapshot={igSnapshot}
+                      platform="instagram"
+                      instagramOverview={instagramOverview}
+                      showVideoList={false}
+                    />
+
+                    {igDiagnostics.length > 0 && (
+                      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-fuchsia-500/35 bg-studio-surface px-5 py-4">
+                        <div className="space-y-0.5">
+                          <p className="inline-flex items-center gap-2 text-sm font-bold text-studio-ink">
+                            <Target className="h-4 w-4 text-fuchsia-400" />
+                            Next Step: Review{" "}
+                            {igDiagnostics.filter((d) => d.severity !== "good").length} Instagram
+                            Engagement Tips
+                          </p>
+                          <p className="text-xs text-studio-muted">
+                            Inspect Reel hook length checks, Reels frequency, and cross-posting
+                            wins in Areas of Improvement.
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setActiveTab("improvements")}
+                          className="inline-flex items-center gap-1.5 rounded-xl bg-fuchsia-600 px-4 py-2 text-xs font-semibold text-white hover:bg-fuchsia-500"
+                        >
+                          View Improvements
+                          <ArrowRight className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    )}
+                  </>
+                )}
+
+                {activeTab === "improvements" && (
                   <section className="rounded-2xl border border-studio-border bg-studio-surface p-5 space-y-4">
-                    <div>
-                      <h2 className="text-base font-bold text-studio-ink inline-flex items-center gap-2">
-                        <Target className="h-4 w-4 text-fuchsia-400" />
-                        Instagram Areas of Improvement ({igDiagnostics.filter((d) => d.severity !== "good").length} flagged)
-                      </h2>
-                      <p className="text-xs text-studio-muted">
-                        Actionable insights from your live Instagram Reels plays, likes, comments, and caption hooks.
-                      </p>
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div>
+                        <h2 className="text-base font-bold text-studio-ink inline-flex items-center gap-2">
+                          <Target className="h-4 w-4 text-fuchsia-400" />
+                          Instagram Areas of Improvement
+                        </h2>
+                        <p className="text-xs text-studio-muted">
+                          Actionable recommendations from your live Instagram Reels views, likes,
+                          comments, and opening caption hooks.
+                        </p>
+                      </div>
+                      <Link
+                        href="/shorts-queue"
+                        className="inline-flex items-center gap-1.5 rounded-xl bg-fuchsia-600 px-4 py-2 text-xs font-semibold text-white hover:bg-fuchsia-500"
+                      >
+                        Create 9:16 Reel in Shorts Queue
+                        <ArrowRight className="h-3.5 w-3.5" />
+                      </Link>
                     </div>
-                    <ChannelDiagnosticsGrid items={igDiagnostics} actionTextClassName="text-fuchsia-300" />
+                    <ChannelDiagnosticsGrid
+                      items={igDiagnostics}
+                      actionTextClassName="text-fuchsia-300"
+                    />
                   </section>
                 )}
               </>
-            )}
-          </TabPanel>
-        </Tabs>
+            )
+          }
+        />
       </main>
     </StudioShell>
   );

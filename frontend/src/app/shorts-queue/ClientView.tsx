@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Calendar,
   CheckCircle2,
@@ -23,7 +23,6 @@ import {
   Share2,
   Sparkles,
   Trash2,
-  Tv,
   Upload,
   Wand2,
   X,
@@ -31,6 +30,8 @@ import {
 } from "lucide-react";
 import { CopyButton } from "@/components/CopyButton";
 import { PaginationBar } from "@/components/PaginationBar";
+import { PlatformConnectPrompt } from "@/components/PlatformConnectPrompt";
+import { SegmentedTabs } from "@/components/SegmentedTabs";
 import { StudioShell } from "@/components/StudioShell";
 import { useAutoRefreshRequest } from "@/hooks/useAutoRefreshRequest";
 import {
@@ -58,7 +59,6 @@ import { useStudioWorkspace } from "@/store/useStudioWorkspace";
 import { ChannelVideoDto, InstagramConnectionStatusResponse, QueuedShortResponse, QueuedShortStatus, ShortCutMode, ShortEditStyle, YoutubeConnectionStatusResponse } from "@/types/api";
 
 const AUTO_QUEUE_KEY = "studiopulse_auto_queue_shorts";
-const SEEN_LONG_IDS_KEY = "studiopulse_seen_long_video_ids";
 
 interface PostProgressState {
   mode: "file" | "autocut";
@@ -88,7 +88,6 @@ export default function ShortsQueuePage() {
   const [creatingVideoKey, setCreatingVideoKey] = useState<string | null>(null);
   const [syncingBatch, setSyncingBatch] = useState(false);
   const [updatingId, setUpdatingId] = useState<string | null>(null);
-  const [postDrawerId, setPostDrawerId] = useState<string | null>(null);
   const [postPrivacy, setPostPrivacy] = useState<"public" | "unlisted" | "private">("public");
   const [postFile, setPostFile] = useState<File | null>(null);
   const [postingId, setPostingId] = useState<string | null>(null);
@@ -112,7 +111,6 @@ export default function ShortsQueuePage() {
   const [longPageSize, setLongPageSize] = useState(6);
   const [notice, setNotice] = useState<string | null>(null);
   const [localError, setLocalError] = useState<string | null>(null);
-  const autoSyncedRef = useRef(false);
 
   const error = localError ?? workspaceError;
 
@@ -262,7 +260,6 @@ export default function ShortsQueuePage() {
       });
       setQueuedShorts((prev) => prev.map((s) => (s.id === item.id ? updated : s)));
       setPreviewShort((cur) => (cur?.id === item.id ? updated : cur));
-      setPostDrawerId(null);
       setPostFile(null);
       setNotice(
         updated.publishedInstagramUrl
@@ -292,64 +289,6 @@ export default function ShortsQueuePage() {
     () => findUnqueuedLongVideos(snapshot?.videos ?? [], queuedShorts),
     [snapshot?.videos, queuedShorts]
   );
-
-  // Auto-create a crisp future Short when a brand-new long video upload appears
-  useEffect(() => {
-    if (!user || !autoQueueEnabled || loadingQueue || !channel || longVideos.length === 0 || autoSyncedRef.current) {
-      return;
-    }
-    autoSyncedRef.current = true;
-
-    let knownIds: string[] = [];
-    try {
-      const raw = window.localStorage.getItem(`${SEEN_LONG_IDS_KEY}:${user.id}`);
-      if (raw) knownIds = JSON.parse(raw) as string[];
-    } catch {
-      knownIds = [];
-    }
-
-    const knownSet = new Set(knownIds);
-    const queuedSet = new Set(queuedShorts.map((q) => q.sourceVideoId));
-    const newlyUploaded =
-      knownSet.size === 0
-        ? unqueuedLongVideos.slice(0, 1) // First sync: queue newest long upload automatically
-        : longVideos.filter((v) => !knownSet.has(v.videoId) && !queuedSet.has(v.videoId));
-
-    try {
-      window.localStorage.setItem(
-        `${SEEN_LONG_IDS_KEY}:${user.id}`,
-        JSON.stringify(longVideos.map((v) => v.videoId))
-      );
-    } catch {
-      // ignore
-    }
-
-    if (newlyUploaded.length === 0) return;
-
-    const slotIso = computeNextFutureShortSlotIso(queuedShorts);
-    void api
-      .syncNewLongUploads({
-        videos: newlyUploaded.map((v) => ({
-          videoId: v.videoId,
-          title: v.title,
-          thumbnailUrl: v.thumbnailUrl,
-          durationSeconds: v.durationSeconds ?? 0,
-        })),
-        tone: channel.defaultTone,
-        scheduledForIso: slotIso,
-      })
-      .then((res) => {
-        if (res.createdCount > 0) {
-          setQueuedShorts((prev) => [...res.createdShorts, ...prev]);
-          setNotice(
-            `Auto-created ${res.createdCount} crisp future Short${res.createdCount > 1 ? "s" : ""} from new long upload${res.createdCount > 1 ? "s" : ""}.`
-          );
-        }
-      })
-      .catch(() => {
-        // Non-blocking background sync
-      });
-  }, [user, autoQueueEnabled, loadingQueue, channel, longVideos, queuedShorts, unqueuedLongVideos]);
 
   const toggleAutoQueue = () => {
     if (!user) return;
@@ -612,7 +551,6 @@ export default function ShortsQueuePage() {
             : undefined,
       });
       setQueuedShorts((prev) => prev.map((s) => (s.id === item.id ? updated : s)));
-      setPostDrawerId(null);
       setPostFile(null);
       if (mode === "mark") {
         try {
@@ -818,19 +756,10 @@ export default function ShortsQueuePage() {
         )}
 
         {!channel ? (
-          <div className="rounded-2xl border border-dashed border-studio-border bg-studio-surface p-10 text-center space-y-3">
-            <Tv className="h-8 w-8 text-studio-accent mx-auto" />
-            <h2 className="text-base font-bold text-studio-ink">Connect Your Channel First</h2>
-            <p className="text-xs text-studio-muted">
-              Connect your YouTube channel so StudioPulse can turn new and existing long videos into crisp future Shorts.
-            </p>
-            <Link
-              href="/dashboard"
-              className="inline-flex items-center rounded-xl bg-studio-accent px-4 py-2 text-xs font-semibold text-studio-accent-ink"
-            >
-              Go to Channel Studio
-            </Link>
-          </div>
+          <PlatformConnectPrompt
+            platform="youtube"
+            featureName="turning long uploads into ready-to-post 9:16 YouTube Shorts and Instagram Reels"
+          />
         ) : (
           <>
             {/* Section 1: Future Shorts Ready to Post */}
@@ -885,22 +814,17 @@ export default function ShortsQueuePage() {
                       AI Enhance All ({queuedShorts.length})
                     </button>
                   )}
-                  <div className="flex flex-wrap items-center gap-1.5">
-                  {(["ALL", "SCHEDULED", "READY", "POSTED"] as const).map((tab) => (
-                    <button
-                      key={tab}
-                      type="button"
-                      onClick={() => setStatusFilter(tab)}
-                      className={`rounded-lg border px-2.5 py-1 text-xs font-medium transition ${
-                        statusFilter === tab
-                          ? "border-studio-accent bg-studio-accent/15 text-studio-ink"
-                          : "border-studio-border bg-studio-bg text-studio-muted hover:text-studio-ink"
-                      }`}
-                    >
-                      {tab === "ALL" ? "All" : tab.charAt(0) + tab.slice(1).toLowerCase()}
-                    </button>
-                  ))}
-                  </div>
+                  <SegmentedTabs
+                    label="Queued shorts status filter"
+                    value={statusFilter}
+                    onChange={setStatusFilter}
+                    items={[
+                      { id: "ALL", label: "All", tone: "accent" },
+                      { id: "SCHEDULED", label: "Scheduled", tone: "amber" },
+                      { id: "READY", label: "Ready", tone: "pulse" },
+                      { id: "POSTED", label: "Posted", tone: "emerald" },
+                    ]}
+                  />
                 </div>
               </div>
 
@@ -1217,7 +1141,9 @@ export default function ShortsQueuePage() {
                                   disabled={busy || postingId === item.id || postingInstagramId === item.id}
                                   onClick={() => {
                                     setPostFile(null);
-                                    setPostDrawerId((cur) => (cur === item.id ? null : item.id));
+                                    setPreviewShort(item);
+                                    setActiveMixPart(0);
+                                    setPreviewReplayKey((k) => k + 1);
                                   }}
                                   className="inline-flex items-center gap-1 rounded-lg bg-studio-emerald px-2.5 py-1 text-[11px] font-semibold text-studio-accent-ink hover:opacity-90 disabled:opacity-50"
                                 >
@@ -1226,7 +1152,7 @@ export default function ShortsQueuePage() {
                                   ) : (
                                     <Send className="h-3 w-3" />
                                   )}
-                                  Post Options
+                                  Publish &amp; Options
                                 </button>
                               )}
                               {sourceVideo && (
@@ -1251,161 +1177,6 @@ export default function ShortsQueuePage() {
                               </button>
                             </div>
                           </div>
-
-                          {postDrawerId === item.id && (
-                            <div className="rounded-xl border border-studio-emerald/35 bg-studio-surface p-3 space-y-2.5">
-                              <div className="flex flex-wrap items-center justify-between gap-2">
-                                <span className="text-xs font-bold text-studio-ink">
-                                  Publish this Short or prepare it for manual upload
-                                </span>
-                                <div className="flex flex-wrap items-center gap-2">
-                                  {youtubeStatus && !youtubeStatus.connected && (
-                                    youtubeStatus.oauthConfigured ? (
-                                      <button
-                                        type="button"
-                                        disabled={connectingYoutube}
-                                        onClick={() => void handleConnectYoutubeOauth()}
-                                        className="inline-flex items-center gap-1 rounded-lg border border-studio-accent/45 bg-studio-accent/15 px-2 py-0.5 text-[11px] font-semibold text-studio-accent hover:bg-studio-accent/25"
-                                      >
-                                        <Link2 className="h-3 w-3" />
-                                        Connect YouTube OAuth
-                                      </button>
-                                    ) : (
-                                      <Link
-                                        href="/youtube-publish"
-                                        className="inline-flex items-center gap-1 rounded-lg border border-studio-amber/40 bg-studio-amber/15 px-2 py-0.5 text-[11px] font-semibold text-studio-amber hover:bg-studio-amber/25"
-                                      >
-                                        <Link2 className="h-3 w-3" />
-                                        Setup YouTube OAuth (Beta)
-                                      </Link>
-                                    )
-                                  )}
-                                  <a
-                                    href="https://studio.youtube.com"
-                                    target="_blank"
-                                    rel="noreferrer"
-                                    className="inline-flex items-center gap-1 text-[11px] font-medium text-studio-accent hover:underline"
-                                  >
-                                    YouTube Studio <ExternalLink className="h-3 w-3" />
-                                  </a>
-                                </div>
-                              </div>
-
-                              <div className="flex flex-wrap items-center gap-2">
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setPreviewShort(item);
-                                    setPreviewReplayKey((k) => k + 1);
-                                  }}
-                                  className="inline-flex items-center gap-1.5 rounded-lg border border-studio-pulse/45 bg-studio-pulse/10 px-3 py-1.5 text-[11px] font-semibold text-studio-pulse hover:bg-studio-pulse/20"
-                                >
-                                  <Eye className="h-3 w-3" />
-                                  Preview Short First
-                                </button>
-                                {item.cutClipReady && (
-                                  <>
-                                    {!isShortPublishedToYoutube(item) && (
-                                      <button
-                                        type="button"
-                                        disabled={postingId === item.id || !youtubeStatus?.connected}
-                                        onClick={() => void handlePostNow(item, "autocut")}
-                                        className="inline-flex items-center gap-1.5 rounded-lg bg-studio-emerald px-3 py-1.5 text-[11px] font-semibold text-studio-accent-ink hover:opacity-90 disabled:opacity-50"
-                                      >
-                                        <Upload className="h-3 w-3" />
-                                        Publish Auto-Cut 9:16 MP4 to YouTube
-                                      </button>
-                                    )}
-                                    {!item.publishedInstagramUrl && (
-                                      <button
-                                        type="button"
-                                        disabled={postingInstagramId === item.id || !instagramStatus?.connected}
-                                        onClick={() => void handlePostToInstagram(item, "autocut")}
-                                        className="inline-flex items-center gap-1.5 rounded-lg bg-fuchsia-600 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-fuchsia-500 disabled:opacity-50"
-                                      >
-                                        {postingInstagramId === item.id ? (
-                                          <Loader2 className="h-3 w-3 animate-spin" />
-                                        ) : (
-                                          <Instagram className="h-3 w-3" />
-                                        )}
-                                        Publish Auto-Cut MP4 to Instagram Reels
-                                      </button>
-                                    )}
-                                  </>
-                                )}
-                                {!instagramStatus?.connected && (
-                                  <Link
-                                    href="/youtube-publish#instagram-reels"
-                                    className="inline-flex items-center gap-1 rounded-lg border border-fuchsia-500/45 bg-fuchsia-500/15 px-2.5 py-1.5 text-[11px] font-semibold text-fuchsia-200 hover:bg-fuchsia-500/25"
-                                  >
-                                    <Instagram className="h-3 w-3" />
-                                    Setup Instagram Reels (Direct Publish)
-                                  </Link>
-                                )}
-                                <button
-                                  type="button"
-                                  disabled={postingId === item.id}
-                                  onClick={() => void handlePostNow(item, "mark")}
-                                  className="inline-flex items-center gap-1.5 rounded-lg bg-studio-accent px-3 py-1.5 text-[11px] font-semibold text-studio-accent-ink hover:opacity-90 disabled:opacity-50"
-                                >
-                                  <Send className="h-3 w-3" />
-                                  Copy Kit &amp; Mark as Posted (No YouTube Upload)
-                                </button>
-                              </div>
-
-                              <div className="border-t border-studio-border pt-2 space-y-2">
-                                <p className="text-[11px] text-studio-muted">
-                                  Or attach your own clip (MP4/MOV) to upload directly to YouTube (requires YouTube OAuth):
-                                </p>
-                                <div className="flex flex-wrap items-center gap-2">
-                                  <input
-                                    type="file"
-                                    accept="video/mp4,video/quicktime,video/webm,video/*"
-                                    onChange={(e) => setPostFile(e.target.files?.[0] ?? null)}
-                                    className="text-[11px] text-studio-muted file:mr-2 file:rounded-lg file:border file:border-studio-border file:bg-studio-bg file:px-2.5 file:py-1 file:text-[11px] file:font-medium file:text-studio-ink"
-                                  />
-                                  <select
-                                    aria-label="YouTube upload privacy"
-                                    value={postPrivacy}
-                                    onChange={(e) =>
-                                      setPostPrivacy(e.target.value as "public" | "unlisted" | "private")
-                                    }
-                                    className="rounded-lg border border-studio-border bg-studio-bg px-2 py-1 text-[11px] text-studio-ink"
-                                  >
-                                    <option value="public">Public</option>
-                                    <option value="unlisted">Unlisted</option>
-                                    <option value="private">Private</option>
-                                  </select>
-                                  <button
-                                    type="button"
-                                    disabled={!postFile || postingId === item.id || !youtubeStatus?.connected}
-                                    onClick={() => void handlePostNow(item, "file")}
-                                    className="inline-flex items-center gap-1.5 rounded-lg bg-studio-emerald px-3 py-1.5 text-[11px] font-semibold text-studio-accent-ink hover:opacity-90 disabled:opacity-50"
-                                  >
-                                    {postingId === item.id ? (
-                                      <Loader2 className="h-3 w-3 animate-spin" />
-                                    ) : (
-                                      <Upload className="h-3 w-3" />
-                                    )}
-                                    Upload &amp; Publish to YouTube
-                                  </button>
-                                  <button
-                                    type="button"
-                                    disabled={!postFile || postingInstagramId === item.id || !instagramStatus?.connected}
-                                    onClick={() => void handlePostToInstagram(item, "file")}
-                                    className="inline-flex items-center gap-1.5 rounded-lg bg-fuchsia-600 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-fuchsia-500 disabled:opacity-50"
-                                  >
-                                    {postingInstagramId === item.id ? (
-                                      <Loader2 className="h-3 w-3 animate-spin" />
-                                    ) : (
-                                      <Instagram className="h-3 w-3" />
-                                    )}
-                                    Upload &amp; Publish to Instagram Reels
-                                  </button>
-                                </div>
-                              </div>
-                            </div>
-                          )}
                         </div>
                       </article>
                     );

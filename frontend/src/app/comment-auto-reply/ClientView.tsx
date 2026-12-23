@@ -21,6 +21,7 @@ import {
 import { HydrationSafeDateTime } from "@/components/HydrationSafeDateTime";
 import { DataLoadingState } from "@/components/LoadingState";
 import { PaginationBar } from "@/components/PaginationBar";
+import { SegmentedTabs } from "@/components/SegmentedTabs";
 import { StudioShell } from "@/components/StudioShell";
 import { useAutoRefreshRequest } from "@/hooks/useAutoRefreshRequest";
 import { api } from "@/lib/api";
@@ -440,22 +441,29 @@ export default function CommentAutoReplyPage() {
           </div>
         </section>
 
-        {youtubeConnected === false && (
-          <div className="rounded-xl border border-studio-amber/40 bg-studio-amber/10 p-4 text-sm text-studio-amber">
-            Connect your YouTube account in{" "}
-            <Link href="/youtube-publish" className="font-semibold underline underline-offset-2">
-              Direct Publish
-            </Link>{" "}
-            before enabling automatic replies or loading live comments.
-          </div>
-        )}
-        {hasAiKey === false && (
-          <div className="rounded-xl border border-studio-amber/40 bg-studio-amber/10 p-4 text-sm text-studio-amber">
-            Add a Gemini key or configure a server AI key in{" "}
-            <Link href="/settings" className="font-semibold underline underline-offset-2">
-              Settings
-            </Link>{" "}
-            before enabling automatic replies or testing AI drafts.
+        {(youtubeConnected === false || hasAiKey === false) && (
+          <div className="rounded-xl border border-studio-amber/40 bg-studio-amber/10 p-4 text-xs sm:text-sm text-studio-amber space-y-1.5">
+            <p className="font-semibold">Quick Setup Checklist before enabling Auto-Reply:</p>
+            <ul className="list-disc pl-5 space-y-1">
+              {youtubeConnected === false && (
+                <li>
+                  Connect your YouTube account in{" "}
+                  <Link href="/youtube-publish" className="font-semibold underline underline-offset-2">
+                    Connections &amp; Publish
+                  </Link>{" "}
+                  to read and reply to viewer comments.
+                </li>
+              )}
+              {hasAiKey === false && (
+                <li>
+                  Add an AI key in{" "}
+                  <Link href="/settings" className="font-semibold underline underline-offset-2">
+                    AI Keys &amp; Settings
+                  </Link>{" "}
+                  to unlock AI draft replies.
+                </li>
+              )}
+            </ul>
           </div>
         )}
 
@@ -584,48 +592,26 @@ export default function CommentAutoReplyPage() {
                 </div>
               </div>
 
-              <div className="mt-4 flex flex-wrap items-center gap-2 border-b border-studio-border pb-3">
-                <button
-                  type="button"
-                  onClick={() => setActiveTab("unreplied")}
-                  className={`inline-flex items-center gap-2 rounded-xl px-3.5 py-2 text-xs font-semibold transition ${
-                    activeTab === "unreplied"
-                      ? "bg-studio-accent text-white"
-                      : "border border-studio-border bg-studio-bg text-studio-muted hover:text-studio-ink"
-                  }`}
-                >
-                  Unreplied Comments
-                  <span
-                    className={`rounded-full px-2 py-0.5 font-mono text-[10px] ${
-                      activeTab === "unreplied"
-                        ? "bg-white/20 text-white"
-                        : "bg-studio-surface text-studio-ink"
-                    }`}
-                  >
-                    {unrepliedComments.length}
-                  </span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setActiveTab("all")}
-                  className={`inline-flex items-center gap-2 rounded-xl px-3.5 py-2 text-xs font-semibold transition ${
-                    activeTab === "all"
-                      ? "bg-studio-accent text-white"
-                      : "border border-studio-border bg-studio-bg text-studio-muted hover:text-studio-ink"
-                  }`}
-                >
-                  All Comments
-                  <span
-                    className={`rounded-full px-2 py-0.5 font-mono text-[10px] ${
-                      activeTab === "all"
-                        ? "bg-white/20 text-white"
-                        : "bg-studio-surface text-studio-ink"
-                    }`}
-                  >
-                    {allComments.length}
-                  </span>
-                </button>
+              <div className="mt-4 border-b border-studio-border pb-3">
+                <SegmentedTabs
+                  label="Comment filter"
+                  value={activeTab}
+                  onChange={setActiveTab}
+                  items={[
+                    {
+                      id: "unreplied",
+                      label: "Unreplied Comments",
+                      badge: unrepliedComments.length,
+                      tone: "accent",
+                    },
+                    {
+                      id: "all",
+                      label: "All Comments",
+                      badge: allComments.length,
+                      tone: "accent",
+                    },
+                  ]}
+                />
               </div>
 
               {commentsLoading && recentComments === null ? (

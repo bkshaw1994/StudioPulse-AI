@@ -8,17 +8,20 @@ import {
   ExternalLink,
   Eye,
   Flame,
-  Globe,
   ThumbsUp,
   TrendingUp,
-  Tv,
   Wand2,
 } from "lucide-react";
 import { CopyButton } from "@/components/CopyButton";
 import { GraphRangeButtons } from "@/components/GraphRangeButtons";
+import { MetricSummaryGrid } from "@/components/MetricSummaryGrid";
 import { PaginationBar } from "@/components/PaginationBar";
+import { PlatformConnectPrompt } from "@/components/PlatformConnectPrompt";
+import { PlatformTabs } from "@/components/PlatformTabs";
+import { SegmentedTabs } from "@/components/SegmentedTabs";
 import { StudioShell } from "@/components/StudioShell";
 import { StudioLoadingState } from "@/components/LoadingState";
+import { TimezoneSelect } from "@/components/TimezoneSelect";
 import {
   buildDayWiseCsv,
   buildDayWiseReport,
@@ -31,32 +34,26 @@ import {
   getGraphDateRangeLabel,
   type GraphDateRange,
 } from "@/lib/graphDateRange";
+import { buildInstagramChannelSnapshot, cleanInstagramHandle } from "@/lib/instagramAnalytics";
 import { paginateItems } from "@/lib/pagination";
-import { useAppDispatch, useAppSelector } from "@/store/hooks";
-import { setPreferredTimeZone } from "@/store/uiSlice";
+import { formatCompactCount, getPlatformUiMeta, type CreatorPlatform } from "@/lib/platformConfig";
+import { safeHttpUrl } from "@/lib/safeUrl";
+import { useAppSelector } from "@/store/hooks";
 import { useStudioWorkspace } from "@/store/useStudioWorkspace";
 
-const COMMON_TIMEZONES = [
-  { value: "", label: "Browser Local Timezone" },
-  { value: "Asia/Kolkata", label: "Asia/Kolkata (IST)" },
-  { value: "America/New_York", label: "America/New_York (ET)" },
-  { value: "America/Los_Angeles", label: "America/Los_Angeles (PT)" },
-  { value: "Europe/London", label: "Europe/London (UK)" },
-  { value: "UTC", label: "UTC" },
-];
-
 export default function DayWiseDataPage() {
-  const dispatch = useAppDispatch();
   const {
     user,
     channel,
     snapshot,
+    instagramOverview,
     aiStatus,
     loading,
     error: workspaceError,
   } = useStudioWorkspace();
   const selectedTz = useAppSelector((s) => s.ui.preferredTimeZone);
 
+  const [platform, setPlatform] = useState<CreatorPlatform>("youtube");
   const [formatScope, setFormatScope] = useState<DayFormatScope>("all");
   const [includeZeroDays, setIncludeZeroDays] = useState(false);
   const [sortBy, setSortBy] = useState<DaySortKey>("newest");
@@ -66,16 +63,21 @@ export default function DayWiseDataPage() {
   const [hoveredDateKey, setHoveredDateKey] = useState<string | null>(null);
   const error = workspaceError;
 
-  const handleTzChange = (tz: string) => {
-    dispatch(setPreferredTimeZone(tz));
-    try {
-      window.localStorage.setItem("studiopulse_timezone", tz);
-    } catch {
-      // ignore
-    }
-  };
+  const igSnapshot = useMemo(
+    () =>
+      instagramOverview?.connected
+        ? buildInstagramChannelSnapshot(instagramOverview)
+        : null,
+    [instagramOverview]
+  );
+  const igHandle = cleanInstagramHandle(instagramOverview?.username);
+  const isIg = platform === "instagram";
+  const meta = getPlatformUiMeta(platform);
 
-  const videos = useMemo(() => snapshot?.videos ?? [], [snapshot]);
+  const videos = useMemo(
+    () => (isIg ? igSnapshot?.videos ?? [] : snapshot?.videos ?? []),
+    [isIg, igSnapshot, snapshot]
+  );
 
   const report = useMemo(
     () =>
@@ -94,7 +96,7 @@ export default function DayWiseDataPage() {
 
   useEffect(() => {
     setPage(1);
-  }, [formatScope, includeZeroDays, sortBy, selectedTz, videos.length]);
+  }, [platform, formatScope, includeZeroDays, sortBy, selectedTz, videos.length]);
 
   const paged = useMemo(
     () => paginateItems(sortedDays, page, pageSize),
@@ -163,48 +165,53 @@ export default function DayWiseDataPage() {
     <StudioShell
       user={user}
       aiConfigured={aiStatus?.configured}
-      pageTitle="Day-Wise Data"
+      pageTitle="Day-Wise Calendar"
       pageSubtitle={
-        channel
+        isIg
+          ? igHandle
+            ? `Instagram @${igHandle} • Daily Posting Log (${report.summary.timeZone})`
+            : `Instagram Daily Calendar (${report.summary.timeZone})`
+          : channel
           ? `${snapshot?.channelTitle || channel.title} • Calendar Date Performance (${report.summary.timeZone})`
           : "Calendar Day Analytics"
       }
-      headerActions={
-        <>
-          <div className="inline-flex items-center gap-1.5 rounded-xl border border-studio-border bg-studio-bg px-2.5 py-1 text-xs">
-            <Globe className="h-3.5 w-3.5 text-studio-pulse shrink-0" />
-            <select
-              aria-label="Day-wise timezone"
-              value={selectedTz}
-              onChange={(e) => handleTzChange(e.target.value)}
-              className="bg-transparent text-xs text-studio-ink focus:outline-none"
-            >
-              {COMMON_TIMEZONES.map((tz) => (
-                <option key={tz.label} value={tz.value}>
-                  {tz.label}
-                </option>
-              ))}
-            </select>
-          </div>
-        </>
-      }
+      headerActions={<TimezoneSelect />}
     >
       <main className="mx-auto w-full max-w-[1440px] px-3 sm:px-6 py-4 sm:py-6 space-y-6">
-        {!channel ? (
-          <div className="rounded-2xl border border-dashed border-studio-border bg-studio-surface p-10 text-center space-y-3">
-            <Tv className="h-8 w-8 text-studio-accent mx-auto" />
-            <h2 className="text-base font-bold text-studio-ink">Connect Your Channel First</h2>
-            <p className="text-xs text-studio-muted">
-              Connect your YouTube channel on Studio Home to inspect day-by-day upload history, daily views, and Long vs. Shorts output.
-            </p>
-            <Link
-              href="/dashboard"
-              className="inline-flex items-center gap-1.5 rounded-xl bg-studio-accent px-4 py-2 text-xs font-semibold text-studio-accent-ink"
-            >
-              Go to Studio Home
-            </Link>
-          </div>
-        ) : (
+        <PlatformTabs
+          platform={platform}
+          onChange={setPlatform}
+          youtubeBadge={channel ? `${snapshot?.videoCount ?? 0} videos` : null}
+          instagramBadge={
+            instagramOverview?.connected ? (igHandle ? `@${igHandle}` : "Connected") : null
+          }
+          youtubePanel={
+            !channel ? (
+              <PlatformConnectPrompt
+                platform="youtube"
+                featureName="day-by-day upload consistency, daily views, and CSV calendar exports"
+              />
+            ) : (
+              renderDayWiseContent(false)
+            )
+          }
+          instagramPanel={
+            !instagramOverview?.connected || !igSnapshot ? (
+              <PlatformConnectPrompt
+                platform="instagram"
+                featureName="day-by-day Instagram Reels and Feed cadence plus daily play totals"
+              />
+            ) : (
+              renderDayWiseContent(true)
+            )
+          }
+        />
+      </main>
+    </StudioShell>
+  );
+
+  function renderDayWiseContent(instagramMode: boolean) {
+    return (
           <>
             {error && (
               <div className="rounded-xl border border-studio-rose/40 bg-studio-rose/10 px-4 py-3 text-xs text-studio-rose">
@@ -212,41 +219,39 @@ export default function DayWiseDataPage() {
               </div>
             )}
 
-            {/* Day-Wise KPI Strip */}
-            <div className="grid grid-cols-1 min-[420px]:grid-cols-2 lg:grid-cols-4 gap-3">
-              <DayKpiCard
-                label="Active Upload Days"
-                value={String(report.summary.activeUploadDays)}
-                sub={`Across ${report.summary.totalDaysSpan} day span`}
-                icon={<Calendar className="h-3.5 w-3.5 text-studio-accent" />}
-              />
-              <DayKpiCard
-                label="Avg Views / Upload Day"
-                value={report.summary.avgViewsPerActiveDay.toLocaleString()}
-                sub={`${report.summary.avgUploadsPerActiveDay} uploads / active day`}
-                icon={<Eye className="h-3.5 w-3.5 text-studio-pulse" />}
-              />
-              <DayKpiCard
-                label="Best Single Day"
-                value={report.summary.bestDay ? report.summary.bestDay.shortDateLabel : "—"}
-                sub={
-                  report.summary.bestDay
-                    ? `${report.summary.bestDay.totalViews.toLocaleString()} views (${report.summary.bestDay.longCount}L / ${report.summary.bestDay.shortCount}S)`
-                    : "No data"
-                }
-                icon={<Flame className="h-3.5 w-3.5 text-studio-emerald" />}
-              />
-              <DayKpiCard
-                label="Multi-Upload Days"
-                value={String(report.summary.multiUploadDays)}
-                sub={
-                  report.summary.highestEngagementDay
+            <MetricSummaryGrid
+              columns={4}
+              items={[
+                {
+                  label: "Active Posting Days",
+                  value: String(report.summary.activeUploadDays),
+                  sub: `Across ${report.summary.totalDaysSpan} day span`,
+                  icon: <Calendar className="h-3.5 w-3.5 text-studio-accent" />,
+                },
+                {
+                  label: `Avg ${meta.metricTitle} / Day`,
+                  value: report.summary.avgViewsPerActiveDay.toLocaleString(),
+                  sub: `${report.summary.avgUploadsPerActiveDay} posts / active day`,
+                  icon: <Eye className="h-3.5 w-3.5 text-studio-pulse" />,
+                },
+                {
+                  label: "Best Single Day",
+                  value: report.summary.bestDay ? report.summary.bestDay.shortDateLabel : "—",
+                  sub: report.summary.bestDay
+                    ? `${report.summary.bestDay.totalViews.toLocaleString()} ${meta.metricWord} (${report.summary.bestDay.longCount}L / ${report.summary.bestDay.shortCount}S)`
+                    : "No data",
+                  icon: <Flame className="h-3.5 w-3.5 text-studio-emerald" />,
+                },
+                {
+                  label: "Multi-Post Days",
+                  value: String(report.summary.multiUploadDays),
+                  sub: report.summary.highestEngagementDay
                     ? `Peak eng: ${report.summary.highestEngagementDay.shortDateLabel} (${report.summary.highestEngagementDay.engagementPct}%)`
-                    : "Days with 2+ uploads"
-                }
-                icon={<TrendingUp className="h-3.5 w-3.5 text-studio-amber" />}
-              />
-            </div>
+                    : "Days with 2+ uploads",
+                  icon: <TrendingUp className="h-3.5 w-3.5 text-studio-amber" />,
+                },
+              ]}
+            />
 
             {/* Daily Views Timeline Chart (Stacked Long vs Shorts per Date) */}
             {report.days.length > 0 && (
@@ -280,18 +285,18 @@ export default function DayWiseDataPage() {
                     </span>
                     <span className="inline-flex items-center gap-1 font-mono text-studio-amber">
                       <span className="w-3 border-t-2 border-dashed border-studio-amber" />
-                      Overall Avg: {formatCompact(Math.round(chartDayAverages.overallAvg))}
+                      Overall Avg: {formatCompactCount(Math.round(chartDayAverages.overallAvg))}
                     </span>
                     {chartDayAverages.hasLong && (
                       <span className="inline-flex items-center gap-1 font-mono text-studio-accent">
                         <span className="w-3 border-t-2 border-dashed border-studio-accent" />
-                        Long Avg: {formatCompact(Math.round(chartDayAverages.longAvg))}
+                        {meta.longSingular} Avg: {formatCompactCount(Math.round(chartDayAverages.longAvg))}
                       </span>
                     )}
                     {chartDayAverages.hasShort && (
                       <span className="inline-flex items-center gap-1 font-mono text-studio-rose">
                         <span className="w-3 border-t-2 border-dotted border-studio-rose" />
-                        Short Avg: {formatCompact(Math.round(chartDayAverages.shortAvg))}
+                        {meta.shortSingular} Avg: {formatCompactCount(Math.round(chartDayAverages.shortAvg))}
                       </span>
                     )}
                   </div>
@@ -323,7 +328,7 @@ export default function DayWiseDataPage() {
                             fontSize="9"
                             fontFamily="monospace"
                           >
-                            {formatCompact(Math.round(maxChartDayViews * pct))}
+                            {formatCompactCount(Math.round(maxChartDayViews * pct))}
                           </text>
                         </g>
                       );
@@ -467,41 +472,17 @@ export default function DayWiseDataPage() {
 
             {/* Filter, Format Scope & Export Bar */}
             <div className="rounded-2xl border border-studio-border bg-studio-surface p-4 flex flex-wrap items-center justify-between gap-3">
-              <div className="flex flex-wrap sm:inline-flex w-full sm:w-auto rounded-xl border border-studio-border bg-studio-bg p-1 gap-1">
-                <button
-                  type="button"
-                  onClick={() => setFormatScope("all")}
-                  className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
-                    formatScope === "all"
-                      ? "bg-studio-accent text-studio-accent-ink"
-                      : "text-studio-muted hover:text-studio-ink"
-                  }`}
-                >
-                  All Content
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setFormatScope("long")}
-                  className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
-                    formatScope === "long"
-                      ? "bg-studio-accent text-studio-accent-ink"
-                      : "text-studio-muted hover:text-studio-ink"
-                  }`}
-                >
-                  Long Videos
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setFormatScope("short")}
-                  className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
-                    formatScope === "short"
-                      ? "bg-studio-rose text-studio-accent-ink"
-                      : "text-studio-muted hover:text-studio-ink"
-                  }`}
-                >
-                  Short Videos
-                </button>
-              </div>
+              <SegmentedTabs
+                label="Day-wise format filter"
+                value={formatScope}
+                onChange={setFormatScope}
+                fullWidthOnMobile
+                items={[
+                  { id: "all", label: "All Posts", tone: instagramMode ? "fuchsia" : "accent" },
+                  { id: "short", label: meta.shortFormatLabel, tone: instagramMode ? "fuchsia" : "amber" },
+                  { id: "long", label: meta.longFormatLabel, tone: "accent" },
+                ]}
+              />
 
               <div className="flex flex-wrap items-center gap-2 w-full md:w-auto">
                 <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-studio-border bg-studio-bg px-3 py-1.5 text-xs text-studio-ink">
@@ -628,35 +609,52 @@ export default function DayWiseDataPage() {
                                       : "bg-studio-accent/15 text-studio-accent"
                                   }`}
                                 >
-                                  {v.shortVideo ? "SHORT" : "LONG"}
+                                  {v.shortVideo ? meta.shortBadge : meta.longBadge}
                                 </span>
-                                <Link
-                                  href={`/videos/${v.videoId}`}
-                                  className="truncate font-semibold text-studio-ink hover:text-studio-accent"
-                                >
-                                  {v.title}
-                                </Link>
+                                {instagramMode ? (
+                                  <a
+                                    href={safeHttpUrl(v.url) ?? "#"}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="truncate font-semibold text-studio-ink hover:text-fuchsia-300"
+                                  >
+                                    {v.title}
+                                  </a>
+                                ) : (
+                                  <Link
+                                    href={`/videos/${v.videoId}`}
+                                    className="truncate font-semibold text-studio-ink hover:text-studio-accent"
+                                  >
+                                    {v.title}
+                                  </Link>
+                                )}
                               </div>
 
                               <div className="flex flex-wrap items-center gap-3 shrink-0 font-mono text-[11px] text-studio-muted">
-                                <span className="text-studio-ink">{v.views.toLocaleString()} views</span>
-                                <span>{v.ratingCount.toLocaleString()} likes</span>
-                                <a
-                                  href={v.url}
-                                  target="_blank"
-                                  rel="noreferrer"
-                                  className="inline-flex items-center gap-1 text-studio-muted hover:text-studio-ink"
-                                >
-                                  <ExternalLink className="h-3 w-3" />
-                                  Watch
-                                </a>
-                                <Link
-                                  href={`/videos/${v.videoId}`}
-                                  className="inline-flex items-center gap-1 font-sans font-semibold text-studio-accent hover:underline"
-                                >
-                                  <Wand2 className="h-3 w-3" />
-                                  Optimize
-                                </Link>
+                                <span className="text-studio-ink">
+                                  {v.views.toLocaleString()} {meta.metricWord}
+                                </span>
+                                <span>{v.ratingCount.toLocaleString()} {meta.engagementWord}</span>
+                                {safeHttpUrl(v.url) && (
+                                  <a
+                                    href={safeHttpUrl(v.url)}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="inline-flex items-center gap-1 text-studio-muted hover:text-studio-ink"
+                                  >
+                                    <ExternalLink className="h-3 w-3" />
+                                    {instagramMode ? "Open" : "Watch"}
+                                  </a>
+                                )}
+                                {!instagramMode && (
+                                  <Link
+                                    href={`/videos/${v.videoId}`}
+                                    className="inline-flex items-center gap-1 font-sans font-semibold text-studio-accent hover:underline"
+                                  >
+                                    <Wand2 className="h-3 w-3" />
+                                    Optimize
+                                  </Link>
+                                )}
                               </div>
                             </div>
                           ))}
@@ -683,37 +681,6 @@ export default function DayWiseDataPage() {
               )}
             </section>
           </>
-        )}
-      </main>
-    </StudioShell>
-  );
-}
-
-function DayKpiCard({
-  label,
-  value,
-  sub,
-  icon,
-}: {
-  label: string;
-  value: string;
-  sub: string;
-  icon: React.ReactNode;
-}) {
-  return (
-    <div className="rounded-2xl border border-studio-border bg-studio-surface p-3.5">
-      <div className="flex items-center justify-between text-[11px] text-studio-muted">
-        <span>{label}</span>
-        {icon}
-      </div>
-      <p className="mt-1.5 font-mono text-xl font-bold text-studio-ink">{value}</p>
-      <p className="mt-0.5 text-[10px] text-studio-muted truncate">{sub}</p>
-    </div>
-  );
-}
-
-function formatCompact(num: number): string {
-  if (num >= 1_000_000) return `${(num / 1_000_000).toFixed(1)}M`;
-  if (num >= 1_000) return `${(num / 1_000).toFixed(1)}K`;
-  return String(num);
+    );
+  }
 }

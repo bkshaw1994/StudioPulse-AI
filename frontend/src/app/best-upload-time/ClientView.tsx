@@ -1,88 +1,79 @@
 "use client";
 
-import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import {
   Calendar,
   Clock,
   Film,
   Flame,
-  Globe,
   Sparkles,
   TrendingUp,
-  Tv,
   Zap,
 } from "lucide-react";
 import { CopyButton } from "@/components/CopyButton";
 import { GraphRangeButtons } from "@/components/GraphRangeButtons";
+import { PlatformConnectPrompt } from "@/components/PlatformConnectPrompt";
+import { PlatformTabs } from "@/components/PlatformTabs";
+import { SegmentedTabs } from "@/components/SegmentedTabs";
 import { StudioShell } from "@/components/StudioShell";
 import { StudioLoadingState } from "@/components/LoadingState";
+import { TimezoneSelect } from "@/components/TimezoneSelect";
 import {
   filterVideosByDateRange,
   getGraphDateRangeLabel,
   type GraphDateRange,
 } from "@/lib/graphDateRange";
+import { buildInstagramChannelSnapshot, cleanInstagramHandle } from "@/lib/instagramAnalytics";
+import { getPlatformUiMeta, type CreatorPlatform } from "@/lib/platformConfig";
 import {
   analyzeUploadSchedule,
   TIME_WINDOWS,
   WEEKDAY_ORDER,
   type FormatScheduleRecommendation,
 } from "@/lib/uploadSchedule";
-import { useAppDispatch, useAppSelector } from "@/store/hooks";
-import { setPreferredTimeZone } from "@/store/uiSlice";
+import { useAppSelector } from "@/store/hooks";
 import { useStudioWorkspace } from "@/store/useStudioWorkspace";
 
 type ScopeTab = "long" | "short" | "all";
 
-const COMMON_TIMEZONES = [
-  { value: "", label: "Browser Local Timezone" },
-  { value: "Asia/Kolkata", label: "Asia/Kolkata (IST)" },
-  { value: "America/New_York", label: "America/New_York (ET)" },
-  { value: "America/Los_Angeles", label: "America/Los_Angeles (PT)" },
-  { value: "Europe/London", label: "Europe/London (UK)" },
-  { value: "UTC", label: "UTC" },
-];
-
 export default function BestUploadTimePage() {
-  const _router = useRouter();
-  const dispatch = useAppDispatch();
   const {
     user,
     channel,
     snapshot,
+    instagramOverview,
     aiStatus,
     loading,
     error: workspaceError,
   } = useStudioWorkspace();
   const selectedTz = useAppSelector((s) => s.ui.preferredTimeZone);
 
-  const [scopeTab, setScopeTab] = useState<ScopeTab>("long");
+  const [platform, setPlatform] = useState<CreatorPlatform>("youtube");
+  const [scopeTab, setScopeTab] = useState<ScopeTab>("short");
   const error = workspaceError;
 
-  useEffect(() => {
-    void _router;
-  }, [_router]);
+  const igSnapshot = useMemo(
+    () =>
+      instagramOverview?.connected
+        ? buildInstagramChannelSnapshot(instagramOverview)
+        : null,
+    [instagramOverview]
+  );
+  const igHandle = cleanInstagramHandle(instagramOverview?.username);
 
-  const handleTzChange = (tz: string) => {
-    dispatch(setPreferredTimeZone(tz));
-    try {
-      window.localStorage.setItem("studiopulse_timezone", tz);
-    } catch {
-      // ignore
-    }
-  };
-
-  const videos = useMemo(() => snapshot?.videos ?? [], [snapshot]);
+  const activeVideos = useMemo(
+    () => (platform === "instagram" ? igSnapshot?.videos ?? [] : snapshot?.videos ?? []),
+    [platform, igSnapshot, snapshot]
+  );
   const [graphRange, setGraphRange] = useState<GraphDateRange>("all");
   const schedule = useMemo(
-    () => analyzeUploadSchedule(videos, { timeZone: selectedTz || undefined }),
-    [videos, selectedTz]
+    () => analyzeUploadSchedule(activeVideos, { timeZone: selectedTz || undefined }),
+    [activeVideos, selectedTz]
   );
 
   const graphVideos = useMemo(
-    () => filterVideosByDateRange(videos, graphRange),
-    [videos, graphRange]
+    () => filterVideosByDateRange(activeVideos, graphRange),
+    [activeVideos, graphRange]
   );
   const graphSchedule = useMemo(
     () =>
@@ -111,143 +102,102 @@ export default function BestUploadTimePage() {
     [activeReport]
   );
 
+  const meta = getPlatformUiMeta(platform);
+
   const copySummaryText = useMemo(() => {
     return [
-      `StudioPulse Best Upload Schedule (${schedule.timeZone})`,
-      `- Next Long-Form Upload: ${schedule.longForm.nextUploadDisplay} (${schedule.longForm.bestDayName} • ${schedule.longForm.bestWindowLabel})`,
-      `  Upload Unlisted by: ${schedule.longForm.publishLeadHourFormatted} for HD/4K processing`,
-      `- Next YouTube Short: ${schedule.shorts.nextUploadDisplay} (${schedule.shorts.bestDayName} • ${schedule.shorts.bestWindowLabel})`,
-      `  Upload Unlisted by: ${schedule.shorts.publishLeadHourFormatted}`,
+      `StudioPulse ${meta.platformName} Posting Schedule (${schedule.timeZone})`,
+      `- Next ${meta.longSingular}: ${schedule.longForm.nextUploadDisplay} (${schedule.longForm.bestDayName} • ${schedule.longForm.bestWindowLabel})`,
+      `- Next ${meta.shortSingular}: ${schedule.shorts.nextUploadDisplay} (${schedule.shorts.bestDayName} • ${schedule.shorts.bestWindowLabel})`,
     ].join("\n");
-  }, [schedule]);
+  }, [meta, schedule]);
 
   if (loading) {
     return <StudioLoadingState />;
   }
 
-  return (
-    <StudioShell
-      user={user}
-      aiConfigured={aiStatus?.configured}
-      pageTitle="Best Day & Time to Upload"
-      pageSubtitle={
-        channel
-          ? `${snapshot?.channelTitle || channel.title} • Next Upload Window Advisor (${schedule.timeZone})`
-          : "Upload Timing Optimizer"
-      }
-      headerActions={
-        <>
-          <div className="inline-flex items-center gap-1.5 rounded-xl border border-studio-border bg-studio-bg px-2.5 py-1 text-xs">
-            <Globe className="h-3.5 w-3.5 text-studio-pulse shrink-0" />
-            <select
-              aria-label="Schedule timezone"
-              value={selectedTz}
-              onChange={(e) => handleTzChange(e.target.value)}
-              className="bg-transparent text-xs text-studio-ink focus:outline-none"
-            >
-              {COMMON_TIMEZONES.map((tz) => (
-                <option key={tz.label} value={tz.value}>
-                  {tz.label}
-                </option>
-              ))}
-            </select>
+  const renderAdvisorPanel = (targetPlatform: CreatorPlatform) => {
+    const isIg = targetPlatform === "instagram";
+    if (!isIg && !channel) {
+      return (
+        <PlatformConnectPrompt
+          platform="youtube"
+          featureName="best upload day & hour recommendations based on your channel viewers"
+        />
+      );
+    }
+    if (isIg && (!instagramOverview?.connected || !igSnapshot)) {
+      return (
+        <PlatformConnectPrompt
+          platform="instagram"
+          featureName="best day & time slots to post Instagram Reels for peak reach"
+        />
+      );
+    }
+
+    return (
+      <>
+        {error && (
+          <div className="rounded-xl border border-studio-rose/40 bg-studio-rose/10 px-4 py-3 text-xs text-studio-rose">
+            {error}
           </div>
-        </>
-      }
-    >
-      <main className="mx-auto w-full max-w-[1440px] px-3 sm:px-6 py-4 sm:py-6 space-y-6">
-        {!channel ? (
-          <div className="rounded-2xl border border-dashed border-studio-border bg-studio-surface p-10 text-center space-y-3">
-            <Tv className="h-8 w-8 text-studio-accent mx-auto" />
-            <h2 className="text-base font-bold text-studio-ink">Connect Your Channel First</h2>
-            <p className="text-xs text-studio-muted">
-              Connect your YouTube channel on Studio Home so we can analyze your past upload timestamps and recommend the highest-view day &amp; time for your next video.
-            </p>
-            <Link
-              href="/dashboard"
-              className="inline-flex items-center gap-1.5 rounded-xl bg-studio-accent px-4 py-2 text-xs font-semibold text-studio-accent-ink"
-            >
-              Go to Studio Home
-            </Link>
+        )}
+
+        <div className="grid gap-5 md:grid-cols-2">
+          <RecommendedSlotCard
+            title={`Next ${meta.shortSingular}`}
+            badgeLabel={isIg ? "REEL (<90s)" : "SHORT (<60s)"}
+            accent="rose"
+            rec={schedule.shorts}
+            onSelectScope={() => setScopeTab("short")}
+            isSelected={scopeTab === "short"}
+          />
+          <RecommendedSlotCard
+            title={`Next ${meta.longSingular}`}
+            badgeLabel={isIg ? "FEED / CAROUSEL" : "LONG VIDEO"}
+            accent="accent"
+            rec={schedule.longForm}
+            onSelectScope={() => setScopeTab("long")}
+            isSelected={scopeTab === "long"}
+          />
+        </div>
+
+        <div className="rounded-2xl border border-studio-border bg-studio-surface p-4 flex flex-wrap items-center justify-between gap-3">
+          <SegmentedTabs
+            label="Format schedule filter"
+            value={scopeTab}
+            onChange={setScopeTab}
+            fullWidthOnMobile
+            items={[
+              {
+                id: "short",
+                label: `${meta.shortFormatLabel} (${schedule.shorts.sampleSize})`,
+                tone: isIg ? "fuchsia" : "amber",
+              },
+              {
+                id: "long",
+                label: `${meta.longFormatLabel} (${schedule.longForm.sampleSize})`,
+                tone: "accent",
+              },
+              {
+                id: "all",
+                label: `All Posts (${schedule.overall.sampleSize})`,
+                tone: "pulse",
+              },
+            ]}
+          />
+
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="font-mono text-[11px] text-studio-muted">
+              Timezone: {schedule.timeZone}
+            </span>
+            <CopyButton text={copySummaryText} label="Copy Upload Plan" />
           </div>
-        ) : (
-          <>
-            {error && (
-              <div className="rounded-xl border border-studio-rose/40 bg-studio-rose/10 px-4 py-3 text-xs text-studio-rose">
-                {error}
-              </div>
-            )}
+        </div>
 
-            {/* Next Recommended Upload Slots: Long Video vs YouTube Short */}
-            <div className="grid gap-5 md:grid-cols-2">
-              <RecommendedSlotCard
-                title="Next Long-Form Video Upload"
-                badgeLabel="LONG VIDEO"
-                accent="accent"
-                rec={schedule.longForm}
-                onSelectScope={() => setScopeTab("long")}
-                isSelected={scopeTab === "long"}
-              />
-              <RecommendedSlotCard
-                title="Next YouTube Short Upload"
-                badgeLabel="SHORT (<60s)"
-                accent="rose"
-                rec={schedule.shorts}
-                onSelectScope={() => setScopeTab("short")}
-                isSelected={scopeTab === "short"}
-              />
-            </div>
-
-            {/* Scope Selector + Copyable Plan Bar */}
-            <div className="rounded-2xl border border-studio-border bg-studio-surface p-4 flex flex-wrap items-center justify-between gap-3">
-              <div className="flex flex-wrap sm:inline-flex w-full sm:w-auto rounded-xl border border-studio-border bg-studio-bg p-1 gap-1">
-                <button
-                  type="button"
-                  onClick={() => setScopeTab("long")}
-                  className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
-                    scopeTab === "long"
-                      ? "bg-studio-accent text-studio-accent-ink"
-                      : "text-studio-muted hover:text-studio-ink"
-                  }`}
-                >
-                  Long Videos ({schedule.longForm.sampleSize})
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setScopeTab("short")}
-                  className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
-                    scopeTab === "short"
-                      ? "bg-studio-rose text-studio-accent-ink"
-                      : "text-studio-muted hover:text-studio-ink"
-                  }`}
-                >
-                  Short Videos ({schedule.shorts.sampleSize})
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setScopeTab("all")}
-                  className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
-                    scopeTab === "all"
-                      ? "bg-studio-pulse text-studio-accent-ink"
-                      : "text-studio-muted hover:text-studio-ink"
-                  }`}
-                >
-                  Combined Catalog ({schedule.overall.sampleSize})
-                </button>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="font-mono text-[11px] text-studio-muted">
-                  Timezone: {schedule.timeZone}
-                </span>
-                <CopyButton text={copySummaryText} label="Copy Upload Plan" />
-              </div>
-            </div>
-
-            {/* Rationale Banner */}
-            <div className="rounded-2xl border border-studio-amber/35 bg-studio-surface p-4 flex items-start gap-3">
-              <Sparkles className="h-4 w-4 text-studio-amber shrink-0 mt-0.5" />
-              <div className="space-y-1 text-xs">
+        <div className="rounded-2xl border border-studio-amber/35 bg-studio-surface p-4 flex items-start gap-3">
+          <Sparkles className="h-4 w-4 text-studio-amber shrink-0 mt-0.5" />
+          <div className="space-y-1 text-xs">
                 <p className="font-semibold text-studio-ink">
                   Why{" "}
                   <span className="text-studio-amber">
@@ -509,7 +459,36 @@ export default function BestUploadTimePage() {
               </div>
             </section>
           </>
-        )}
+        );
+  };
+
+  return (
+    <StudioShell
+      user={user}
+      aiConfigured={aiStatus?.configured}
+      pageTitle="Best Day & Time to Post"
+      pageSubtitle={
+        platform === "instagram"
+          ? igHandle
+            ? `Instagram @${igHandle} • Best Reels Schedule (${schedule.timeZone})`
+            : `Instagram Posting Timing (${schedule.timeZone})`
+          : channel
+          ? `${snapshot?.channelTitle || channel.title} • Next Upload Window (${schedule.timeZone})`
+          : "Posting Timing Optimizer"
+      }
+      headerActions={<TimezoneSelect />}
+    >
+      <main className="mx-auto w-full max-w-[1440px] px-3 sm:px-6 py-4 sm:py-6 space-y-5 sm:space-y-6">
+        <PlatformTabs
+          platform={platform}
+          onChange={setPlatform}
+          youtubeBadge={channel ? `${snapshot?.videoCount ?? 0} videos` : null}
+          instagramBadge={
+            instagramOverview?.connected ? (igHandle ? `@${igHandle}` : "Connected") : null
+          }
+          youtubePanel={renderAdvisorPanel("youtube")}
+          instagramPanel={renderAdvisorPanel("instagram")}
+        />
       </main>
     </StudioShell>
   );

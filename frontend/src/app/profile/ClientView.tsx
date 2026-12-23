@@ -20,9 +20,9 @@ import {
   Tv,
   Users,
 } from "lucide-react";
+import { PlatformTabs } from "@/components/PlatformTabs";
 import { StudioShell } from "@/components/StudioShell";
 import { StudioLoadingState } from "@/components/LoadingState";
-import { api } from "@/lib/api";
 import {
   computeCreatorRankSummary,
   type MilestoneStamp,
@@ -34,6 +34,7 @@ import {
   getShareableMilestones,
 } from "@/lib/milestoneCelebrations";
 import { formatLiveCount, formatSubscriberDisplay } from "@/lib/liveStats";
+import type { CreatorPlatform } from "@/lib/platformConfig";
 import { useStudioWorkspace } from "@/store/useStudioWorkspace";
 import type { InstagramOverviewResponse } from "@/types/api";
 
@@ -148,27 +149,18 @@ export default function ProfilePage() {
     user,
     channel,
     snapshot,
+    instagramOverview,
     aiStatus,
     loading,
     error: workspaceError,
   } = useStudioWorkspace();
 
+  const [stampPlatform, setStampPlatform] = useState<CreatorPlatform>("youtube");
   const [selectedMilestoneId, setSelectedMilestoneId] = useState("");
   const [celebrationPost, setCelebrationPost] = useState("");
   const [copyStatus, setCopyStatus] = useState<string | null>(null);
   const [copyError, setCopyError] = useState<string | null>(null);
-  const [instagramOverview, setInstagramOverview] = useState<InstagramOverviewResponse | null>(null);
   const error = workspaceError;
-
-  useEffect(() => {
-    if (!user) return;
-    void api
-      .getInstagramOverview()
-      .then((res) => setInstagramOverview(res))
-      .catch(() => {
-        // optional Instagram integration should never block YouTube profile
-      });
-  }, [user]);
 
   const effectiveInstagramOverview: InstagramOverviewResponse = useMemo(
     () =>
@@ -566,8 +558,37 @@ export default function ProfilePage() {
           )}
         </section>
 
-        {/* Stamp Vault Categories */}
-        {(["subscribers", "views", "likes", "video_likes", "short_likes", "uploads", "ig_followers", "ig_reels", "ig_likes", "ig_plays"] as StampCategory[]).map((category) => {
+        {/* Stamp Vault Categories (YouTube / Instagram Platform Switcher) */}
+        <PlatformTabs
+          platform={stampPlatform}
+          onChange={setStampPlatform}
+          youtubeBadge={`${
+            (["subscribers", "views", "likes", "video_likes", "short_likes", "uploads"] as StampCategory[]).reduce(
+              (acc, c) => acc + groupedStamps[c].filter((s) => s.unlocked).length,
+              0
+            )
+          } unlocked`}
+          instagramBadge={
+            effectiveInstagramOverview.connected
+              ? `${
+                  (["ig_followers", "ig_reels", "ig_likes", "ig_plays"] as StampCategory[]).reduce(
+                    (acc, c) => acc + groupedStamps[c].filter((s) => s.unlocked).length,
+                    0
+                  )
+                } unlocked`
+              : null
+          }
+          youtubePanel={renderStampCategories(["subscribers", "views", "likes", "video_likes", "short_likes", "uploads"])}
+          instagramPanel={renderStampCategories(["ig_followers", "ig_reels", "ig_likes", "ig_plays"])}
+        />
+      </main>
+    </StudioShell>
+  );
+
+  function renderStampCategories(categories: StampCategory[]) {
+    return (
+      <div className="space-y-5">
+        {categories.map((category) => {
           const meta = CATEGORY_META[category];
           const Icon = meta.icon;
           const items = groupedStamps[category];
@@ -621,7 +642,6 @@ export default function ProfilePage() {
                         )}
                       </div>
 
-                      {/* Visual Stamp Seal */}
                       <div className="flex items-center justify-center py-1">
                         <div
                           className={`inline-flex flex-col items-center justify-center rounded-xl border-2 border-dashed px-3 py-2 text-center ${
@@ -658,7 +678,7 @@ export default function ProfilePage() {
             </section>
           );
         })}
-      </main>
-    </StudioShell>
-  );
+      </div>
+    );
+  }
 }
