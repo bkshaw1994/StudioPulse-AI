@@ -554,6 +554,215 @@ class InstagramPublishServiceTest {
         assertThat(fallbackOverview.recentMedia()).hasSize(1);
     }
 
+    @Test
+    void resolveRealUsernameAndUpgradePlaceholderAcrossStatusOverviewAndManualConnect() {
+        var syncMock = Mockito.mock(SupabaseSyncService.class);
+
+        // 1. Manual IG Business User ID connect falls back to /media?fields=id,username when profile call returns 400
+        InstagramPublishService mediaHandleSvc = new InstagramPublishService(
+            userRepository,
+            encryptionService,
+            appProperties,
+            objectMapper,
+            (StringRedisTemplate) null,
+            req -> {
+                String u = req.uri().toString();
+                if (u.contains("/IG_MAN_MEDIA/media?fields=")) {
+                    return new TransportResponse(200, "{\"data\":[{\"id\":\"MED_99\",\"username\":\"@bk_real_reels\"}]}");
+                }
+                return new TransportResponse(400, "{\"error\":{\"message\":\"Unsupported get request\"}}");
+            },
+            ms -> {}
+        );
+        org.springframework.test.util.ReflectionTestUtils.setField(mediaHandleSvc, "supabaseSyncService", syncMock);
+        InstagramConnectionStatusResponse connected = mediaHandleSvc.connectWithToken(
+            user.getId(),
+            new ConnectInstagramTokenRequest("EAAB_MEDIA_TOK", "IG_MAN_MEDIA", null)
+        );
+        assertThat(connected.connectedUsername()).isEqualTo("bk_real_reels");
+        assertThat(user.getInstagramAccountUsername()).isEqualTo("bk_real_reels");
+        Mockito.verify(syncMock, Mockito.atLeastOnce()).syncUser(user);
+
+        // 2. Placeholder "instagram_creator" in DB is automatically upgraded during getStatus()
+        user.setInstagramAccountUsername("instagram_creator");
+        var placeholderPayload = encryptionService.encrypt(
+            "{\"accessToken\":\"EAAB_UPGRADE_TOK\",\"expiresAt\":\"2099-01-01T00:00:00Z\",\"igUserId\":\"IG_UPGRADE_1\",\"username\":\"instagram_creator\"}"
+        );
+        user.setEncryptedInstagramOauth(placeholderPayload.cipherText());
+        user.setInstagramOauthIv(placeholderPayload.iv());
+
+        InstagramPublishService statusUpgradeSvc = new InstagramPublishService(
+            userRepository,
+            encryptionService,
+            appProperties,
+            objectMapper,
+            (StringRedisTemplate) null,
+            req -> {
+                String u = req.uri().toString();
+                if (u.contains("graph.instagram.com/v22.0/me?fields=")) {
+                    return new TransportResponse(200, "{\"id\":\"IG_UPGRADE_1\",\"username\":\"upgraded_creator\"}");
+                }
+                return new TransportResponse(404, "{}");
+            },
+            ms -> {}
+        );
+        org.springframework.test.util.ReflectionTestUtils.setField(statusUpgradeSvc, "supabaseSyncService", syncMock);
+        InstagramConnectionStatusResponse upgradedStatus = statusUpgradeSvc.getStatus(user.getId());
+        assertThat(upgradedStatus.connectedUsername()).isEqualTo("upgraded_creator");
+        assertThat(user.getInstagramAccountUsername()).isEqualTo("upgraded_creator");
+
+        // 3. Placeholder "instagram_creator" is upgraded from /media username during getOverview() when profile lookup returns 404
+        user.setInstagramAccountUsername("instagram_creator");
+        user.setEncryptedInstagramOauth(placeholderPayload.cipherText());
+        user.setInstagramOauthIv(placeholderPayload.iv());
+        InstagramPublishService overviewUpgradeSvc = new InstagramPublishService(
+            userRepository,
+            encryptionService,
+            appProperties,
+            objectMapper,
+            (StringRedisTemplate) null,
+            req -> {
+                String u = req.uri().toString();
+                if (u.contains("/IG_UPGRADE_1/media?fields=")) {
+                    return new TransportResponse(200, "{\"data\":[{\"id\":\"M_OVR_1\",\"username\":\"overview_real_handle\",\"media_type\":\"VIDEO\",\"media_product_type\":\"REELS\",\"like_count\":25,\"comments_count\":3}]}");
+                }
+                return new TransportResponse(404, "{}");
+            },
+            ms -> {}
+        );
+        org.springframework.test.util.ReflectionTestUtils.setField(overviewUpgradeSvc, "supabaseSyncService", syncMock);
+        var upgradedOverview = overviewUpgradeSvc.getOverview(user.getId());
+        assertThat(upgradedOverview.username()).isEqualTo("overview_real_handle");
+        assertThat(user.getInstagramAccountUsername()).isEqualTo("overview_real_handle");
+
+        // 4. Exercise graph.instagram.com/{igUserId}, graph.instagram.com/me/media, /me/accounts, /me/businesses & debug_token fallbacks
+        var fbDirectIgSvc = new InstagramPublishService(
+            userRepository,
+            encryptionService,
+            appProperties,
+            objectMapper,
+            (StringRedisTemplate) null,
+            req -> {
+                String u = req.uri().toString();
+                if (u.contains("graph.instagram.com/v22.0/IG_FB_1?fields=user_id,id,username")) {
+                    return new TransportResponse(200, "{\"id\":\"IG_FB_1\",\"username\":\"direct_ig_handle\"}");
+                }
+                return new TransportResponse(404, "{}");
+            },
+            ms -> {}
+        );
+        assertThat(fbDirectIgSvc.connectWithToken(user.getId(), new ConnectInstagramTokenRequest("TOK_A", "IG_FB_1", null)).connectedUsername())
+            .isEqualTo("direct_ig_handle");
+
+        var igMeMediaSvc = new InstagramPublishService(
+            userRepository,
+            encryptionService,
+            appProperties,
+            objectMapper,
+            (StringRedisTemplate) null,
+            req -> {
+                String u = req.uri().toString();
+                if (u.contains("graph.instagram.com/v22.0/me/media?fields=")) {
+                    return new TransportResponse(200, "{\"data\":[{\"id\":\"MED_IG_ME\",\"username\":\"me_media_handle\"}]}");
+                }
+                return new TransportResponse(404, "{}");
+            },
+            ms -> {}
+        );
+        assertThat(igMeMediaSvc.connectWithToken(user.getId(), new ConnectInstagramTokenRequest("TOK_B", "IG_ME_MED", null)).connectedUsername())
+            .isEqualTo("me_media_handle");
+
+        var accountsHandleSvc = new InstagramPublishService(
+            userRepository,
+            encryptionService,
+            appProperties,
+            objectMapper,
+            (StringRedisTemplate) null,
+            req -> {
+                String u = req.uri().toString();
+                if (u.contains("/me/accounts?fields=")) {
+                    return new TransportResponse(200, "{\"data\":[{\"id\":\"PG_9\",\"instagram_business_account\":{\"id\":\"IG_ACC_9\",\"username\":\"page_linked_handle\"}}]}");
+                }
+                return new TransportResponse(404, "{}");
+            },
+            ms -> {}
+        );
+        assertThat(accountsHandleSvc.connectWithToken(user.getId(), new ConnectInstagramTokenRequest("TOK_C", "IG_ACC_9", null)).connectedUsername())
+            .isEqualTo("page_linked_handle");
+
+        var bizHandleSvc = new InstagramPublishService(
+            userRepository,
+            encryptionService,
+            appProperties,
+            objectMapper,
+            (StringRedisTemplate) null,
+            req -> {
+                String u = req.uri().toString();
+                if (u.contains("/me/businesses?fields=")) {
+                    return new TransportResponse(200, "{\"data\":[{\"id\":\"BIZ_9\",\"owned_instagram_accounts\":{\"data\":[{\"id\":\"IG_BIZ_9\",\"username\":\"biz_owned_handle\"}]}}]}");
+                }
+                return new TransportResponse(404, "{}");
+            },
+            ms -> {}
+        );
+        assertThat(bizHandleSvc.connectWithToken(user.getId(), new ConnectInstagramTokenRequest("TOK_D", "IG_BIZ_9", null)).connectedUsername())
+            .isEqualTo("biz_owned_handle");
+
+        // 5. Minimal profile fallback in fetchInstagramProfileNode + debug_token fallback in getStatus()
+        user.setInstagramAccountUsername("instagram_creator");
+        var debugPayload = encryptionService.encrypt(
+            "{\"appId\":\"111\",\"appSecret\":\"sec\",\"accessToken\":\"TOK_DBG\",\"expiresAt\":\"2099-01-01T00:00:00Z\",\"igUserId\":\"IG_DBG_9\",\"username\":\"instagram_creator\"}"
+        );
+        user.setEncryptedInstagramOauth(debugPayload.cipherText());
+        user.setInstagramOauthIv(debugPayload.iv());
+        var debugCalled = new java.util.concurrent.atomic.AtomicBoolean(false);
+        var dbgSvc = new InstagramPublishService(
+            userRepository,
+            encryptionService,
+            appProperties,
+            objectMapper,
+            (StringRedisTemplate) null,
+            req -> {
+                String u = req.uri().toString();
+                if (u.contains("/debug_token?")) {
+                    debugCalled.set(true);
+                    return new TransportResponse(200, "{\"data\":{\"granular_scopes\":[{\"permission\":\"instagram_content_publish\",\"target_ids\":[\"IG_DBG_9\"]}]}}");
+                }
+                if (debugCalled.get() && u.contains("/IG_DBG_9?fields=id,username") && !u.contains("followers_count")) {
+                    return new TransportResponse(200, "{\"id\":\"IG_DBG_9\",\"username\":\"debug_scope_handle\"}");
+                }
+                return new TransportResponse(404, "{}");
+            },
+            ms -> {}
+        );
+        assertThat(dbgSvc.getStatus(user.getId()).connectedUsername()).isEqualTo("debug_scope_handle");
+        // Calling getStatus() again with real username stored hits fast path cleanly
+        assertThat(dbgSvc.getStatus(user.getId()).connectedUsername()).isEqualTo("debug_scope_handle");
+
+        // 6. getOverview() hits minimal FB profile fallback when followers_count fails
+        var minimalProfileOverviewSvc = new InstagramPublishService(
+            userRepository,
+            encryptionService,
+            appProperties,
+            objectMapper,
+            (StringRedisTemplate) null,
+            req -> {
+                String u = req.uri().toString();
+                if (u.contains("followers_count")) {
+                    return new TransportResponse(400, "{}");
+                }
+                if (u.contains("/IG_DBG_9?fields=id%2Cusername%2Cname")) {
+                    return new TransportResponse(200, "{\"id\":\"IG_DBG_9\",\"username\":\"minimal_fb_handle\",\"name\":\"Minimal Name\"}");
+                }
+                return new TransportResponse(404, "{}");
+            },
+            ms -> {}
+        );
+        var minOverview = minimalProfileOverviewSvc.getOverview(user.getId());
+        assertThat(minOverview.username()).isEqualTo("minimal_fb_handle");
+        assertThat(minOverview.profileName()).isEqualTo("Minimal Name");
+    }
+
     private static String extractQueryParam(String url, String key) {
         String query = url.substring(url.indexOf('?') + 1);
         for (String pair : query.split("&")) {

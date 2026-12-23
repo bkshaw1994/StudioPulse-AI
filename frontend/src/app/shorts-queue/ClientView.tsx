@@ -755,10 +755,20 @@ export default function ShortsQueuePage() {
             <section className="rounded-2xl border border-studio-border bg-studio-surface p-5 space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
-                  <h2 className="text-base font-bold text-studio-ink inline-flex items-center gap-2">
-                    <Scissors className="h-4 w-4 text-studio-rose" />
-                    Ready-to-Post Future Shorts ({filteredQueue.length})
-                  </h2>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h2 className="text-base font-bold text-studio-ink inline-flex items-center gap-2">
+                      <Scissors className="h-4 w-4 text-studio-rose" />
+                      Ready-to-Post Future Shorts ({filteredQueue.length})
+                    </h2>
+                    {instagramStatus?.connected &&
+                      instagramStatus.connectedUsername &&
+                      instagramStatus.connectedUsername !== "instagram_creator" && (
+                        <span className="inline-flex items-center gap-1 rounded-full border border-fuchsia-500/40 bg-fuchsia-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-fuchsia-200">
+                          <Instagram className="h-3 w-3" />
+                          @{instagramStatus.connectedUsername.replace(/^@/, "")}
+                        </span>
+                      )}
+                  </div>
                   <p className="text-xs text-studio-muted">
                     Crisp 15–45s vertical cuts built from your long videos with 3-second hooks, 9:16 crop cues, and #shorts captions.
                   </p>
@@ -1657,6 +1667,19 @@ export default function ShortsQueuePage() {
                         )}
                       </div>
                     )}
+                    {instagramStatus?.connected &&
+                      instagramStatus.connectedUsername &&
+                      instagramStatus.connectedUsername !== "instagram_creator" && (
+                        <div className="flex items-center gap-1.5 rounded-lg border border-fuchsia-500/35 bg-fuchsia-500/10 px-3 py-1.5 text-[11px] text-fuchsia-200">
+                          <Instagram className="h-3.5 w-3.5 shrink-0 text-fuchsia-400" />
+                          <span>
+                            Instagram Reels target:{" "}
+                            <strong className="font-mono">
+                              @{instagramStatus.connectedUsername.replace(/^@/, "")}
+                            </strong>
+                          </span>
+                        </div>
+                      )}
                     {instagramStatus && !instagramStatus.connected && (
                       <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-fuchsia-500/35 bg-fuchsia-500/10 px-3 py-2 text-[11px] text-fuchsia-200">
                         <span>

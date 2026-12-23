@@ -544,7 +544,10 @@ export default function ProfilePage() {
                       className="inline-flex items-center gap-1.5 rounded-xl border border-fuchsia-500/40 bg-fuchsia-500/15 px-3.5 py-2 text-xs font-semibold text-fuchsia-200 hover:bg-fuchsia-500/25"
                     >
                       <Instagram className="h-3.5 w-3.5" />
-                      Open Instagram Profile
+                      {effectiveInstagramOverview.username &&
+                      effectiveInstagramOverview.username !== "instagram_creator"
+                        ? `Open @${effectiveInstagramOverview.username.replace(/^@/, "")}`
+                        : "Open Instagram Profile"}
                       <ExternalLink className="h-3 w-3" />
                     </a>
                   )}

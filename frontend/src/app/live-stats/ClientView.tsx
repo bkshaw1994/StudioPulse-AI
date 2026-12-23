@@ -363,7 +363,9 @@ export default function LiveStatsPage() {
                     </h2>
                     <p className="text-xs text-studio-muted">
                       {instagramOverview?.connected
-                        ? `Connected account: @${instagramOverview.username || "instagram"}`
+                        ? instagramOverview.username && instagramOverview.username !== "instagram_creator"
+                          ? `Connected account: @${instagramOverview.username.replace(/^@/, "")}`
+                          : "Connected Instagram account"
                         : "Connect Instagram in Direct Publish to pull live follower, like, and play counts."}
                     </p>
                   </div>

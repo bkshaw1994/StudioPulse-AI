@@ -56,7 +56,9 @@ public class InstagramPublishService {
     private static final String META_DIALOG_ENDPOINT = "https://www.facebook.com/v22.0/dialog/oauth";
     private static final String META_GRAPH_BASE = "https://graph.facebook.com/v22.0";
     private static final String META_RUPLOAD_BASE = "https://rupload.facebook.com/ig-api-upload/v22.0";
-    private static final String IG_GRAPH_ME_ENDPOINT = "https://graph.instagram.com/v22.0/me";
+    private static final String IG_GRAPH_BASE = "https://graph.instagram.com/v22.0";
+    private static final String IG_GRAPH_ME_ENDPOINT = IG_GRAPH_BASE + "/me";
+    private static final String PLACEHOLDER_USERNAME = "instagram_creator";
     private static final String OAUTH_STATE_PREFIX = "studiopulse:ig:oauth:state:";
     private static final Duration STATE_TTL = Duration.ofMinutes(10);
     private static final int MAX_STATUS_POLLS = 24;
@@ -142,7 +144,7 @@ public class InstagramPublishService {
         this.sleepStrategy = sleepStrategy;
     }
 
-    @Transactional(readOnly = true)
+    @Transactional
     public InstagramConnectionStatusResponse getStatus(UUID userId) {
         User user = findUser(userId);
         StoredInstagramOauth stored = decryptOauth(user);
@@ -156,9 +158,23 @@ public class InstagramPublishService {
         String effectiveConfigId = stored != null && hasText(stored.configId())
             ? stored.configId()
             : resolveDefaultConfigId();
-        String username = hasText(user.getInstagramAccountUsername())
-            ? user.getInstagramAccountUsername()
-            : (stored != null ? stored.username() : null);
+        String username = firstRealUsername(user.getInstagramAccountUsername(), stored != null ? stored.username() : null);
+        if (connected && !isRealUsername(username) && isTokenActive(stored)) {
+            String resolved = resolveRealInstagramUsername(
+                stored.accessToken(),
+                stored.igUserId(),
+                tryResolveAppCredentials(stored)
+            );
+            if (isRealUsername(resolved)) {
+                username = cleanUsername(resolved);
+                persistResolvedUsername(user, stored, username);
+            }
+        }
+        if (!hasText(username)) {
+            username = hasText(user.getInstagramAccountUsername())
+                ? cleanUsername(user.getInstagramAccountUsername())
+                : (stored != null && hasText(stored.username()) ? cleanUsername(stored.username()) : null);
+        }
 
         return new InstagramConnectionStatusResponse(
             connected,
@@ -172,7 +188,7 @@ public class InstagramPublishService {
         );
     }
 
-    @Transactional(readOnly = true)
+    @Transactional
     public InstagramOverviewResponse getOverview(UUID userId) {
         User user = findUser(userId);
         StoredInstagramOauth stored = decryptOauth(user);
@@ -200,8 +216,8 @@ public class InstagramPublishService {
         String token = stored.accessToken();
         String igUserId = stored.igUserId();
         String fallbackUsername = hasText(user.getInstagramAccountUsername())
-            ? user.getInstagramAccountUsername()
-            : stored.username();
+            ? cleanUsername(user.getInstagramAccountUsername())
+            : (hasText(stored.username()) ? cleanUsername(stored.username()) : null);
 
         if (stored.expiresAt() != null && stored.expiresAt().isBefore(Instant.now())) {
             return new InstagramOverviewResponse(
@@ -232,8 +248,10 @@ public class InstagramPublishService {
 
         JsonNode profileJson = fetchInstagramProfileNode(igUserId, token);
         if (profileJson != null) {
-            String fetchedUsername = profileJson.path("username").asText("");
-            if (hasText(fetchedUsername)) username = fetchedUsername;
+            String fetchedUsername = cleanUsername(profileJson.path("username").asText(""));
+            if (isRealUsername(fetchedUsername)) {
+                username = fetchedUsername;
+            }
             String fetchedName = profileJson.path("name").asText("");
             if (hasText(fetchedName)) profileName = fetchedName;
             String fetchedPic = profileJson.path("profile_picture_url").asText("");
@@ -252,15 +270,15 @@ public class InstagramPublishService {
 
         TransportResponse mediaRes = executeGetSafely(
             META_GRAPH_BASE + "/" + urlEncode(igUserId) + "/media?fields="
-                + urlEncode("id,caption,media_type,media_product_type,permalink,thumbnail_url,timestamp,like_count,comments_count")
+                + urlEncode("id,caption,media_type,media_product_type,permalink,thumbnail_url,timestamp,like_count,comments_count,username")
                 + "&limit=20",
             token,
             12
         );
         if (!is2xx(mediaRes)) {
             mediaRes = executeGetSafely(
-                "https://graph.instagram.com/v22.0/me/media?fields="
-                    + urlEncode("id,caption,media_type,media_product_type,permalink,thumbnail_url,timestamp,like_count,comments_count")
+                IG_GRAPH_BASE + "/me/media?fields="
+                    + urlEncode("id,caption,media_type,media_product_type,permalink,thumbnail_url,timestamp,like_count,comments_count,username")
                     + "&limit=20",
                 token,
                 12
@@ -273,6 +291,12 @@ public class InstagramPublishService {
                 for (JsonNode item : items) {
                     String mediaId = item.path("id").asText("");
                     if (!hasText(mediaId)) continue;
+                    if (!isRealUsername(username)) {
+                        String itemUsername = cleanUsername(item.path("username").asText(""));
+                        if (isRealUsername(itemUsername)) {
+                            username = itemUsername;
+                        }
+                    }
                     Long likes = readOptionalLong(item, "like_count");
                     Long comments = readOptionalLong(item, "comments_count");
                     String mediaType = item.path("media_type").asText("");
@@ -302,6 +326,16 @@ public class InstagramPublishService {
             }
         } else if (mediaRes != null) {
             notes.add("Recent Reels list unavailable (" + extractMetaError(mediaRes.body()) + ").");
+        }
+
+        if (!isRealUsername(username)) {
+            String resolved = resolveRealInstagramUsername(token, igUserId, tryResolveAppCredentials(stored));
+            if (isRealUsername(resolved)) {
+                username = cleanUsername(resolved);
+            }
+        }
+        if (isRealUsername(username)) {
+            persistResolvedUsername(user, stored, username);
         }
 
         if (mediaCount == null && !recentMedia.isEmpty()) {
@@ -339,15 +373,46 @@ public class InstagramPublishService {
             token,
             10
         );
-        if (is2xx(fbRes)) {
-            return parseJsonSafely(fbRes.body());
+        JsonNode fbNode = is2xx(fbRes) ? parseJsonSafely(fbRes.body()) : null;
+        if (fbNode != null && isRealUsername(fbNode.path("username").asText(""))) {
+            return fbNode;
         }
-        TransportResponse igRes = executeGetSafely(
-            IG_GRAPH_ME_ENDPOINT + "?fields=" + urlEncode("user_id,id,username,name,followers_count,follows_count,media_count,profile_picture_url"),
+        String igFields = urlEncode("user_id,id,username,name,followers_count,follows_count,media_count,profile_picture_url");
+        TransportResponse igIdRes = executeGetSafely(
+            IG_GRAPH_BASE + "/" + urlEncode(igUserId) + "?fields=" + igFields,
             token,
             10
         );
-        return is2xx(igRes) ? parseJsonSafely(igRes.body()) : null;
+        JsonNode igIdNode = is2xx(igIdRes) ? parseJsonSafely(igIdRes.body()) : null;
+        if (igIdNode != null && isRealUsername(igIdNode.path("username").asText(""))) {
+            return igIdNode;
+        }
+        TransportResponse igRes = executeGetSafely(
+            IG_GRAPH_ME_ENDPOINT + "?fields=" + igFields,
+            token,
+            10
+        );
+        JsonNode igMeNode = is2xx(igRes) ? parseJsonSafely(igRes.body()) : null;
+        if (igMeNode != null && isRealUsername(igMeNode.path("username").asText(""))) {
+            return igMeNode;
+        }
+        if (fbNode != null) return fbNode;
+        if (igIdNode != null) return igIdNode;
+        if (igMeNode != null) return igMeNode;
+        TransportResponse minimalFbRes = executeGetSafely(
+            META_GRAPH_BASE + "/" + urlEncode(igUserId) + "?fields=" + urlEncode("id,username,name"),
+            token,
+            10
+        );
+        if (is2xx(minimalFbRes)) {
+            return parseJsonSafely(minimalFbRes.body());
+        }
+        TransportResponse minimalIgRes = executeGetSafely(
+            IG_GRAPH_ME_ENDPOINT + "?fields=" + urlEncode("user_id,id,username,name"),
+            token,
+            10
+        );
+        return is2xx(minimalIgRes) ? parseJsonSafely(minimalIgRes.body()) : null;
     }
 
     private Long fetchMediaPlaysCount(String mediaId, String token) {
@@ -871,27 +936,165 @@ public class InstagramPublishService {
         String igUserId,
         String requestedUsername
     ) {
-        if (hasText(requestedUsername)) {
-            return new InstagramAccountIdentity(igUserId, requestedUsername.trim());
+        if (isRealUsername(requestedUsername)) {
+            return new InstagramAccountIdentity(igUserId, cleanUsername(requestedUsername));
         }
-        try {
-            HttpRequest req = HttpRequest.newBuilder()
-                .uri(URI.create(META_GRAPH_BASE + "/" + urlEncode(igUserId) + "?fields=id,username"))
-                .header("Authorization", "Bearer " + accessToken)
-                .timeout(Duration.ofSeconds(10))
-                .GET()
-                .build();
-            TransportResponse res = httpTransport.execute(req);
-            if (res.statusCode() >= 200 && res.statusCode() < 300) {
-                String username = parseJson(res.body(), "Instagram user lookup").path("username").asText("");
-                if (hasText(username)) {
-                    return new InstagramAccountIdentity(igUserId, username);
+        String resolved = resolveRealInstagramUsername(accessToken, igUserId, null);
+        if (isRealUsername(resolved)) {
+            return new InstagramAccountIdentity(igUserId, cleanUsername(resolved));
+        }
+        return new InstagramAccountIdentity(igUserId, PLACEHOLDER_USERNAME);
+    }
+
+    private String resolveRealInstagramUsername(
+        String accessToken,
+        String igUserId,
+        AppCredentialsPair appCreds
+    ) {
+        if (!hasText(accessToken)) {
+            return null;
+        }
+        if (hasText(igUserId)) {
+            TransportResponse directFb = executeGetSafely(
+                META_GRAPH_BASE + "/" + urlEncode(igUserId) + "?fields=id,username",
+                accessToken,
+                10
+            );
+            String u1 = extractUsernameFromNode(is2xx(directFb) ? parseJsonSafely(directFb.body()) : null);
+            if (isRealUsername(u1)) return u1;
+
+            TransportResponse directIg = executeGetSafely(
+                IG_GRAPH_BASE + "/" + urlEncode(igUserId) + "?fields=user_id,id,username",
+                accessToken,
+                10
+            );
+            String u3 = extractUsernameFromNode(is2xx(directIg) ? parseJsonSafely(directIg.body()) : null);
+            if (isRealUsername(u3)) return u3;
+
+            TransportResponse igMedia = executeGetSafely(
+                META_GRAPH_BASE + "/" + urlEncode(igUserId) + "/media?fields=" + urlEncode("id,username") + "&limit=1",
+                accessToken,
+                10
+            );
+            String u4 = extractUsernameFromMediaResponse(igMedia);
+            if (isRealUsername(u4)) return u4;
+        }
+
+        TransportResponse igMe = executeGetSafely(
+            IG_GRAPH_ME_ENDPOINT + "?fields=user_id,id,username",
+            accessToken,
+            10
+        );
+        String u5 = extractUsernameFromNode(is2xx(igMe) ? parseJsonSafely(igMe.body()) : null);
+        if (isRealUsername(u5)) return u5;
+
+        TransportResponse igMeMedia = executeGetSafely(
+            IG_GRAPH_BASE + "/me/media?fields=" + urlEncode("id,username") + "&limit=1",
+            accessToken,
+            10
+        );
+        String u6 = extractUsernameFromMediaResponse(igMeMedia);
+        if (isRealUsername(u6)) return u6;
+
+        TransportResponse pagesRes = executeGetSafely(
+            META_GRAPH_BASE + "/me/accounts?fields="
+                + urlEncode("id,name,instagram_business_account{id,username},connected_instagram_account{id,username}"),
+            accessToken,
+            10
+        );
+        if (is2xx(pagesRes)) {
+            JsonNode pages = parseJsonSafely(pagesRes.body()).path("data");
+            if (pages.isArray()) {
+                for (JsonNode page : pages) {
+                    InstagramAccountIdentity found = extractIgFromPageNode(page);
+                    if (found != null && (!hasText(igUserId) || igUserId.equals(found.igUserId())) && isRealUsername(found.username())) {
+                        return cleanUsername(found.username());
+                    }
                 }
             }
-        } catch (Exception ignored) {
-            // Best-effort handle lookup only
         }
-        return new InstagramAccountIdentity(igUserId, "instagram_creator");
+
+        InstagramAccountIdentity bizIg = resolveFromBusinesses(accessToken);
+        if (bizIg != null && (!hasText(igUserId) || igUserId.equals(bizIg.igUserId())) && isRealUsername(bizIg.username())) {
+            return cleanUsername(bizIg.username());
+        }
+
+        if (appCreds != null) {
+            try {
+                InstagramAccountIdentity scoped = resolveFromDebugToken(accessToken, appCreds);
+                if (scoped != null && isRealUsername(scoped.username())) {
+                    return cleanUsername(scoped.username());
+                }
+            } catch (Exception ignored) {
+                // Best-effort lookup only
+            }
+        }
+        return null;
+    }
+
+    private String extractUsernameFromMediaResponse(TransportResponse mediaRes) {
+        if (!is2xx(mediaRes)) return null;
+        JsonNode items = parseJsonSafely(mediaRes.body()).path("data");
+        if (items.isArray()) {
+            for (JsonNode item : items) {
+                String candidate = extractUsernameFromNode(item);
+                if (isRealUsername(candidate)) {
+                    return candidate;
+                }
+            }
+        }
+        return null;
+    }
+
+    private static String extractUsernameFromNode(JsonNode node) {
+        if (node == null || node.isMissingNode() || node.isNull()) return null;
+        String candidate = cleanUsername(node.path("username").asText(""));
+        return isRealUsername(candidate) ? candidate : null;
+    }
+
+    private void persistResolvedUsername(User user, StoredInstagramOauth stored, String resolvedUsername) {
+        String clean = cleanUsername(resolvedUsername);
+        if (!isRealUsername(clean) || stored == null) {
+            return;
+        }
+        String currentDb = cleanUsername(user.getInstagramAccountUsername());
+        String currentOauth = cleanUsername(stored.username());
+        if (clean.equals(currentDb) && clean.equals(currentOauth)) {
+            return;
+        }
+        StoredInstagramOauth updated = new StoredInstagramOauth(
+            stored.appId(),
+            stored.appSecret(),
+            stored.configId(),
+            stored.redirectUri(),
+            stored.accessToken(),
+            stored.expiresAt(),
+            stored.igUserId(),
+            clean
+        );
+        saveEncryptedOauth(user, updated);
+        user.setInstagramAccountUsername(clean);
+        saveAndSyncUser(user);
+    }
+
+    private static boolean isTokenActive(StoredInstagramOauth stored) {
+        return stored != null && hasText(stored.accessToken())
+            && (stored.expiresAt() == null || stored.expiresAt().isAfter(Instant.now()));
+    }
+
+    private static boolean isRealUsername(String username) {
+        String clean = cleanUsername(username);
+        return hasText(clean) && !PLACEHOLDER_USERNAME.equalsIgnoreCase(clean);
+    }
+
+    private static String firstRealUsername(String primary, String secondary) {
+        if (isRealUsername(primary)) return cleanUsername(primary);
+        if (isRealUsername(secondary)) return cleanUsername(secondary);
+        return null;
+    }
+
+    private static String cleanUsername(String username) {
+        return username == null ? "" : username.trim().replaceFirst("^@+", "");
     }
 
     private InstagramAccountIdentity resolveInstagramBusinessAccount(
