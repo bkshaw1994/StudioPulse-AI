@@ -1055,6 +1055,10 @@ class InstagramPublishServiceTest {
             byte[] normalizedFallback = htmlFailSvc.normalizeVideoForInstagramReels(largeRaw);
             assertThat(normalizedFallback).hasSize(2048);
 
+            // Direct compact mode (>12MB input) passes compact 360k preset cleanly
+            byte[] oversizedRaw = new byte[12_100_000];
+            assertThat(htmlFailSvc.normalizeVideoForInstagramReels(oversizedRaw)).hasSize(2048);
+
             // Empty ffmpeg falls back to original bytes cleanly
             when(cutMock.resolveFfmpegExecutable()).thenReturn(Optional.empty());
             assertThat(htmlFailSvc.normalizeVideoForInstagramReels(largeRaw)).isSameAs(largeRaw);

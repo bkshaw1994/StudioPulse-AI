@@ -997,6 +997,9 @@ public class InstagramPublishService {
         return new UploadedInstagramReelResult(mediaId, permalink);
     }
 
+    private static final long COMPACT_REEL_TARGET_BYTES = 4_800_000L;
+    private static final long DIRECT_COMPACT_INPUT_BYTES = 12_000_000L;
+
     byte[] normalizeVideoForInstagramReels(byte[] rawBytes) {
         if (rawBytes == null || rawBytes.length < 4096 || videoCutService == null) {
             return rawBytes;
@@ -1008,14 +1011,20 @@ public class InstagramPublishService {
         String ffmpeg = ffmpegOpt.get();
         Path inFile = null;
         Path outFile = null;
+        Path compactFile = null;
         try {
             inFile = Files.createTempFile("studiopulse-ig-in-", ".mp4");
             outFile = Files.createTempFile("studiopulse-ig-out-", ".mp4");
             Files.write(inFile, rawBytes);
-            if (runReelsTranscode(ffmpeg, inFile, outFile, false) && Files.size(outFile) > 1024) {
-                return Files.readAllBytes(outFile);
-            }
-            if (runReelsTranscode(ffmpeg, inFile, outFile, true) && Files.size(outFile) > 1024) {
+            boolean useCompactFirst = rawBytes.length > DIRECT_COMPACT_INPUT_BYTES;
+            if (runReelsTranscodeWithFallbackAudio(ffmpeg, inFile, outFile, useCompactFirst)) {
+                if (!useCompactFirst && Files.size(outFile) > COMPACT_REEL_TARGET_BYTES) {
+                    compactFile = Files.createTempFile("studiopulse-ig-compact-", ".mp4");
+                    if (runReelsTranscodeWithFallbackAudio(ffmpeg, inFile, compactFile, true)
+                        && Files.size(compactFile) < Files.size(outFile)) {
+                        return Files.readAllBytes(compactFile);
+                    }
+                }
                 return Files.readAllBytes(outFile);
             }
         } catch (Exception ex) {
@@ -1023,12 +1032,34 @@ public class InstagramPublishService {
         } finally {
             deleteTempQuietly(inFile);
             deleteTempQuietly(outFile);
+            deleteTempQuietly(compactFile);
         }
         return rawBytes;
     }
 
-    private boolean runReelsTranscode(String ffmpeg, Path inFile, Path outFile, boolean synthAudio)
+    private boolean runReelsTranscodeWithFallbackAudio(String ffmpeg, Path inFile, Path outFile, boolean compact)
         throws IOException, InterruptedException {
+        if (runReelsTranscode(ffmpeg, inFile, outFile, false, compact) && Files.size(outFile) > 1024) {
+            return true;
+        }
+        return runReelsTranscode(ffmpeg, inFile, outFile, true, compact) && Files.size(outFile) > 1024;
+    }
+
+    private boolean runReelsTranscode(
+        String ffmpeg,
+        Path inFile,
+        Path outFile,
+        boolean synthAudio,
+        boolean compact
+    ) throws IOException, InterruptedException {
+        int maxWidth = compact ? 540 : 720;
+        int fps = compact ? 24 : 30;
+        int gop = fps * 2;
+        String videoBitrate = compact ? "360k" : "1400k";
+        String maxRate = compact ? "460k" : "1800k";
+        String bufSize = compact ? "920k" : "3600k";
+        String audioBitrate = compact ? "64k" : "96k";
+
         List<String> cmd = new ArrayList<>();
         cmd.add(ffmpeg);
         cmd.add("-y");
@@ -1043,11 +1074,15 @@ public class InstagramPublishService {
         cmd.add("-map_metadata");
         cmd.add("-1");
         cmd.add("-vf");
-        cmd.add("sidedata=mode=delete,scale=w='min(720,iw)':h='trunc(ow/dar/2)*2',format=yuv420p,fps=30,setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv,setpts=PTS-STARTPTS,setsar=1");
+        cmd.add(
+            "sidedata=mode=delete,scale=w='min(" + maxWidth + ",iw)':h='trunc(ow/dar/2)*2',format=yuv420p,fps="
+                + fps
+                + ",setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv,setpts=PTS-STARTPTS,setsar=1"
+        );
         cmd.add("-af");
         cmd.add("asetpts=PTS-STARTPTS");
         cmd.add("-g");
-        cmd.add("60");
+        cmd.add(String.valueOf(gop));
         cmd.add("-c:v");
         cmd.add("libx264");
         cmd.add("-profile:v");
@@ -1057,11 +1092,11 @@ public class InstagramPublishService {
         cmd.add("-preset");
         cmd.add("veryfast");
         cmd.add("-b:v");
-        cmd.add("1400k");
+        cmd.add(videoBitrate);
         cmd.add("-maxrate");
-        cmd.add("1800k");
+        cmd.add(maxRate);
         cmd.add("-bufsize");
-        cmd.add("3600k");
+        cmd.add(bufSize);
         if (synthAudio) {
             cmd.add("-map");
             cmd.add("0:v:0");
@@ -1080,7 +1115,7 @@ public class InstagramPublishService {
         cmd.add("-ac");
         cmd.add("2");
         cmd.add("-b:a");
-        cmd.add("96k");
+        cmd.add(audioBitrate);
         cmd.add("-shortest");
         cmd.add("-movflags");
         cmd.add("+faststart");
