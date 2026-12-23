@@ -409,14 +409,21 @@ export default function LiveStatsPage() {
                       </p>
                     </div>
                     <div className="rounded-xl border border-studio-border bg-studio-bg p-3.5">
-                      <p className="text-[11px] uppercase tracking-wider text-studio-muted">Recent Plays</p>
+                      <p className="text-[11px] uppercase tracking-wider text-studio-muted">Recent Views</p>
                       <p className="mt-1 text-xl font-bold font-mono text-studio-emerald">
-                        {instagramOverview.totalRecentPlays > 0
+                        {instagramOverview.totalRecentPlays > 0 ||
+                        instagramOverview.recentMedia.some((m) => m.playsCount != null)
                           ? formatLiveCount(instagramOverview.totalRecentPlays)
                           : "—"}
                       </p>
                     </div>
                   </div>
+
+                  {instagramOverview.note && (
+                    <p className="rounded-xl border border-studio-amber/40 bg-studio-amber/10 px-3.5 py-2 text-xs text-studio-amber">
+                      {instagramOverview.note}
+                    </p>
+                  )}
 
                   {instagramOverview.recentMedia.length > 0 && (
                     <div className="space-y-2">
@@ -433,7 +440,7 @@ export default function LiveStatsPage() {
                               {media.mediaProductType || media.mediaType || "REELS"} &bull; Likes:{" "}
                               {(media.likeCount ?? 0).toLocaleString()} &bull; Comments:{" "}
                               {(media.commentsCount ?? 0).toLocaleString()}
-                              {media.playsCount != null && ` • Plays: ${media.playsCount.toLocaleString()}`}
+                              {media.playsCount != null && ` • Views: ${media.playsCount.toLocaleString()}`}
                             </p>
                           </div>
                           {media.permalink && (

@@ -162,6 +162,60 @@ class InstagramPublishServiceTest {
         assertThat(binaryUploadReq.get().headers().firstValue("offset")).contains("0");
         assertThat(binaryUploadReq.get().headers().firstValue("Content-Type")).isEmpty();
 
+        // 8. Verify IGAA account-level views fallback + permission error note when per-media insights fail
+        var acctViewsPayload = encryptionService.encrypt(
+            "{\"accessToken\":\"IGAA_VIEWS_TOK\",\"expiresAt\":\"2099-01-01T00:00:00Z\",\"igUserId\":\"17841405556667778\",\"username\":\"SilentQuestPS5\"}"
+        );
+        user.setEncryptedInstagramOauth(acctViewsPayload.cipherText());
+        user.setInstagramOauthIv(acctViewsPayload.iv());
+
+        var acctViewsSvc = new InstagramPublishService(
+            userRepository,
+            encryptionService,
+            appProperties,
+            objectMapper,
+            (StringRedisTemplate) null,
+            req -> {
+                String u = req.uri().toString();
+                if (u.contains("/17841405556667778/media?")) {
+                    return new TransportResponse(200, "{\"data\":[{\"id\":\"M_ACC_1\",\"media_type\":\"IMAGE\",\"media_product_type\":\"FEED\",\"like_count\":10,\"comments_count\":1}]}");
+                }
+                if (u.contains("/M_ACC_1/insights")) {
+                    return new TransportResponse(400, "{\"error\":{\"message\":\"(#10) Application does not have permission instagram_manage_insights\"}}");
+                }
+                if (u.contains("metric=views&period=day&metric_type=total_value")) {
+                    return new TransportResponse(200, "{\"data\":[{\"total_value\":{\"value\":8900}}]}");
+                }
+                return new TransportResponse(404, "{}");
+            },
+            ms -> {}
+        );
+        var acctOverview = acctViewsSvc.getOverview(user.getId());
+        assertThat(acctOverview.totalRecentPlays()).isEqualTo(8900L);
+
+        // When both per-media and account insights fail, note explains instagram_manage_insights requirement
+        var noPermViewsSvc = new InstagramPublishService(
+            userRepository,
+            encryptionService,
+            appProperties,
+            objectMapper,
+            (StringRedisTemplate) null,
+            req -> {
+                String u = req.uri().toString();
+                if (u.contains("/17841405556667778/media?")) {
+                    return new TransportResponse(200, "{\"data\":[{\"id\":\"M_NP_1\",\"media_type\":\"VIDEO\",\"media_product_type\":\"REELS\",\"like_count\":5,\"comments_count\":0}]}");
+                }
+                if (u.contains("/insights")) {
+                    return new TransportResponse(400, "{\"error\":{\"message\":\"Missing instagram_manage_insights\"}}");
+                }
+                return new TransportResponse(404, "{}");
+            },
+            ms -> {}
+        );
+        var noPermOverview = noPermViewsSvc.getOverview(user.getId());
+        assertThat(noPermOverview.totalRecentPlays()).isEqualTo(0L);
+        assertThat(noPermOverview.note()).contains("instagram_manage_insights");
+
         // Direct token connect + disconnect
         InstagramConnectionStatusResponse tokenConn = controller.connectWithToken(
             new ConnectInstagramTokenRequest("EAAB_DIRECT_TOKEN_123456", null, null),

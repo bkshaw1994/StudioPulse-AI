@@ -28,7 +28,7 @@ export function instagramUsesPlayMetrics(
 ): boolean {
   if (!overview) return false;
   if ((overview.totalRecentPlays ?? 0) > 0) return true;
-  return (overview.recentMedia ?? []).some((item) => (item.playsCount ?? 0) > 0);
+  return (overview.recentMedia ?? []).some((item) => item.playsCount != null);
 }
 
 export function buildInstagramChannelSnapshot(

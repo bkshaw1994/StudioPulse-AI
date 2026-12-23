@@ -307,7 +307,9 @@ public class InstagramPublishService {
         if (is2xx(mediaRes)) {
             JsonNode items = parseJsonSafely(mediaRes.body()).path("data");
             if (items.isArray()) {
-                int playsBudget = 10;
+                int viewsBudget = 20;
+                String[] insightsErrorRef = new String[1];
+                boolean anyMediaHasViews = false;
                 for (JsonNode item : items) {
                     String mediaId = item.path("id").asText("");
                     if (!hasText(mediaId)) continue;
@@ -321,14 +323,17 @@ public class InstagramPublishService {
                     Long comments = readOptionalLong(item, "comments_count");
                     String mediaType = item.path("media_type").asText("");
                     String productType = item.path("media_product_type").asText("");
-                    Long plays = null;
-                    if (playsBudget > 0 && ("REELS".equalsIgnoreCase(productType) || "VIDEO".equalsIgnoreCase(mediaType))) {
-                        plays = fetchMediaPlaysCount(mediaId, token);
-                        playsBudget--;
+                    Long views = null;
+                    if (viewsBudget > 0) {
+                        views = fetchMediaViewsCount(mediaId, token, insightsErrorRef);
+                        viewsBudget--;
                     }
                     if (likes != null) totalLikes += likes;
                     if (comments != null) totalComments += comments;
-                    if (plays != null) totalPlays += plays;
+                    if (views != null) {
+                        totalPlays += views;
+                        anyMediaHasViews = true;
+                    }
 
                     recentMedia.add(new InstagramMediaItemDto(
                         mediaId,
@@ -340,8 +345,20 @@ public class InstagramPublishService {
                         item.path("timestamp").asText(""),
                         likes,
                         comments,
-                        plays
+                        views
                     ));
+                }
+                if (!anyMediaHasViews) {
+                    Long accountViews = fetchAccountTotalViews(igUserId, token, insightsErrorRef);
+                    if (accountViews != null && accountViews > 0) {
+                        totalPlays = accountViews;
+                    } else {
+                        notes.add(
+                            hasText(insightsErrorRef[0])
+                                ? "Instagram views unavailable (" + insightsErrorRef[0] + " — ensure token grants instagram_manage_insights)."
+                                : "Instagram views unavailable for recent posts (ensure instagram_manage_insights permission is granted)."
+                        );
+                    }
                 }
             }
         } else if (mediaRes != null) {
@@ -435,26 +452,81 @@ public class InstagramPublishService {
         return is2xx(minimalIgRes) ? parseJsonSafely(minimalIgRes.body()) : null;
     }
 
-    private Long fetchMediaPlaysCount(String mediaId, String token) {
-        TransportResponse res = executeGetSafely(
-            META_GRAPH_BASE + "/" + urlEncode(mediaId) + "/insights?metric=plays",
-            token,
-            8
-        );
-        if (!is2xx(res)) {
-            res = executeGetSafely(
-                META_GRAPH_BASE + "/" + urlEncode(mediaId) + "/insights?metric=views",
-                token,
-                8
+    private Long fetchMediaViewsCount(String mediaId, String token, String[] insightsErrorRef) {
+        String encodedId = urlEncode(mediaId);
+        List<String> candidates = token.trim().startsWith("IG")
+            ? List.of(
+                IG_GRAPH_BASE + "/" + encodedId + "/insights?metric=views",
+                IG_GRAPH_BASE + "/" + encodedId + "/insights?metric=plays",
+                META_GRAPH_BASE + "/" + encodedId + "/insights?metric=views",
+                META_GRAPH_BASE + "/" + encodedId + "/insights?metric=plays"
+            )
+            : List.of(
+                META_GRAPH_BASE + "/" + encodedId + "/insights?metric=views",
+                META_GRAPH_BASE + "/" + encodedId + "/insights?metric=plays",
+                IG_GRAPH_BASE + "/" + encodedId + "/insights?metric=views",
+                IG_GRAPH_BASE + "/" + encodedId + "/insights?metric=plays"
             );
+
+        for (String url : candidates) {
+            TransportResponse res = executeGetSafely(url, token, 8);
+            if (is2xx(res)) {
+                Long val = extractInsightNumericValue(res.body());
+                if (val != null) {
+                    return val;
+                }
+            } else if (res != null && insightsErrorRef != null && !hasText(insightsErrorRef[0])) {
+                String msg = extractMetaError(res.body());
+                if (hasText(msg) && res.statusCode() != 404) {
+                    insightsErrorRef[0] = msg;
+                }
+            }
         }
-        if (!is2xx(res)) return null;
-        JsonNode data = parseJsonSafely(res.body()).path("data");
+        return null;
+    }
+
+    private Long fetchAccountTotalViews(String igUserId, String token, String[] insightsErrorRef) {
+        List<String> urls = List.of(
+            META_GRAPH_BASE + "/" + urlEncode(igUserId) + "/insights?metric=views&period=day&metric_type=total_value",
+            IG_GRAPH_BASE + "/me/insights?metric=views&period=day&metric_type=total_value"
+        );
+        for (String url : urls) {
+            TransportResponse res = executeGetSafely(url, token, 8);
+            if (is2xx(res)) {
+                Long val = extractInsightNumericValue(res.body());
+                if (val != null) {
+                    return val;
+                }
+            } else if (res != null && insightsErrorRef != null && !hasText(insightsErrorRef[0]) && res.statusCode() != 404) {
+                insightsErrorRef[0] = extractMetaError(res.body());
+            }
+        }
+        return null;
+    }
+
+    private Long extractInsightNumericValue(String body) {
+        JsonNode data = parseJsonSafely(body).path("data");
         if (!data.isArray() || data.isEmpty()) return null;
-        JsonNode values = data.get(0).path("values");
+        JsonNode first = data.get(0);
+        JsonNode totalValue = first.path("total_value");
+        if (totalValue.isObject() && totalValue.has("value") && totalValue.get("value").canConvertToLong()) {
+            long val = totalValue.get("value").asLong(-1L);
+            if (val >= 0) return val;
+        }
+        JsonNode values = first.path("values");
         if (values.isArray() && !values.isEmpty()) {
-            long val = values.get(0).path("value").asLong(-1L);
-            return val >= 0 ? val : null;
+            long sum = 0L;
+            boolean found = false;
+            for (JsonNode entry : values) {
+                if (entry.has("value") && entry.get("value").canConvertToLong()) {
+                    long v = entry.get("value").asLong(-1L);
+                    if (v >= 0) {
+                        sum += v;
+                        found = true;
+                    }
+                }
+            }
+            if (found) return sum;
         }
         return null;
     }

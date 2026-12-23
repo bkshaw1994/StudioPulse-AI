@@ -1437,12 +1437,21 @@ export function YoutubePublishBetaPanel({
                     </p>
                   </div>
                   <div className="rounded-xl border border-studio-border bg-studio-bg p-3">
-                    <p className="text-[11px] text-studio-muted">Recent Plays</p>
+                    <p className="text-[11px] text-studio-muted">Recent Views</p>
                     <p className="mt-0.5 font-mono font-bold text-studio-emerald">
-                      {igOverview.totalRecentPlays > 0 ? igOverview.totalRecentPlays.toLocaleString() : "—"}
+                      {igOverview.totalRecentPlays > 0 ||
+                      igOverview.recentMedia.some((m) => m.playsCount != null)
+                        ? igOverview.totalRecentPlays.toLocaleString()
+                        : "—"}
                     </p>
                   </div>
                 </div>
+
+                {igOverview.note && (
+                  <p className="rounded-xl border border-studio-amber/40 bg-studio-amber/10 px-3 py-2 text-[11px] text-studio-amber">
+                    {igOverview.note}
+                  </p>
+                )}
 
                 {igOverview.recentMedia.length > 0 && (
                   <div className="space-y-2">
@@ -1458,7 +1467,7 @@ export function YoutubePublishBetaPanel({
                           <p className="text-[11px] font-mono text-studio-muted">
                             Likes: {(item.likeCount ?? 0).toLocaleString()} &bull; Comments:{" "}
                             {(item.commentsCount ?? 0).toLocaleString()}
-                            {item.playsCount != null && ` • Plays: ${item.playsCount.toLocaleString()}`}
+                            {item.playsCount != null && ` • Views: ${item.playsCount.toLocaleString()}`}
                           </p>
                         </div>
                         {item.permalink && (

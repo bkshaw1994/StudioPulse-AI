@@ -56,8 +56,8 @@ export function ChannelAnalyticsDashboard({
 }: ChannelAnalyticsDashboardProps) {
   const isInstagram = platform === "instagram";
   const usesPlays = !isInstagram || instagramUsesPlayMetrics(instagramOverview);
-  const metricTitle = isInstagram ? (usesPlays ? "Plays" : "Interactions") : "Views";
-  const metricWord = isInstagram ? (usesPlays ? "plays" : "interactions") : "views";
+  const metricTitle = isInstagram ? (usesPlays ? "Views" : "Interactions") : "Views";
+  const metricWord = isInstagram ? (usesPlays ? "views" : "interactions") : "views";
   const longLabel = isInstagram ? "Feed / Carousel" : "Long-Form";
   const shortLabel = isInstagram ? "Reels" : "Shorts";
   const longShortBadge = isInstagram ? "FEED" : "LONG";

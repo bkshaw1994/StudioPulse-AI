@@ -1338,7 +1338,7 @@ function InstagramContentTab({
           icon={<Instagram className="h-3.5 w-3.5 text-fuchsia-400" />}
         />
         <VideoKpi
-          label={usesPlays ? "Total Recent Plays" : "Total Interactions"}
+          label={usesPlays ? "Total Recent Views" : "Total Interactions"}
           value={snapshot.totalViews.toLocaleString()}
           sub={`Avg ${Math.round(snapshot.averageViews).toLocaleString()} / post`}
           icon={<Eye className="h-3.5 w-3.5 text-studio-pulse" />}
@@ -1363,6 +1363,12 @@ function InstagramContentTab({
         />
       </div>
 
+      {overview.note && (
+        <div className="rounded-xl border border-studio-amber/40 bg-studio-amber/10 px-4 py-2.5 text-xs text-studio-amber">
+          {overview.note}
+        </div>
+      )}
+
       {snapshot.videos.length > 0 && (
         <EngagementAndHighlightsGrid
           scopedVideos={graphScoped}
@@ -1376,7 +1382,7 @@ function InstagramContentTab({
           highlightTitle="Top Instagram Post vs. Highest-Upside Post"
           highlightSubtitle="Click either card to open it on Instagram"
           platform="instagram"
-          metricWord={usesPlays ? "plays" : "interactions"}
+          metricWord={usesPlays ? "views" : "interactions"}
         />
       )}
 
