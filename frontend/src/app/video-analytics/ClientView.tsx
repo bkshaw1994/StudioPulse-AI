@@ -18,13 +18,11 @@ import {
   Loader2,
   Scissors,
   Search,
-  Send,
   Sparkles,
   Target,
   ThumbsUp,
   TrendingUp,
   Tv,
-  Upload,
   Wand2,
 } from "lucide-react";
 import { ChannelAnalyticsDashboard } from "@/components/ChannelAnalyticsDashboard";
@@ -57,7 +55,6 @@ import {
   cleanInstagramHandle,
   instagramUsesPlayMetrics,
 } from "@/lib/instagramAnalytics";
-import { buildInstagramReelCaption } from "@/lib/instagramReelCaption";
 import { useAppDispatch } from "@/store/hooks";
 import { useStudioWorkspace } from "@/store/useStudioWorkspace";
 import { refreshProjectRuns, upsertRun } from "@/store/workspaceSlice";
@@ -100,11 +97,6 @@ export default function VideoAnalyticsPage() {
   const [instagramOverview, setInstagramOverview] = useState<InstagramOverviewResponse | null>(null);
   const [loadingInstagram, setLoadingInstagram] = useState(true);
   const [platformTabIndex, setPlatformTabIndex] = useState(0);
-  const [igDrawerVideoId, setIgDrawerVideoId] = useState<string | null>(null);
-  const [igCaption, setIgCaption] = useState("");
-  const [igVideoFile, setIgVideoFile] = useState<File | null>(null);
-  const [uploadingIgVideoId, setUploadingIgVideoId] = useState<string | null>(null);
-  const [publishedInstagramByVideoId, setPublishedInstagramByVideoId] = useState<Record<string, string>>({});
   const error = localError ?? workspaceError;
 
   const [searchQuery, setSearchQuery] = useState("");
@@ -167,51 +159,6 @@ export default function VideoAnalyticsPage() {
       setLocalError(err instanceof Error ? err.message : "Failed to refresh queued Shorts");
     }
   }, [user]);
-
-  const handleToggleInstagramDrawer = useCallback(
-    (video: ChannelVideoDto) => {
-      setLocalError(null);
-      setShortQueueMessage(null);
-      setIgVideoFile(null);
-      setIgDrawerVideoId((cur) => {
-        if (cur === video.videoId) return null;
-        setIgCaption(buildInstagramReelCaption(video));
-        return video.videoId;
-      });
-    },
-    []
-  );
-
-  const handlePublishShortToInstagram = useCallback(
-    async (video: ChannelVideoDto, fileOverride?: File | null) => {
-      setLocalError(null);
-      setShortQueueMessage(null);
-      setUploadingIgVideoId(video.videoId);
-      try {
-        const captionToUse = igCaption.trim() || buildInstagramReelCaption(video);
-        const result = await api.publishYoutubeShortToInstagram({
-          videoId: video.videoId,
-          title: video.title,
-          youtubeUrl: video.url,
-          description: video.descriptionSnippet,
-          caption: captionToUse,
-          videoFile: fileOverride ?? null,
-        });
-        setPublishedInstagramByVideoId((prev) => ({
-          ...prev,
-          [video.videoId]: result.permalink,
-        }));
-        setIgDrawerVideoId(null);
-        setIgVideoFile(null);
-        setShortQueueMessage(`Uploaded "${video.title}" to Instagram Reels: ${result.permalink}`);
-      } catch (err) {
-        setLocalError(err instanceof Error ? err.message : "Failed to upload Short to Instagram Reels");
-      } finally {
-        setUploadingIgVideoId(null);
-      }
-    },
-    [igCaption]
-  );
 
   useAutoRefreshRequest(() => {
     return refreshQueuedVideos();
@@ -1093,15 +1040,6 @@ export default function VideoAnalyticsPage() {
                 filteredVideos={shortVideos}
                 metrics={shortMetrics}
                 instagramStatus={instagramStatus}
-                igDrawerVideoId={igDrawerVideoId}
-                igCaption={igCaption}
-                onChangeIgCaption={setIgCaption}
-                igVideoFile={igVideoFile}
-                onChangeIgVideoFile={setIgVideoFile}
-                uploadingIgVideoId={uploadingIgVideoId}
-                publishedInstagramByVideoId={publishedInstagramByVideoId}
-                onToggleInstagramDrawer={handleToggleInstagramDrawer}
-                onPublishToInstagram={handlePublishShortToInstagram}
                 emptyMessage={
                   rawShortVideos.length === 0
                     ? "No Shorts detected in your recent catalog yet. Open any Long Video to extract high-retention Shorts hooks & timestamps."
@@ -1483,15 +1421,6 @@ function ContentFormatSection({
   queuedVideoIds,
   onCreateFutureShort,
   instagramStatus,
-  igDrawerVideoId,
-  igCaption,
-  onChangeIgCaption,
-  igVideoFile,
-  onChangeIgVideoFile,
-  uploadingIgVideoId,
-  publishedInstagramByVideoId,
-  onToggleInstagramDrawer,
-  onPublishToInstagram,
   emptyMessage,
 }: {
   title: string;
@@ -1505,15 +1434,6 @@ function ContentFormatSection({
   queuedVideoIds?: Record<string, boolean>;
   onCreateFutureShort?: (video: ChannelVideoDto) => Promise<void>;
   instagramStatus?: InstagramConnectionStatusResponse | null;
-  igDrawerVideoId?: string | null;
-  igCaption?: string;
-  onChangeIgCaption?: (val: string) => void;
-  igVideoFile?: File | null;
-  onChangeIgVideoFile?: (file: File | null) => void;
-  uploadingIgVideoId?: string | null;
-  publishedInstagramByVideoId?: Record<string, string>;
-  onToggleInstagramDrawer?: (video: ChannelVideoDto) => void;
-  onPublishToInstagram?: (video: ChannelVideoDto, file?: File | null) => Promise<void>;
   emptyMessage: string;
 }) {
   const [page, setPage] = useState(1);
@@ -1760,32 +1680,6 @@ function ContentFormatSection({
                       {queuedVideoIds?.[video.videoId] ? "Short Queued" : "Create Future Short"}
                     </button>
                   )}
-                  {video.shortVideo && publishedInstagramByVideoId?.[video.videoId] && (
-                    <a
-                      href={publishedInstagramByVideoId[video.videoId]}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="inline-flex items-center gap-1 rounded-lg border border-fuchsia-500/45 bg-fuchsia-500/15 px-2.5 py-1.5 text-xs font-semibold text-fuchsia-300 hover:bg-fuchsia-500/25"
-                    >
-                      <ExternalLink className="h-3.5 w-3.5" />
-                      Live Reel
-                    </a>
-                  )}
-                  {video.shortVideo && onToggleInstagramDrawer && (
-                    <button
-                      type="button"
-                      disabled={uploadingIgVideoId === video.videoId}
-                      onClick={() => onToggleInstagramDrawer(video)}
-                      className="inline-flex items-center gap-1 rounded-lg border border-fuchsia-500/45 bg-fuchsia-500/15 px-2.5 py-1.5 text-xs font-semibold text-fuchsia-200 hover:bg-fuchsia-500/25 disabled:opacity-50"
-                    >
-                      {uploadingIgVideoId === video.videoId ? (
-                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                      ) : (
-                        <Instagram className="h-3.5 w-3.5 text-fuchsia-400" />
-                      )}
-                      Upload to Instagram
-                    </button>
-                  )}
                   <Link
                     href={`/videos/${video.videoId}`}
                     className="inline-flex items-center gap-1.5 rounded-lg bg-studio-accent px-3 py-1.5 text-xs font-semibold text-studio-accent-ink hover:opacity-90"
@@ -1795,67 +1689,6 @@ function ContentFormatSection({
                   </Link>
                 </div>
                 </div>
-
-                {video.shortVideo && igDrawerVideoId === video.videoId && onPublishToInstagram && (
-                  <div className="rounded-xl border border-fuchsia-500/35 bg-studio-surface p-3.5 space-y-3">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="text-xs font-bold text-studio-ink inline-flex items-center gap-1.5">
-                        <Instagram className="h-3.5 w-3.5 text-fuchsia-400" />
-                        Upload Short to Instagram Reels (with YouTube Link &amp; Engaging Tags)
-                      </span>
-                      {!instagramStatus?.connected && (
-                        <Link
-                          href="/youtube-publish#instagram-reels"
-                          className="inline-flex items-center gap-1 rounded-lg border border-fuchsia-500/45 bg-fuchsia-500/15 px-2.5 py-1 text-[11px] font-semibold text-fuchsia-200 hover:bg-fuchsia-500/25"
-                        >
-                          Connect Instagram in Direct Publish <ExternalLink className="h-3 w-3" />
-                        </Link>
-                      )}
-                    </div>
-
-                    <textarea
-                      rows={4}
-                      value={igCaption ?? ""}
-                      onChange={(e) => onChangeIgCaption?.(e.target.value)}
-                      placeholder="Engaging Instagram Reels caption with YouTube link & hashtags..."
-                      className="w-full rounded-xl border border-studio-border bg-studio-bg px-3 py-2 text-xs text-studio-ink focus:border-fuchsia-400 focus:outline-none"
-                    />
-
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <button
-                        type="button"
-                        disabled={uploadingIgVideoId === video.videoId || !instagramStatus?.connected}
-                        onClick={() => void onPublishToInstagram(video, null)}
-                        className="inline-flex items-center gap-1.5 rounded-lg bg-fuchsia-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-fuchsia-500 disabled:opacity-50"
-                      >
-                        {uploadingIgVideoId === video.videoId ? (
-                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                        ) : (
-                          <Send className="h-3.5 w-3.5" />
-                        )}
-                        Post to Instagram Reels
-                      </button>
-
-                      <div className="flex flex-wrap items-center gap-2">
-                        <input
-                          type="file"
-                          accept="video/mp4,video/quicktime,video/webm,video/*"
-                          onChange={(e) => onChangeIgVideoFile?.(e.target.files?.[0] ?? null)}
-                          className="text-[11px] text-studio-muted file:mr-2 file:rounded-lg file:border file:border-studio-border file:bg-studio-bg file:px-2.5 file:py-1 file:text-[11px] file:font-medium file:text-studio-ink"
-                        />
-                        <button
-                          type="button"
-                          disabled={!igVideoFile || uploadingIgVideoId === video.videoId || !instagramStatus?.connected}
-                          onClick={() => void onPublishToInstagram(video, igVideoFile)}
-                          className="inline-flex items-center gap-1.5 rounded-lg border border-fuchsia-500/45 bg-fuchsia-500/15 px-3 py-1.5 text-xs font-semibold text-fuchsia-200 hover:bg-fuchsia-500/25 disabled:opacity-50"
-                        >
-                          <Upload className="h-3.5 w-3.5" />
-                          Upload Local MP4
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                )}
               </div>
             );
           })}
