@@ -159,15 +159,24 @@ public class InstagramPublishService {
             ? stored.configId()
             : resolveDefaultConfigId();
         String username = firstRealUsername(user.getInstagramAccountUsername(), stored != null ? stored.username() : null);
-        if (connected && !isRealUsername(username) && isTokenActive(stored)) {
-            String resolved = resolveRealInstagramUsername(
-                stored.accessToken(),
-                stored.igUserId(),
-                tryResolveAppCredentials(stored)
-            );
-            if (isRealUsername(resolved)) {
-                username = cleanUsername(resolved);
-                persistResolvedUsername(user, stored, username);
+        if (connected && isTokenActive(stored)) {
+            if (!isNumericIgId(stored.igUserId())) {
+                StoredInstagramOauth repaired = repairNonNumericIdentityIfNeeded(user, stored);
+                if (repaired != null) {
+                    stored = repaired;
+                    username = firstRealUsername(user.getInstagramAccountUsername(), stored.username());
+                }
+            }
+            if (!isRealUsername(username)) {
+                String resolved = resolveRealInstagramUsername(
+                    stored.accessToken(),
+                    stored.igUserId(),
+                    tryResolveAppCredentials(stored)
+                );
+                if (isRealUsername(resolved)) {
+                    username = cleanUsername(resolved);
+                    persistResolvedUsername(user, stored, username);
+                }
             }
         }
         if (!hasText(username)) {
@@ -211,6 +220,13 @@ public class InstagramPublishService {
                 List.of(),
                 "Connect Instagram in Direct Publish to load live follower, Reel likes, and play metrics."
             );
+        }
+
+        if (!isNumericIgId(stored.igUserId())) {
+            StoredInstagramOauth repaired = repairNonNumericIdentityIfNeeded(user, stored);
+            if (repaired != null) {
+                stored = repaired;
+            }
         }
 
         String token = stored.accessToken();
@@ -602,7 +618,7 @@ public class InstagramPublishService {
         String token = request.accessToken().trim();
         AppCredentialsPair optionalCreds = tryResolveAppCredentials(existing);
         InstagramAccountIdentity identity = hasText(request.igUserId())
-            ? resolveManualInstagramIdentity(token, request.igUserId().trim(), request.username())
+            ? resolveManualInstagramIdentity(token, request.igUserId().trim(), request.username(), optionalCreds)
             : resolveInstagramBusinessAccount(token, optionalCreds);
 
         StoredInstagramOauth updated = new StoredInstagramOauth(
@@ -757,6 +773,12 @@ public class InstagramPublishService {
                 "Instagram access token has expired. Click Connect Instagram again to refresh access."
             );
         }
+        if (!isNumericIgId(oauth.igUserId())) {
+            StoredInstagramOauth repaired = repairNonNumericIdentityIfNeeded(user, oauth);
+            if (repaired != null) {
+                oauth = repaired;
+            }
+        }
 
         if (progressListener != null) progressListener.accept(10);
 
@@ -765,24 +787,48 @@ public class InstagramPublishService {
             trimmedCaption = trimmedCaption.substring(0, 2200);
         }
 
+        String graphBase = oauth.accessToken().trim().startsWith("IG") ? IG_GRAPH_BASE : META_GRAPH_BASE;
         String initBody = writeJson(Map.of(
             "media_type", "REELS",
             "upload_type", "resumable",
             "caption", trimmedCaption
         ));
         HttpRequest initReq = HttpRequest.newBuilder()
-            .uri(URI.create(META_GRAPH_BASE + "/" + urlEncode(oauth.igUserId()) + "/media"))
+            .uri(URI.create(graphBase + "/" + urlEncode(oauth.igUserId()) + "/media"))
             .header("Authorization", "Bearer " + oauth.accessToken())
             .header("Content-Type", "application/json")
             .timeout(Duration.ofSeconds(15))
             .POST(HttpRequest.BodyPublishers.ofString(initBody))
             .build();
         TransportResponse initRes = httpTransport.execute(initReq);
+        if ((initRes.statusCode() < 200 || initRes.statusCode() >= 300)
+            && META_GRAPH_BASE.equals(graphBase)
+            && (initRes.body() != null && initRes.body().contains("Cannot parse access token"))) {
+            graphBase = IG_GRAPH_BASE;
+            initRes = httpTransport.execute(
+                HttpRequest.newBuilder()
+                    .uri(URI.create(graphBase + "/" + urlEncode(oauth.igUserId()) + "/media"))
+                    .header("Authorization", "Bearer " + oauth.accessToken())
+                    .header("Content-Type", "application/json")
+                    .timeout(Duration.ofSeconds(15))
+                    .POST(HttpRequest.BodyPublishers.ofString(initBody))
+                    .build()
+            );
+        }
         if (initRes.statusCode() < 200 || initRes.statusCode() >= 300) {
+            String metaError = extractMetaError(initRes.body());
+            if (!isNumericIgId(oauth.igUserId()) && metaError.toLowerCase(Locale.ROOT).contains("does not exist")) {
+                throw new BadRequestException(
+                    "Saved Instagram Account ID '" + oauth.igUserId()
+                        + "' is a username/handle instead of your numeric IG Business User ID (digits starting with 1784...). "
+                        + "Open Direct Publish -> Instagram Reels, click Paste Meta Graph Token (or Disconnect & Reconnect), "
+                        + "and enter your numeric IG Business User ID instead of '@" + extractHandleHint(oauth.igUserId()) + "'."
+                );
+            }
             throw new AiServiceException(
                 HttpStatus.BAD_GATEWAY,
                 "Instagram Container Creation Failed",
-                "Meta rejected Reel upload initialization: " + extractMetaError(initRes.body())
+                "Meta rejected Reel upload initialization: " + metaError
             );
         }
         JsonNode initJson = parseJson(initRes.body(), "Instagram Reels container initialization");
@@ -820,12 +866,12 @@ public class InstagramPublishService {
         }
 
         if (progressListener != null) progressListener.accept(65);
-        waitForContainerFinished(containerId, oauth.accessToken(), progressListener);
+        waitForContainerFinished(graphBase, containerId, oauth.accessToken(), progressListener);
 
         if (progressListener != null) progressListener.accept(90);
         String publishBody = writeJson(Map.of("creation_id", containerId));
         HttpRequest publishReq = HttpRequest.newBuilder()
-            .uri(URI.create(META_GRAPH_BASE + "/" + urlEncode(oauth.igUserId()) + "/media_publish"))
+            .uri(URI.create(graphBase + "/" + urlEncode(oauth.igUserId()) + "/media_publish"))
             .header("Authorization", "Bearer " + oauth.accessToken())
             .header("Content-Type", "application/json")
             .timeout(Duration.ofSeconds(20))
@@ -848,19 +894,20 @@ public class InstagramPublishService {
             );
         }
 
-        String permalink = fetchMediaPermalink(mediaId, oauth.accessToken(), oauth.username());
+        String permalink = fetchMediaPermalink(graphBase, mediaId, oauth.accessToken(), oauth.username());
         if (progressListener != null) progressListener.accept(100);
         return new UploadedInstagramReelResult(mediaId, permalink);
     }
 
     private void waitForContainerFinished(
+        String graphBase,
         String containerId,
         String accessToken,
         IntConsumer progressListener
     ) {
         for (int attempt = 0; attempt < MAX_STATUS_POLLS; attempt++) {
             HttpRequest statusReq = HttpRequest.newBuilder()
-                .uri(URI.create(META_GRAPH_BASE + "/" + urlEncode(containerId) + "?fields=status_code,status"))
+                .uri(URI.create(graphBase + "/" + urlEncode(containerId) + "?fields=status_code,status"))
                 .header("Authorization", "Bearer " + accessToken)
                 .timeout(Duration.ofSeconds(12))
                 .GET()
@@ -908,10 +955,10 @@ public class InstagramPublishService {
         );
     }
 
-    private String fetchMediaPermalink(String mediaId, String accessToken, String username) {
+    private String fetchMediaPermalink(String graphBase, String mediaId, String accessToken, String username) {
         try {
             HttpRequest req = HttpRequest.newBuilder()
-                .uri(URI.create(META_GRAPH_BASE + "/" + urlEncode(mediaId) + "?fields=permalink"))
+                .uri(URI.create(graphBase + "/" + urlEncode(mediaId) + "?fields=permalink"))
                 .header("Authorization", "Bearer " + accessToken)
                 .timeout(Duration.ofSeconds(10))
                 .GET()
@@ -936,14 +983,126 @@ public class InstagramPublishService {
         String igUserId,
         String requestedUsername
     ) {
+        return resolveManualInstagramIdentity(accessToken, igUserId, requestedUsername, null);
+    }
+
+    private InstagramAccountIdentity resolveManualInstagramIdentity(
+        String accessToken,
+        String igUserId,
+        String requestedUsername,
+        AppCredentialsPair appCreds
+    ) {
+        String rawInput = igUserId != null ? igUserId.trim() : "";
+        String hint = extractHandleHint(rawInput);
+        if (isNumericIgId(rawInput)) {
+            if (isRealUsername(requestedUsername)) {
+                return new InstagramAccountIdentity(rawInput, cleanUsername(requestedUsername));
+            }
+            String resolved = resolveRealInstagramUsername(accessToken, rawInput, appCreds);
+            if (isRealUsername(resolved)) {
+                return new InstagramAccountIdentity(rawInput, cleanUsername(resolved));
+            }
+            return new InstagramAccountIdentity(rawInput, PLACEHOLDER_USERNAME);
+        }
+
+        // Non-numeric input (e.g. "SilentQuestPS5" or "@SilentQuestPS5"): first try resolving numeric ID from token
+        InstagramAccountIdentity discoveredNumeric = resolveNumericIdentityFromHintOrToken(
+            accessToken, hint, requestedUsername, appCreds
+        );
+        if (discoveredNumeric != null) {
+            return discoveredNumeric;
+        }
+
+        // Preserve compatibility with direct Graph node ID mocks (e.g. "IG_MAN_1" / "IG_USER_1")
         if (isRealUsername(requestedUsername)) {
-            return new InstagramAccountIdentity(igUserId, cleanUsername(requestedUsername));
+            return new InstagramAccountIdentity(rawInput, cleanUsername(requestedUsername));
         }
-        String resolved = resolveRealInstagramUsername(accessToken, igUserId, null);
-        if (isRealUsername(resolved)) {
-            return new InstagramAccountIdentity(igUserId, cleanUsername(resolved));
+        String directResolved = resolveRealInstagramUsername(accessToken, rawInput, appCreds);
+        if (isRealUsername(directResolved)) {
+            return new InstagramAccountIdentity(rawInput, cleanUsername(directResolved));
         }
-        return new InstagramAccountIdentity(igUserId, PLACEHOLDER_USERNAME);
+
+        throw new BadRequestException(
+            "Invalid Instagram Business User ID '" + rawInput
+                + "'. Meta Graph API requires your numeric IG Business User ID (digits starting with 1784..., e.g. 17841401234567890) "
+                + "rather than '@" + hint + "'. Leave IG Business User ID blank to auto-discover, or run "
+                + "GET /me/accounts?fields=instagram_business_account{id,username} in Meta Graph Explorer to copy the numeric id."
+        );
+    }
+
+    private StoredInstagramOauth repairNonNumericIdentityIfNeeded(User user, StoredInstagramOauth stored) {
+        if (stored == null || isNumericIgId(stored.igUserId()) || !isTokenActive(stored)) {
+            return null;
+        }
+        String hint = extractHandleHint(stored.igUserId());
+        InstagramAccountIdentity repaired = resolveNumericIdentityFromHintOrToken(
+            stored.accessToken(),
+            hint,
+            stored.username(),
+            tryResolveAppCredentials(stored)
+        );
+        if (repaired == null || !isNumericIgId(repaired.igUserId())) {
+            return null;
+        }
+        String cleanUser = isRealUsername(repaired.username())
+            ? cleanUsername(repaired.username())
+            : (isRealUsername(stored.username()) ? cleanUsername(stored.username()) : hint);
+        StoredInstagramOauth updated = new StoredInstagramOauth(
+            stored.appId(),
+            stored.appSecret(),
+            stored.configId(),
+            stored.redirectUri(),
+            stored.accessToken(),
+            stored.expiresAt(),
+            repaired.igUserId(),
+            isRealUsername(cleanUser) ? cleanUser : PLACEHOLDER_USERNAME
+        );
+        saveEncryptedOauth(user, updated);
+        if (isRealUsername(cleanUser)) {
+            user.setInstagramAccountUsername(cleanUser);
+        }
+        saveAndSyncUser(user);
+        return updated;
+    }
+
+    private InstagramAccountIdentity resolveNumericIdentityFromHintOrToken(
+        String accessToken,
+        String hint,
+        String requestedUsername,
+        AppCredentialsPair appCreds
+    ) {
+        if (!hasText(accessToken)) {
+            return null;
+        }
+        try {
+            InstagramAccountIdentity discovered = resolveInstagramBusinessAccount(accessToken, appCreds);
+            if (discovered != null && isNumericIgId(discovered.igUserId())) {
+                String u = isRealUsername(discovered.username())
+                    ? cleanUsername(discovered.username())
+                    : (isRealUsername(requestedUsername) ? cleanUsername(requestedUsername) : hint);
+                return new InstagramAccountIdentity(
+                    discovered.igUserId(),
+                    isRealUsername(u) ? u : PLACEHOLDER_USERNAME
+                );
+            }
+        } catch (Exception ignored) {
+            // Non-fatal fallback: let caller decide whether to keep direct ID or surface BadRequestException
+        }
+        return null;
+    }
+
+    private static boolean isNumericIgId(String value) {
+        return hasText(value) && value.trim().matches("^\\d{5,30}$");
+    }
+
+    private static String extractHandleHint(String raw) {
+        if (!hasText(raw)) return "";
+        String cleaned = raw.trim();
+        Matcher m = Pattern.compile("instagram\\.com/([A-Za-z0-9._]+)").matcher(cleaned);
+        if (m.find()) {
+            cleaned = m.group(1);
+        }
+        return cleanUsername(cleaned);
     }
 
     private String resolveRealInstagramUsername(

@@ -1157,6 +1157,21 @@ export function YoutubePublishBetaPanel({
               )}
             </div>
 
+            {igStatus?.connected && igStatus.igUserId && !/^\d+$/.test(igStatus.igUserId) && (
+              <div className="rounded-xl border border-studio-amber/45 bg-studio-amber/10 px-3.5 py-2.5 text-xs text-studio-amber flex flex-wrap items-center justify-between gap-2">
+                <span>
+                  Saved IG Account ID <code className="font-mono font-bold">{igStatus.igUserId}</code> is a handle rather than a numeric Meta IG Business User ID (<code className="font-mono">1784...</code>). Meta Reels upload will reject handles — paste your token with your numeric IG User ID (or leave it blank for auto-discovery).
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setShowIgTokenForm(true)}
+                  className="rounded-lg border border-studio-amber/50 bg-studio-surface px-2.5 py-1 text-[11px] font-semibold text-studio-ink hover:border-fuchsia-400"
+                >
+                  Update IG User ID
+                </button>
+              </div>
+            )}
+
             <div className="flex flex-wrap items-center gap-2.5">
               <button
                 type="button"
@@ -1311,19 +1326,24 @@ export function YoutubePublishBetaPanel({
                   </div>
                   <div>
                     <label className="block text-[11px] font-medium uppercase tracking-wider text-studio-muted mb-1">
-                      Optional IG Business User ID
+                      Optional Numeric IG Business User ID
                     </label>
                     <input
                       type="text"
                       value={igUserIdInput}
                       onChange={(e) => setIgUserIdInput(e.target.value)}
-                      placeholder="178414..."
+                      placeholder="178414... (digits only, NOT @username)"
                       className="w-full rounded-xl border border-studio-border bg-studio-surface px-3 py-2 text-xs font-mono text-studio-ink focus:border-fuchsia-400 focus:outline-none"
                     />
                   </div>
                 </div>
+                {igUserIdInput.trim() && !/^\d+$/.test(igUserIdInput.trim()) && (
+                  <p className="rounded-lg border border-studio-amber/40 bg-studio-amber/10 px-3 py-1.5 text-[11px] text-studio-amber">
+                    &ldquo;{igUserIdInput.trim()}&rdquo; looks like a handle/username, not a numeric ID. Meta requires digits (e.g. <code className="font-mono">178414...</code>). StudioPulse will try auto-resolving your numeric ID from the token, or leave this blank.
+                  </p>
+                )}
                 <p className="text-[11px] text-studio-muted">
-                  Leave IG User ID blank for auto-discovery across Pages, Business Portfolio, or granular scopes; enter it explicitly if your token omits <code className="font-mono">pages_show_list</code>.
+                  Leave blank for auto-discovery across Pages, Business Portfolio, or granular scopes; if needed, enter the numeric ID (not <code className="font-mono">@handle</code>) from Meta Graph API Explorer (<code className="font-mono">GET /me/accounts?fields=instagram_business_account{"{id,username}"}</code>).
                 </p>
                 <div className="flex justify-end">
                   <button

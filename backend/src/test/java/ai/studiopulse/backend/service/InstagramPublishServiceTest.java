@@ -763,6 +763,167 @@ class InstagramPublishServiceTest {
         assertThat(minOverview.profileName()).isEqualTo("Minimal Name");
     }
 
+    @Test
+    void nonNumericHandleResolutionRepairAndPublishErrors() {
+        // 1. Pasting "@SilentQuestPS5" or URL resolves numeric ID from /me/accounts
+        var handleToNumericSvc = new InstagramPublishService(
+            userRepository,
+            encryptionService,
+            appProperties,
+            objectMapper,
+            (StringRedisTemplate) null,
+            req -> {
+                String u = req.uri().toString();
+                if (u.contains("/me/accounts?fields=")) {
+                    return new TransportResponse(200, "{\"data\":[{\"id\":\"PG_SQ\",\"instagram_business_account\":{\"id\":\"17841401234567890\",\"username\":\"SilentQuestPS5\"}}]}");
+                }
+                return new TransportResponse(404, "{}");
+            },
+            ms -> {}
+        );
+        InstagramConnectionStatusResponse resolved = handleToNumericSvc.connectWithToken(
+            user.getId(),
+            new ConnectInstagramTokenRequest("EAAB_TOK", "https://instagram.com/SilentQuestPS5/", null)
+        );
+        assertThat(resolved.igUserId()).isEqualTo("17841401234567890");
+        assertThat(resolved.connectedUsername()).isEqualTo("SilentQuestPS5");
+
+        // 2. Non-numeric unresolvable handle throws clear BadRequestException instead of saving invalid ID
+        var rejectHandleSvc = new InstagramPublishService(
+            userRepository,
+            encryptionService,
+            appProperties,
+            objectMapper,
+            (StringRedisTemplate) null,
+            req -> new TransportResponse(400, "{\"error\":{\"message\":\"Unsupported post request. Object with ID 'SilentQuestPS5' does not exist\"}}"),
+            ms -> {}
+        );
+        assertThatThrownBy(() -> rejectHandleSvc.connectWithToken(
+            user.getId(),
+            new ConnectInstagramTokenRequest("EAAB_TOK", "SilentQuestPS5", null)
+        )).isInstanceOf(BadRequestException.class)
+          .hasMessageContaining("1784");
+
+        // 3. Previously saved non-numeric "SilentQuestPS5" in DB triggers auto-repair via getStatus/getOverview using graph.instagram.com/me
+        user.setInstagramAccountUsername("instagram_creator");
+        var legacyPayload = encryptionService.encrypt(
+            "{\"accessToken\":\"IGAA_TEST_TOK\",\"expiresAt\":\"2099-01-01T00:00:00Z\",\"igUserId\":\"SilentQuestPS5\",\"username\":\"instagram_creator\"}"
+        );
+        user.setEncryptedInstagramOauth(legacyPayload.cipherText());
+        user.setInstagramOauthIv(legacyPayload.iv());
+
+        var syncMock = Mockito.mock(SupabaseSyncService.class);
+        var repairSvc = new InstagramPublishService(
+            userRepository,
+            encryptionService,
+            appProperties,
+            objectMapper,
+            (StringRedisTemplate) null,
+            req -> {
+                String u = req.uri().toString();
+                if (u.contains("graph.instagram.com/v22.0/me?fields=")) {
+                    return new TransportResponse(200, "{\"user_id\":\"17841409998887776\",\"username\":\"SilentQuestPS5\"}");
+                }
+                if (u.contains("graph.instagram.com/v22.0/17841409998887776/media_publish")) {
+                    return new TransportResponse(200, "{\"id\":\"MED_IGAA_1\"}");
+                }
+                if (u.contains("graph.instagram.com/v22.0/17841409998887776/media")) {
+                    return new TransportResponse(200, "{\"id\":\"CONT_IGAA_1\"}");
+                }
+                if (u.contains("rupload.facebook.com")) {
+                    return new TransportResponse(200, "{\"success\":true}");
+                }
+                if (u.contains("graph.instagram.com/v22.0/CONT_IGAA_1")) {
+                    return new TransportResponse(200, "{\"status_code\":\"FINISHED\"}");
+                }
+                if (u.contains("graph.instagram.com/v22.0/MED_IGAA_1")) {
+                    return new TransportResponse(200, "{\"permalink\":\"https://www.instagram.com/reel/IGAA1/\"}");
+                }
+                return new TransportResponse(404, "{}");
+            },
+            ms -> {}
+        );
+        org.springframework.test.util.ReflectionTestUtils.setField(repairSvc, "supabaseSyncService", syncMock);
+        InstagramConnectionStatusResponse repairedStatus = repairSvc.getStatus(user.getId());
+        assertThat(repairedStatus.igUserId()).isEqualTo("17841409998887776");
+        assertThat(repairedStatus.connectedUsername()).isEqualTo("SilentQuestPS5");
+        assertThat(user.getInstagramAccountUsername()).isEqualTo("SilentQuestPS5");
+        Mockito.verify(syncMock, Mockito.atLeastOnce()).syncUser(user);
+
+        UploadedInstagramReelResult igaaReel = repairSvc.uploadReelVideo(
+            user.getId(), "IGAA Reel", new byte[] {1, 2, 3}, "video/mp4", null
+        );
+        assertThat(igaaReel.permalink()).isEqualTo("https://www.instagram.com/reel/IGAA1/");
+
+        // 4. Unrepaired non-numeric ID in DB produces actionable BadRequestException on uploadReelVideo when Meta returns does not exist
+        user.setEncryptedInstagramOauth(legacyPayload.cipherText());
+        user.setInstagramOauthIv(legacyPayload.iv());
+        var failUploadSvc = new InstagramPublishService(
+            userRepository,
+            encryptionService,
+            appProperties,
+            objectMapper,
+            (StringRedisTemplate) null,
+            req -> {
+                String u = req.uri().toString();
+                if (u.contains("/SilentQuestPS5/media")) {
+                    return new TransportResponse(400, "{\"error\":{\"message\":\"Unsupported post request. Object with ID 'SilentQuestPS5' does not exist\"}}");
+                }
+                return new TransportResponse(404, "{}");
+            },
+            ms -> {}
+        );
+        assertThatThrownBy(() -> failUploadSvc.uploadReelVideo(user.getId(), "cap", new byte[] {1, 2}, "video/mp4", null))
+            .isInstanceOf(BadRequestException.class)
+            .hasMessageContaining("numeric IG Business User ID");
+
+        // 5. getOverview() repairs legacy non-numeric ID and uploadReelVideo falls back to IG_GRAPH_BASE on FB token rejection
+        user.setInstagramAccountUsername("instagram_creator");
+        var fbRejectPayload = encryptionService.encrypt(
+            "{\"accessToken\":\"EAAB_HYBRID_TOK\",\"expiresAt\":\"2099-01-01T00:00:00Z\",\"igUserId\":\"SilentQuestPS5\",\"username\":\"instagram_creator\"}"
+        );
+        user.setEncryptedInstagramOauth(fbRejectPayload.cipherText());
+        user.setInstagramOauthIv(fbRejectPayload.iv());
+        var hybridSvc = new InstagramPublishService(
+            userRepository,
+            encryptionService,
+            appProperties,
+            objectMapper,
+            (StringRedisTemplate) null,
+            req -> {
+                String u = req.uri().toString();
+                if (u.contains("/me/accounts?fields=")) {
+                    return new TransportResponse(200, "{\"data\":[{\"id\":\"PG_HYB\",\"instagram_business_account\":{\"id\":\"17841405556667778\",\"username\":\"SilentQuestPS5\"}}]}");
+                }
+                if (u.contains("graph.facebook.com/v22.0/17841405556667778/media")) {
+                    return new TransportResponse(400, "{\"error\":{\"message\":\"Cannot parse access token\"}}");
+                }
+                if (u.contains("graph.instagram.com/v22.0/17841405556667778/media_publish")) {
+                    return new TransportResponse(200, "{\"id\":\"MED_HYB_1\"}");
+                }
+                if (u.contains("graph.instagram.com/v22.0/17841405556667778/media")) {
+                    return new TransportResponse(200, "{\"id\":\"CONT_HYB_1\"}");
+                }
+                if (u.contains("rupload.facebook.com")) {
+                    return new TransportResponse(200, "{\"success\":true}");
+                }
+                if (u.contains("graph.instagram.com/v22.0/CONT_HYB_1")) {
+                    return new TransportResponse(200, "{\"status_code\":\"FINISHED\"}");
+                }
+                if (u.contains("graph.instagram.com/v22.0/MED_HYB_1")) {
+                    return new TransportResponse(200, "{\"permalink\":\"https://www.instagram.com/reel/HYB1/\"}");
+                }
+                return new TransportResponse(404, "{}");
+            },
+            ms -> {}
+        );
+        var hybridOverview = hybridSvc.getOverview(user.getId());
+        assertThat(hybridOverview.igUserId()).isEqualTo("17841405556667778");
+        assertThat(hybridOverview.username()).isEqualTo("SilentQuestPS5");
+        assertThat(hybridSvc.uploadReelVideo(user.getId(), "Hybrid", new byte[] {1, 2}, "video/mp4", null).permalink())
+            .isEqualTo("https://www.instagram.com/reel/HYB1/");
+    }
+
     private static String extractQueryParam(String url, String key) {
         String query = url.substring(url.indexOf('?') + 1);
         for (String pair : query.split("&")) {
