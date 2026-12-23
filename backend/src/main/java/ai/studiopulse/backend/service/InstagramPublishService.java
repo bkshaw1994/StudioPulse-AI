@@ -858,24 +858,36 @@ public class InstagramPublishService {
             .header("Authorization", "OAuth " + oauth.accessToken())
             .header("offset", "0")
             .header("file_size", String.valueOf(preparedBytes.length))
-            .header("Content-Type", "video/mp4")
             .timeout(Duration.ofMinutes(3))
             .POST(HttpRequest.BodyPublishers.ofByteArray(preparedBytes))
             .build();
+        long uploadStartMs = System.currentTimeMillis();
         TransportResponse binaryRes = httpTransport.execute(binaryReq);
         if (binaryRes.statusCode() < 200 || binaryRes.statusCode() >= 300) {
+            long elapsedMs = System.currentTimeMillis() - uploadStartMs;
             log.warn(
-                "Meta Reels binary upload failed: status={}, uri={}, bytes={}, body={}",
+                "Meta Reels binary upload failed: status={}, elapsedMs={}, uri={}, bytes={}, body={}",
                 binaryRes.statusCode(),
+                elapsedMs,
                 uploadUri,
                 preparedBytes.length,
                 binaryRes.body()
             );
+            String baseError = extractMetaError(binaryRes.body());
+            if (binaryRes.body() != null && binaryRes.body().contains("ProcessingFailedError")) {
+                throw new AiServiceException(
+                    HttpStatus.BAD_GATEWAY,
+                    "Instagram Video Upload Failed",
+                    "Meta rejected video binary upload (HTTP " + binaryRes.statusCode() + ", "
+                        + String.format(Locale.ROOT, "%.1f MB", preparedBytes.length / (1024.0 * 1024.0))
+                        + " in " + elapsedMs + "ms): " + baseError
+                        + ". Note: Meta's direct binary upload (rupload.facebook.com) often rejects clips over ~40 seconds or high-bitrate mixes; try a single highlight Short under 40s or re-cut."
+                );
+            }
             throw new AiServiceException(
                 HttpStatus.BAD_GATEWAY,
                 "Instagram Video Upload Failed",
-                "Meta rejected video binary upload (HTTP " + binaryRes.statusCode() + "): "
-                    + extractMetaError(binaryRes.body())
+                "Meta rejected video binary upload (HTTP " + binaryRes.statusCode() + "): " + baseError
             );
         }
 
@@ -956,12 +968,12 @@ public class InstagramPublishService {
             cmd.add("-i");
             cmd.add("anullsrc=channel_layout=stereo:sample_rate=48000");
         }
+        cmd.add("-map_metadata");
+        cmd.add("-1");
         cmd.add("-vf");
-        cmd.add("scale=w='min(1080,iw)':h='trunc(ow/dar/2)*2',setsar=1");
-        cmd.add("-pix_fmt");
-        cmd.add("yuv420p");
-        cmd.add("-r");
-        cmd.add("30");
+        cmd.add("sidedata=mode=delete,scale=w='min(720,iw)':h='trunc(ow/dar/2)*2',format=yuv420p,fps=30,setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv,setpts=PTS-STARTPTS,setsar=1");
+        cmd.add("-af");
+        cmd.add("asetpts=PTS-STARTPTS");
         cmd.add("-g");
         cmd.add("60");
         cmd.add("-c:v");
@@ -972,8 +984,12 @@ public class InstagramPublishService {
         cmd.add("4.0");
         cmd.add("-preset");
         cmd.add("veryfast");
-        cmd.add("-crf");
-        cmd.add("23");
+        cmd.add("-b:v");
+        cmd.add("1400k");
+        cmd.add("-maxrate");
+        cmd.add("1800k");
+        cmd.add("-bufsize");
+        cmd.add("3600k");
         if (synthAudio) {
             cmd.add("-map");
             cmd.add("0:v:0");
@@ -992,7 +1008,7 @@ public class InstagramPublishService {
         cmd.add("-ac");
         cmd.add("2");
         cmd.add("-b:a");
-        cmd.add("128k");
+        cmd.add("96k");
         cmd.add("-shortest");
         cmd.add("-movflags");
         cmd.add("+faststart");

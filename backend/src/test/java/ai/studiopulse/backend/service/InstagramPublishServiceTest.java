@@ -160,7 +160,7 @@ class InstagramPublishServiceTest {
         assertThat(binaryUploadReq.get().headers().firstValue("Authorization"))
             .contains("OAuth IG_LONG_TOKEN");
         assertThat(binaryUploadReq.get().headers().firstValue("offset")).contains("0");
-        assertThat(binaryUploadReq.get().headers().firstValue("Content-Type")).contains("video/mp4");
+        assertThat(binaryUploadReq.get().headers().firstValue("Content-Type")).isEmpty();
 
         // Direct token connect + disconnect
         InstagramConnectionStatusResponse tokenConn = controller.connectWithToken(
@@ -946,6 +946,30 @@ class InstagramPublishServiceTest {
         assertThatThrownBy(() -> htmlFailSvc.uploadReelVideo(user.getId(), "cap", new byte[] {1, 2}, "video/mp4", null))
             .isInstanceOf(AiServiceException.class)
             .hasMessageContaining("Facebook | Error");
+
+        // ProcessingFailedError produces clear 40-second guidance
+        var procFailSvc = new InstagramPublishService(
+            userRepository,
+            encryptionService,
+            appProperties,
+            objectMapper,
+            (StringRedisTemplate) null,
+            req -> {
+                String u = req.uri().toString();
+                if (u.contains("/17841405556667778/media")) {
+                    return new TransportResponse(200, "{\"id\":\"CONT_PROC_1\"}");
+                }
+                if (u.contains("rupload.facebook.com")) {
+                    return new TransportResponse(400, "{\"debug_info\":{\"retriable\":false,\"type\":\"ProcessingFailedError\",\"message\":\"Request processing failed\"}}");
+                }
+                return new TransportResponse(404, "{}");
+            },
+            ms -> {}
+        );
+        assertThatThrownBy(() -> procFailSvc.uploadReelVideo(user.getId(), "cap", new byte[] {1, 2}, "video/mp4", null))
+            .isInstanceOf(AiServiceException.class)
+            .hasMessageContaining("ProcessingFailedError")
+            .hasMessageContaining("40 seconds");
 
         // 7. normalizeVideoForInstagramReels handles missing ffmpeg, primary transcode, and silent-audio fallback cleanly
         var smallBytes = new byte[] {1, 2, 3};
