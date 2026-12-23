@@ -25,6 +25,7 @@ import ai.studiopulse.backend.entity.User;
 import ai.studiopulse.backend.entity.WorkspaceProject;
 import ai.studiopulse.backend.exception.AiServiceException;
 import ai.studiopulse.backend.exception.BadRequestException;
+import ai.studiopulse.backend.exception.GlobalExceptionHandler;
 import ai.studiopulse.backend.repository.GenerationRunRepository;
 import ai.studiopulse.backend.security.UploadSecurityValidator;
 import ai.studiopulse.backend.service.SettingsService.ResolvedApiKey;
@@ -1469,7 +1470,7 @@ public class AiOrchestratorService {
         if (ex == null || ex.getMessage() == null || ex.getMessage().isBlank()) {
             return "Upstream Gemini API request failed.";
         }
-        return ex.getMessage();
+        return GlobalExceptionHandler.sanitizeDetail(ex.getMessage());
     }
 
     private static String truncate(String text, int maxLen) {

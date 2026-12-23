@@ -97,6 +97,7 @@ public final class YoutubePublishDtos {
 
     public record ThumbnailUploadRequest(
         @NotBlank(message = "Image data URL is required")
+        @Size(max = 2_800_000, message = "Image payload exceeds 2 MB limit")
         String imageDataUrl
     ) {}
 

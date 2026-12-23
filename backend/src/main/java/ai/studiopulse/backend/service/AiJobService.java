@@ -22,6 +22,7 @@ public class AiJobService {
 
     private static final String JOB_KEY_PREFIX = "studiopulse:ai:job:";
     private static final Duration JOB_TTL = Duration.ofHours(2);
+    private static final int MAX_LOCAL_JOBS = 500;
 
     public record AiJobStatusResponse(
         String jobId,
@@ -39,6 +40,19 @@ public class AiJobService {
     private final Map<String, AiJobStatusResponse> localJobStore = new ConcurrentHashMap<>();
 
     public void save(AiJobStatusResponse job) {
+        if (localJobStore.size() >= MAX_LOCAL_JOBS) {
+            Instant cutoff = Instant.now().minus(JOB_TTL);
+            localJobStore.entrySet().removeIf(e -> e.getValue().updatedAt() == null || e.getValue().updatedAt().isBefore(cutoff));
+            if (localJobStore.size() >= MAX_LOCAL_JOBS) {
+                var it = localJobStore.entrySet().iterator();
+                int remove = (localJobStore.size() - MAX_LOCAL_JOBS) + 32;
+                while (it.hasNext() && remove > 0) {
+                    it.next();
+                    it.remove();
+                    remove--;
+                }
+            }
+        }
         localJobStore.put(job.jobId(), job);
         if (redisTemplate != null) {
             try {

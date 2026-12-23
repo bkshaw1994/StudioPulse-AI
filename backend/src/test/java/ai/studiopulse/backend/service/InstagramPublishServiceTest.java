@@ -343,6 +343,8 @@ class InstagramPublishServiceTest {
 
         assertThat(service.getStatus(user.getId()).serverDefaultAvailable()).isTrue();
         assertThat(service.handleOauthCallback("", "", null)).contains("Missing+authorization+code");
+        assertThat(service.handleOauthCallback("code", "s0", "access_denied")).contains("declined+or+failed");
+        assertThat(service.handleOauthCallback("", "s0", null)).contains("Missing+authorization+code+parameter");
 
         stage.set(1);
         assertThat(service.handleOauthCallback("code", "s1", null)).contains("Invalid+code");

@@ -5,6 +5,9 @@ import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.JwtException;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.security.Keys;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.core.env.Environment;
+import org.springframework.core.env.Profiles;
 import org.springframework.stereotype.Service;
 
 import javax.crypto.SecretKey;
@@ -17,13 +20,24 @@ import java.util.UUID;
 @Service
 public class JwtService {
 
+    private static final String KNOWN_DEV_DEFAULT = "studiopulse-dev-secret-key-change-me-in-production-32chars";
+
     private final SecretKey signingKey;
     private final long expirationMs;
 
     public JwtService(AppProperties appProperties) {
+        this(appProperties, null);
+    }
+
+    @Autowired
+    public JwtService(AppProperties appProperties, Environment env) {
         String rawSecret = appProperties.getJwt().getSecret();
         if (rawSecret == null || rawSecret.isBlank()) {
             throw new IllegalStateException("app.jwt.secret must be configured");
+        }
+        if (env != null && !env.acceptsProfiles(Profiles.of("dev", "test"))
+            && (KNOWN_DEV_DEFAULT.equals(rawSecret.trim()) || rawSecret.trim().length() < 32)) {
+            throw new IllegalStateException("JWT_SECRET must be at least 32 characters and not the development default in production");
         }
         this.signingKey = deriveKey(rawSecret);
         this.expirationMs = appProperties.getJwt().getExpirationMs();

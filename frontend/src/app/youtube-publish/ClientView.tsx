@@ -24,14 +24,17 @@ export default function YoutubePublishBetaPage() {
     }
     const errParam = params.get("oauthError");
     if (errParam) {
-      setOauthError(errParam);
+      setOauthError(errParam.replace(/[\u0000-\u001F\u007F<>]/g, "").slice(0, 220));
     }
     const igOauth = params.get("ig_oauth");
     if (igOauth === "connected") {
       setOauthNotice("Instagram Reels connected successfully via Meta Business Login! You can now publish 9:16 Reels directly from Shorts Queue.");
       setInitialPlatform("instagram");
     } else if (igOauth === "error") {
-      setOauthError(params.get("ig_message") || "Instagram OAuth failed. Check Meta App ID, Secret, and Redirect URI.");
+      const safeIgMsg = (params.get("ig_message") || "")
+        .replace(/[\u0000-\u001F\u007F<>]/g, "")
+        .slice(0, 220);
+      setOauthError(safeIgMsg || "Instagram OAuth failed. Check Meta App ID, Secret, and Redirect URI.");
       setInitialPlatform("instagram");
     } else if (window.location.hash === "#instagram-reels") {
       setInitialPlatform("instagram");

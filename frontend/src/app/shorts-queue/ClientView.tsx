@@ -53,6 +53,7 @@ import {
   SHORT_EDIT_STYLE_OPTIONS,
   toDatetimeLocalValue,
 } from "@/lib/shortsQueue";
+import { safeHttpUrl, safeOauthAuthorizeUrl } from "@/lib/safeUrl";
 import { useStudioWorkspace } from "@/store/useStudioWorkspace";
 import { ChannelVideoDto, InstagramConnectionStatusResponse, QueuedShortResponse, QueuedShortStatus, ShortCutMode, ShortEditStyle, YoutubeConnectionStatusResponse } from "@/types/api";
 
@@ -216,7 +217,11 @@ export default function ShortsQueuePage() {
     setConnectingYoutube(true);
     try {
       const res = await api.getYoutubeOauthAuthorizeUrl();
-      window.location.href = res.authorizeUrl;
+      const safeUrl = safeOauthAuthorizeUrl(res.authorizeUrl);
+      if (!safeUrl) {
+        throw new Error("Blocked unexpected OAuth authorize redirect host.");
+      }
+      window.location.href = safeUrl;
     } catch (err) {
       setLocalError(err instanceof Error ? err.message : "Failed to start YouTube OAuth flow");
       setConnectingYoutube(false);
@@ -1603,7 +1608,12 @@ export default function ShortsQueuePage() {
 
         {/* Pre-Post 9:16 Vertical Short Preview Modal */}
         {previewShort && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={`Short preview: ${previewShort.shortTitle}`}
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+          >
             <div className="w-full max-w-4xl max-h-[92vh] overflow-y-auto rounded-2xl border border-studio-border bg-studio-surface p-5 sm:p-6 shadow-2xl space-y-5">
               <div className="flex items-start justify-between gap-3 border-b border-studio-border pb-3">
                 <div>

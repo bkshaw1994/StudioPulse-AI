@@ -22,6 +22,8 @@ const nextConfig: NextConfig = {
     remotePatterns: [
       { protocol: "https", hostname: "i.ytimg.com" },
       { protocol: "https", hostname: "yt3.ggpht.com" },
+      { protocol: "https", hostname: "**.cdninstagram.com" },
+      { protocol: "https", hostname: "**.fbcdn.net" },
     ],
   },
   headers() {
@@ -33,6 +35,7 @@ const nextConfig: NextConfig = {
           { key: "X-Frame-Options", value: "DENY" },
           { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
           { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=()" },
+          { key: "Strict-Transport-Security", value: "max-age=63072000; includeSubDomains; preload" },
           {
             key: "Content-Security-Policy",
             value: [
@@ -40,10 +43,12 @@ const nextConfig: NextConfig = {
               "base-uri 'self'",
               "frame-ancestors 'none'",
               "object-src 'none'",
-              "script-src 'self' 'unsafe-inline' 'unsafe-eval'",
+              "form-action 'self'",
+              `script-src 'self' 'unsafe-inline'${isDev ? " 'unsafe-eval'" : ""}`,
               "style-src 'self' 'unsafe-inline'",
+              "frame-src 'self' https://www.youtube.com https://www.youtube-nocookie.com",
               `connect-src 'self' ${apiOrigin}${localOrigins}`,
-              "img-src 'self' data: blob: https://i.ytimg.com https://yt3.ggpht.com",
+              "img-src 'self' data: blob: https://i.ytimg.com https://yt3.ggpht.com https://*.cdninstagram.com https://*.fbcdn.net",
               `media-src 'self' blob: ${apiOrigin}${localOrigins}`,
             ].join("; "),
           },

@@ -424,6 +424,7 @@ export function StudioShell({
                 type="button"
                 onClick={toggleCollapsed}
                 title={compact ? "Expand sidebar" : "Collapse sidebar"}
+                aria-label={compact ? "Expand sidebar" : "Collapse sidebar"}
                 className="hidden lg:inline-flex rounded-lg p-1.5 text-studio-muted hover:bg-studio-elevated hover:text-studio-ink"
               >
                 {compact ? (
@@ -535,6 +536,7 @@ export function StudioShell({
                 type="button"
                 onClick={handleLogout}
                 title="Sign out"
+                aria-label="Sign out"
                 className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-studio-border bg-studio-surface text-studio-muted hover:border-studio-rose/50 hover:text-studio-rose"
               >
                 <LogOut className="h-3.5 w-3.5" />
@@ -548,7 +550,7 @@ export function StudioShell({
               <a
                 href="https://bishal-portfolio-chi.vercel.app/"
                 target="_blank"
-                rel="noreferrer"
+                rel="noopener noreferrer"
                 className="font-semibold text-studio-accent hover:underline"
               >
                 Bishal Kumar Shaw

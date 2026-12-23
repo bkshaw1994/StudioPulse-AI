@@ -92,8 +92,16 @@ public class SettingsService {
         }
 
         int used = user.getDailyFreeRunsUsed() != null ? user.getDailyFreeRunsUsed() : 0;
+        int limit = Math.max(1, appProperties.getQuota().getDailyFreeRuns());
 
         if (consumeFreeQuota) {
+            if (used >= limit) {
+                throw new AiServiceException(
+                    HttpStatus.TOO_MANY_REQUESTS,
+                    "Daily Free Quota Reached",
+                    "Daily free AI quota (" + limit + " runs) reached. Add your personal Gemini API key in Settings for unlimited runs."
+                );
+            }
             user.setDailyFreeRunsUsed(used + 1);
             User savedQuota = userRepository.save(user);
             if (supabaseSyncService != null) {

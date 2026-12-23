@@ -446,16 +446,19 @@ public class YoutubePublishService {
     @Transactional
     public String handleOauthCallback(String code, String state, String errorParam) {
         String frontendBase = getFrontendBaseUrl();
-        if (hasText(errorParam)) {
-            return frontendBase + "/youtube-publish?oauthError=" + urlEncode("Google OAuth declined: " + errorParam);
-        }
-        if (!hasText(code) || !hasText(state)) {
-            return frontendBase + "/youtube-publish?oauthError=" + urlEncode("Missing OAuth code or state parameter.");
+        if (!hasText(state)) {
+            return frontendBase + "/youtube-publish?oauthError=" + urlEncode("Missing OAuth state parameter.");
         }
 
         UUID userId = consumeOauthState(state.trim());
         if (userId == null) {
             return frontendBase + "/youtube-publish?oauthError=" + urlEncode("OAuth session expired. Please try connecting again.");
+        }
+        if (hasText(errorParam)) {
+            return frontendBase + "/youtube-publish?oauthError=" + urlEncode("Google OAuth authorization was declined or failed.");
+        }
+        if (!hasText(code)) {
+            return frontendBase + "/youtube-publish?oauthError=" + urlEncode("Missing OAuth authorization code.");
         }
 
         try {
@@ -1620,8 +1623,12 @@ public class YoutubePublishService {
         if (!"image/png".equals(mimeType) && !"image/jpeg".equals(mimeType)) {
             throw new BadRequestException("YouTube thumbnails must be PNG or JPEG");
         }
+        String encodedPayload = trimmed.substring(comma + 1);
+        if (encodedPayload.length() > (UploadSecurityValidator.MAX_THUMBNAIL_BYTES * 4L / 3L) + 16) {
+            throw new BadRequestException("Uploaded thumbnail exceeds 2 MB limit");
+        }
         try {
-            byte[] bytes = Base64.getDecoder().decode(trimmed.substring(comma + 1));
+            byte[] bytes = Base64.getDecoder().decode(encodedPayload);
             String verifiedMime = UploadSecurityValidator.validateImagePayload(
                 bytes,
                 mimeType,
@@ -2057,7 +2064,7 @@ public class YoutubePublishService {
     static final class JavaHttpTransport implements HttpTransport {
         private final HttpClient client = HttpClient.newBuilder()
             .connectTimeout(Duration.ofSeconds(10))
-            .followRedirects(HttpClient.Redirect.NORMAL)
+            .followRedirects(HttpClient.Redirect.NEVER)
             .build();
 
         @Override
@@ -2069,7 +2076,7 @@ public class YoutubePublishService {
                 throw new AiServiceException(
                     HttpStatus.BAD_GATEWAY,
                     "YouTube Network Error",
-                    "Failed to contact Google/YouTube API: " + ex.getMessage(),
+                    "Failed to contact external OAuth/video API (" + ex.getClass().getSimpleName() + ")",
                     ex
                 );
             }

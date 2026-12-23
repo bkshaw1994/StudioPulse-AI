@@ -1,8 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import {
   ArrowRight,
   BarChart3,
@@ -20,6 +19,7 @@ import {
   Loader2,
   Play,
   ArrowLeftRight,
+  RefreshCw,
   Send,
   Sparkles,
   Trash2,
@@ -40,6 +40,7 @@ import { paginateItems } from "@/lib/pagination";
 import { useAppDispatch } from "@/store/hooks";
 import { useStudioWorkspace } from "@/store/useStudioWorkspace";
 import {
+  bootstrapWorkspace,
   connectChannelThunk,
   deleteRunThunk,
   markOnboardingCompleted,
@@ -160,14 +161,17 @@ export default function ChannelDashboardPage() {
     }
   }, [aiStatus, selectedModel]);
 
+  const channelUrlInitRef = useRef<string | null>(null);
+
   useEffect(() => {
     if (channel) {
       setTone(channel.defaultTone);
-      if (channel.youtubeUrl && !connectUrl) {
+      if (channel.youtubeUrl && channelUrlInitRef.current !== channel.youtubeUrl) {
+        channelUrlInitRef.current = channel.youtubeUrl;
         setConnectUrl(channel.youtubeUrl);
       }
     }
-  }, [channel, connectUrl]);
+  }, [channel]);
 
   useEffect(() => {
     if (!activeRun && packagingRuns.length > 0) {
@@ -322,6 +326,32 @@ export default function ChannelDashboardPage() {
 
   if (loading) {
     return <StudioLoadingState />;
+  }
+
+  if (!channel && workspaceError) {
+    return (
+      <StudioShell
+        user={user}
+        aiConfigured={aiStatus?.configured}
+        pageTitle="Channel Studio"
+        pageSubtitle="Workspace Load Error"
+      >
+        <main className="mx-auto flex w-full max-w-xl flex-1 items-center justify-center p-6">
+          <div className="w-full rounded-2xl border border-studio-rose/40 bg-studio-surface p-6 text-center space-y-4">
+            <h1 className="text-lg font-bold text-studio-ink">Could not load your workspace</h1>
+            <p className="text-xs text-studio-rose">{workspaceError}</p>
+            <button
+              type="button"
+              onClick={() => void dispatch(bootstrapWorkspace())}
+              className="inline-flex items-center gap-2 rounded-xl bg-studio-accent px-4 py-2 text-xs font-semibold text-studio-accent-ink"
+            >
+              <RefreshCw className="h-3.5 w-3.5" />
+              Retry Workspace Load
+            </button>
+          </div>
+        </main>
+      </StudioShell>
+    );
   }
 
   // Onboarding: User hasn't connected their YouTube channel yet

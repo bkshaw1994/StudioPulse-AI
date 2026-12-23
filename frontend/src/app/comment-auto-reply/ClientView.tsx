@@ -96,7 +96,7 @@ function getAttemptBadge(comment: YoutubeRecentCommentItem): {
 }
 
 export default function CommentAutoReplyPage() {
-  const { user, aiStatus } = useStudioWorkspace();
+  const { user, aiStatus, loading: workspaceLoading } = useStudioWorkspace();
   const [settings, setSettings] = useState<YoutubeAutoReplySettingsResponse | null>(null);
   const [instructions, setInstructions] = useState("");
   const [enabled, setEnabled] = useState(false);
@@ -169,8 +169,9 @@ export default function CommentAutoReplyPage() {
   }, [handleLoadRecentComments]);
 
   useEffect(() => {
+    if (workspaceLoading || !user) return;
     void loadSettings();
-  }, [loadSettings]);
+  }, [workspaceLoading, user, loadSettings]);
 
   useAutoRefreshRequest((source) => {
     if (youtubeConnected) {

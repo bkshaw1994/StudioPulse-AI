@@ -26,6 +26,7 @@ import { CopyButton } from "@/components/CopyButton";
 import { HydrationSafeDateTime } from "@/components/HydrationSafeDateTime";
 import { useAutoRefreshRequest } from "@/hooks/useAutoRefreshRequest";
 import { api } from "@/lib/api";
+import { safeOauthAuthorizeUrl } from "@/lib/safeUrl";
 import {
   ChannelVideoDto,
   InstagramConnectionStatusResponse,
@@ -270,7 +271,11 @@ export function YoutubePublishBetaPanel({
     setConnectingOauth(true);
     try {
       const res = await api.getYoutubeOauthAuthorizeUrl();
-      window.location.href = res.authorizeUrl;
+      const safeUrl = safeOauthAuthorizeUrl(res.authorizeUrl);
+      if (!safeUrl) {
+        throw new Error("Blocked unexpected YouTube OAuth redirect host.");
+      }
+      window.location.href = safeUrl;
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to start YouTube OAuth flow");
       setConnectingOauth(false);
@@ -349,7 +354,11 @@ export function YoutubePublishBetaPanel({
     setConnectingIg(true);
     try {
       const res = await api.getInstagramAuthorizeUrl();
-      window.location.href = res.authorizeUrl;
+      const safeUrl = safeOauthAuthorizeUrl(res.authorizeUrl);
+      if (!safeUrl) {
+        throw new Error("Blocked unexpected Instagram OAuth redirect host.");
+      }
+      window.location.href = safeUrl;
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to start Instagram OAuth flow");
       setConnectingIg(false);

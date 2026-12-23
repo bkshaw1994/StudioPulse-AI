@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import { GraphRangeButtons } from "@/components/GraphRangeButtons";
 import { PaginationBar } from "@/components/PaginationBar";
+import { safeHttpUrl } from "@/lib/safeUrl";
 import {
   computeFormatMetrics,
   formatAvgDeltaPct,
@@ -195,10 +196,10 @@ export function ChannelAnalyticsDashboard({
       <section className="rounded-2xl border border-studio-border bg-studio-surface p-5">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-3.5">
-            {snapshot.avatarUrl ? (
+            {safeHttpUrl(snapshot.avatarUrl) ? (
               // eslint-disable-next-line @next/next/no-img-element
               <img
-                src={snapshot.avatarUrl}
+                src={safeHttpUrl(snapshot.avatarUrl)}
                 alt={snapshot.channelTitle}
                 className="h-12 w-12 rounded-full border border-studio-border object-cover"
               />
@@ -243,9 +244,9 @@ export function ChannelAnalyticsDashboard({
                 )}
               </div>
               <a
-                href={snapshot.channelUrl}
+                href={safeHttpUrl(snapshot.channelUrl) ?? "#"}
                 target="_blank"
-                rel="noreferrer"
+                rel="noopener noreferrer"
                 className="mt-0.5 inline-flex items-center gap-1 text-xs text-studio-pulse hover:underline font-mono"
               >
                 {snapshot.channelUrl}
@@ -980,17 +981,17 @@ export function ChannelAnalyticsDashboard({
                     className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl border border-studio-border bg-studio-bg p-3 transition hover:border-studio-accent/50"
                   >
                     <div className="flex flex-col sm:flex-row sm:items-start gap-3 min-w-0 flex-1">
-                      {video.thumbnailUrl && (
+                      {safeHttpUrl(video.thumbnailUrl) && (
                         isInstagram ? (
                           <a
-                            href={video.url}
+                            href={safeHttpUrl(video.url) ?? "#"}
                             target="_blank"
-                            rel="noreferrer"
+                            rel="noopener noreferrer"
                             className="shrink-0 w-full sm:w-auto"
                           >
                             {/* eslint-disable-next-line @next/next/no-img-element */}
                             <img
-                              src={video.thumbnailUrl}
+                              src={safeHttpUrl(video.thumbnailUrl)}
                               alt={video.title}
                               className="w-full sm:w-28 aspect-video sm:aspect-auto sm:h-16 rounded-lg border border-studio-border object-cover transition hover:border-fuchsia-400"
                             />
@@ -999,7 +1000,7 @@ export function ChannelAnalyticsDashboard({
                           <Link href={`/videos/${video.videoId}`} className="shrink-0 w-full sm:w-auto">
                             {/* eslint-disable-next-line @next/next/no-img-element */}
                             <img
-                              src={video.thumbnailUrl}
+                              src={safeHttpUrl(video.thumbnailUrl)}
                               alt={video.title}
                               className="w-full sm:w-28 aspect-video sm:aspect-auto sm:h-16 rounded-lg border border-studio-border object-cover transition hover:border-studio-accent"
                             />
@@ -1036,9 +1037,9 @@ export function ChannelAnalyticsDashboard({
 
                         {isInstagram ? (
                           <a
-                            href={video.url}
+                            href={safeHttpUrl(video.url) ?? "#"}
                             target="_blank"
-                            rel="noreferrer"
+                            rel="noopener noreferrer"
                             className="block text-sm font-semibold text-studio-ink line-clamp-1 hover:text-fuchsia-300 transition"
                           >
                             {video.title}
@@ -1079,9 +1080,9 @@ export function ChannelAnalyticsDashboard({
 
                     <div className="flex flex-wrap items-center justify-end gap-2 w-full sm:w-auto shrink-0">
                       <a
-                        href={video.url}
+                        href={safeHttpUrl(video.url) ?? "#"}
                         target="_blank"
-                        rel="noreferrer"
+                        rel="noopener noreferrer"
                         className="inline-flex items-center gap-1 rounded-lg border border-studio-border bg-studio-surface px-2.5 py-1.5 text-xs text-studio-muted hover:text-studio-ink"
                       >
                         <ExternalLink className="h-3.5 w-3.5" />
