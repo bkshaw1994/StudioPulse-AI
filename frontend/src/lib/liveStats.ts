@@ -4,11 +4,99 @@ export interface LiveStatsSummary {
   subscribersDisplay: string;
   viewsCount: number | null;
   viewsDisplay: string;
+  likesCount: number | null;
+  likesDisplay: string;
   moneyEarnedUsd: number | null;
   moneyEarnedDisplay: string;
   moneySynced: boolean;
   commentsCount: number | null;
   commentsDisplay: string;
+}
+
+export interface FormatLikesStats {
+  longVideosCount: number;
+  shortsCount: number;
+  longLikesCount: number | null;
+  longLikesDisplay: string;
+  avgLongLikesDisplay: string;
+  shortLikesCount: number | null;
+  shortLikesDisplay: string;
+  avgShortLikesDisplay: string;
+  topLongVideoLikes: number | null;
+  topShortLikes: number | null;
+}
+
+/** Breaks down channel likes across Long Videos and Shorts, including averages and top single-upload highs. */
+export function computeFormatLikesStats(snapshot: ChannelSnapshotDto | null): FormatLikesStats {
+  if (!snapshot) {
+    return {
+      longVideosCount: 0,
+      shortsCount: 0,
+      longLikesCount: null,
+      longLikesDisplay: "—",
+      avgLongLikesDisplay: "—",
+      shortLikesCount: null,
+      shortLikesDisplay: "—",
+      avgShortLikesDisplay: "—",
+      topLongVideoLikes: null,
+      topShortLikes: null,
+    };
+  }
+
+  let longVideosCount = 0;
+  let shortsCount = 0;
+  let longLikesSum = 0;
+  let shortLikesSum = 0;
+  let topLongVideoLikes: number | null = null;
+  let topShortLikes: number | null = null;
+
+  for (const video of snapshot.videos ?? []) {
+    const likes = Number.isFinite(video.ratingCount) && video.ratingCount > 0 ? Math.round(video.ratingCount) : 0;
+    if (video.shortVideo) {
+      shortsCount += 1;
+      shortLikesSum += likes;
+      topShortLikes = topShortLikes == null ? likes : Math.max(topShortLikes, likes);
+    } else {
+      longVideosCount += 1;
+      longLikesSum += likes;
+      topLongVideoLikes = topLongVideoLikes == null ? likes : Math.max(topLongVideoLikes, likes);
+    }
+  }
+
+  const longLikesCount = longVideosCount > 0 ? longLikesSum : null;
+  const shortLikesCount = shortsCount > 0 ? shortLikesSum : null;
+  const avgLongLikes = longLikesCount != null ? Math.round(longLikesCount / longVideosCount) : null;
+  const avgShortLikes = shortLikesCount != null ? Math.round(shortLikesCount / shortsCount) : null;
+
+  return {
+    longVideosCount,
+    shortsCount,
+    longLikesCount,
+    longLikesDisplay: formatLiveCount(longLikesCount),
+    avgLongLikesDisplay: formatLiveCount(avgLongLikes),
+    shortLikesCount,
+    shortLikesDisplay: formatLiveCount(shortLikesCount),
+    avgShortLikesDisplay: formatLiveCount(avgShortLikes),
+    topLongVideoLikes,
+    topShortLikes,
+  };
+}
+
+/** Computes total channel likes from live snapshot totals and per-video like counts without fabricating zeroes when no metrics exist. */
+export function extractChannelLikesCount(snapshot: ChannelSnapshotDto | null): number | null {
+  if (!snapshot) return null;
+  const videoLikesSum = (snapshot.videos ?? []).reduce(
+    (sum, video) =>
+      sum + (Number.isFinite(video.ratingCount) && video.ratingCount > 0 ? video.ratingCount : 0),
+    0
+  );
+  const likesCandidate = Math.max(snapshot.totalLikes ?? 0, videoLikesSum);
+  const hasLikesData =
+    snapshot.totalLikes != null ||
+    Boolean(snapshot.oauthAnalyticsSynced) ||
+    videoLikesSum > 0 ||
+    (snapshot.videos ?? []).length > 0;
+  return hasLikesData ? likesCandidate : null;
 }
 
 /** Formats a numeric subscriber string ("1500 subscribers") or public label ("1.25K subscribers"), or returns "—" when unavailable. */
@@ -46,6 +134,8 @@ export function computeLiveStatsSummary(snapshot: ChannelSnapshotDto | null): Li
       subscribersDisplay: "—",
       viewsCount: null,
       viewsDisplay: "—",
+      likesCount: null,
+      likesDisplay: "—",
       moneyEarnedUsd: null,
       moneyEarnedDisplay: "—",
       moneySynced: false,
@@ -68,6 +158,8 @@ export function computeLiveStatsSummary(snapshot: ChannelSnapshotDto | null): Li
     (snapshot.videos ?? []).length > 0 ||
     viewsCandidate > 0;
   const viewsCount = hasViewsData ? viewsCandidate : null;
+
+  const likesCount = extractChannelLikesCount(snapshot);
 
   const videoCommentsSum = (snapshot.videos ?? []).reduce(
     (sum, video) => sum + (video.commentsCount ?? 0),
@@ -92,6 +184,8 @@ export function computeLiveStatsSummary(snapshot: ChannelSnapshotDto | null): Li
     subscribersDisplay: formatSubscriberDisplay(snapshot.subscriberText),
     viewsCount,
     viewsDisplay: formatLiveCount(viewsCount),
+    likesCount,
+    likesDisplay: formatLiveCount(likesCount),
     moneyEarnedUsd,
     moneyEarnedDisplay: moneySynced ? formatLiveCurrencyUsd(moneyEarnedUsd) : "—",
     moneySynced,

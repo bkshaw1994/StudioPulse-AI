@@ -3,12 +3,15 @@ import assert from "node:assert/strict";
 import {
   buildShortCutPreviewUrl,
   computeNextFutureShortSlotIso,
+  findActiveCaptionBeat,
   findUnqueuedLongVideos,
+  formatAiEditBadgeSummary,
   formatQueuedShortCopyBundle,
   getLongFormVideos,
   isShortPublishedToYoutube,
   parseClipSegments,
   parseClipTimeRangeSeconds,
+  SHORT_EDIT_STYLE_OPTIONS,
   toDatetimeLocalValue,
 } from "../src/lib/shortsQueue.ts";
 import type { ChannelVideoDto, QueuedShortResponse } from "../src/types/api.ts";
@@ -138,5 +141,39 @@ describe("shortsQueue helpers", () => {
       embedUrl,
       "https://www.youtube.com/embed/LvK_GMColPE?start=130&end=162&autoplay=1&rel=0&modestbranding=1"
     );
+  });
+
+  it("formats AI Edit Plan summaries and resolves timed kinetic caption beats", () => {
+    assert.ok(SHORT_EDIT_STYLE_OPTIONS.some((opt) => opt.value === "VIRAL_HYPE"));
+    assert.equal(formatAiEditBadgeSummary(null, "GAMING_ADRENALINE"), "GAMING ADRENALINE • AI Motion & Color");
+
+    const plan = {
+      presetName: "VIRAL_HYPE",
+      hookBannerText: "WATCH THIS PLAY",
+      ctaBannerText: "FULL VIDEO IN CAPTION",
+      accentColorHex: "#00EAFF",
+      motionCurve: "PUNCH_ZOOM",
+      colorMood: "APPETIZING_WARM",
+      audioProfile: "PUNCHY_VOICE",
+      transitionStyle: "WHIP_SLIDE",
+      pacingMultiplier: 1.04,
+      trimSilence: true,
+      progressBar: true,
+      aiRationale: "Punch zoom with warm color grade.",
+      captionBeats: [
+        { startSeconds: 0.2, endSeconds: 2.5, text: "First clutch hit", highlightWord: "clutch" },
+        { startSeconds: 2.6, endSeconds: 5.0, text: "Zero wasted frames", highlightWord: "frames" },
+      ],
+    };
+    assert.equal(
+      formatAiEditBadgeSummary(plan, "VIRAL_HYPE"),
+      "VIRAL HYPE • PUNCH ZOOM • APPETIZING WARM • 2 Captions"
+    );
+    assert.equal(findActiveCaptionBeat([], 1.0), null);
+    assert.equal(findActiveCaptionBeat(plan.captionBeats, 3.1)?.text, "Zero wasted frames");
+    assert.equal(findActiveCaptionBeat(plan.captionBeats, 99.0)?.text, "First clutch hit");
+
+    const enrichedBundle = formatQueuedShortCopyBundle({ ...makeQueued("q9", "v9", null), editPlan: plan });
+    assert.ok(enrichedBundle.includes("AI Edit Preset: VIRAL HYPE • PUNCH ZOOM"));
   });
 });

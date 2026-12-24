@@ -1,6 +1,8 @@
 package ai.studiopulse.backend.dto;
 
+import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.PositiveOrZero;
 import jakarta.validation.constraints.Size;
 
 import java.util.List;
@@ -24,7 +26,23 @@ public final class ThumbnailStudioDtos {
         String tone,
 
         @Size(max = 64, message = "Model identifier must not exceed 64 characters")
-        String model
+        String model,
+
+        @Valid ThumbnailAuditVideoContext videoContext
+    ) {}
+
+    public record ThumbnailAuditVideoContext(
+        @NotBlank(message = "Video title is required")
+        @Size(max = 500, message = "Video title must not exceed 500 characters")
+        String title,
+
+        @PositiveOrZero(message = "Video views must not be negative")
+        long views,
+
+        @Size(max = 2000, message = "Video description must not exceed 2000 characters")
+        String descriptionSnippet,
+
+        boolean shortVideo
     ) {}
 
     public record ThumbnailConceptDto(

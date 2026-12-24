@@ -13,17 +13,21 @@ import {
   Flame,
   GitCompare,
   Image as ImageIcon,
-  Loader2,
-  RefreshCw,
   Timer,
   TrendingDown,
   TrendingUp,
   Tv,
   Wand2,
 } from "lucide-react";
+import { GraphRangeButtons } from "@/components/GraphRangeButtons";
 import { PaginationBar } from "@/components/PaginationBar";
 import { StudioShell } from "@/components/StudioShell";
-import { StudioLoadingSkeleton } from "@/components/StudioLoadingSkeleton";
+import { StudioLoadingState } from "@/components/LoadingState";
+import {
+  filterVideosByDateRange,
+  getGraphDateRangeLabel,
+  type GraphDateRange,
+} from "@/lib/graphDateRange";
 import { paginateItems } from "@/lib/pagination";
 import {
   buildUploadGaps,
@@ -48,28 +52,23 @@ export default function UploadComparisonPage() {
     loading,
     loadingSnapshot: refreshing,
     error: workspaceError,
-    forceRefreshSnapshot,
   } = useStudioWorkspace();
-  const [localError, setLocalError] = useState<string | null>(null);
-  const error = localError ?? workspaceError;
+  const error = workspaceError;
 
   const [gapPage, setGapPage] = useState(1);
   const [topPreset, setTopPreset] = useState<TopComparisonPreset>("top_pair");
   const [customLeftId, setCustomLeftId] = useState<string>("");
   const [customRightId, setCustomRightId] = useState<string>("");
 
-  const refreshLiveCatalog = async () => {
-    setLocalError(null);
-    try {
-      await forceRefreshSnapshot();
-    } catch (err) {
-      setLocalError(err instanceof Error ? err.message : "Failed to load channel videos");
-    }
-  };
-
   const videos = useMemo(() => snapshot?.videos ?? [], [snapshot]);
+  const [graphRange, setGraphRange] = useState<GraphDateRange>("all");
+  const graphVideos = useMemo(
+    () => filterVideosByDateRange(videos, graphRange),
+    [videos, graphRange]
+  );
   const chronological = useMemo(() => sortVideosChronological(videos), [videos]);
   const rankedByViews = useMemo(() => sortVideosByViews(videos), [videos]);
+  const graphRankedByViews = useMemo(() => sortVideosByViews(graphVideos), [graphVideos]);
 
   useEffect(() => {
     if (rankedByViews.length > 0 && !customLeftId) {
@@ -81,9 +80,12 @@ export default function UploadComparisonPage() {
   }, [rankedByViews, customLeftId, customRightId]);
 
   const uploadGaps = useMemo(
-    () => buildUploadGaps(videos, snapshot?.averageDaysBetweenUploads ?? 0),
-    [videos, snapshot?.averageDaysBetweenUploads]
+    () => buildUploadGaps(graphVideos, snapshot?.averageDaysBetweenUploads ?? 0),
+    [graphVideos, snapshot?.averageDaysBetweenUploads]
   );
+  useEffect(() => {
+    setGapPage(1);
+  }, [graphRange]);
   const pagedGaps = paginateItems(uploadGaps, gapPage, 6);
   const maxGapHours = useMemo(
     () => Math.max(1, ...uploadGaps.map((g) => g.gapHours)),
@@ -133,7 +135,7 @@ export default function UploadComparisonPage() {
   const lastTwoViewsMetric = lastTwoComparison?.metrics.find((m) => m.label === "Total Views") ?? null;
 
   if (loading) {
-    return <StudioLoadingSkeleton />;
+    return <StudioLoadingState />;
   }
 
   return (
@@ -143,26 +145,13 @@ export default function UploadComparisonPage() {
       pageTitle="Upload Cycle & Top Content Comparison"
       pageSubtitle={channel ? `${snapshot?.channelTitle || channel.title}` : "Connect a channel"}
       headerActions={
-        <>
-          <Link
-            href="/video-analytics"
-            className="inline-flex items-center gap-1.5 rounded-xl border border-studio-border bg-studio-bg px-3 py-1.5 text-xs font-medium text-studio-ink hover:border-studio-accent"
-          >
-            <Film className="h-3.5 w-3.5 text-studio-accent" />
-            Content Analytics
-          </Link>
-          {channel && (
-            <button
-              type="button"
-              disabled={refreshing}
-              onClick={() => refreshLiveCatalog()}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-studio-border bg-studio-elevated px-3 py-1.5 text-xs font-semibold text-studio-ink hover:border-studio-accent disabled:opacity-50"
-            >
-              {refreshing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
-              Refresh Data
-            </button>
-          )}
-        </>
+        <Link
+          href="/video-analytics"
+          className="inline-flex items-center gap-1.5 rounded-xl border border-studio-border bg-studio-bg px-3 py-1.5 text-xs font-medium text-studio-ink hover:border-studio-accent"
+        >
+          <Film className="h-3.5 w-3.5 text-studio-accent" />
+          Content Analytics
+        </Link>
       }
     >
       <main className="mx-auto w-full max-w-[1600px] px-4 sm:px-6 py-6 space-y-6">
@@ -193,7 +182,7 @@ export default function UploadComparisonPage() {
             <p className="text-xs text-studio-muted">
               {refreshing
                 ? "Fetching your latest YouTube videos and upload timestamps..."
-                : "Refresh your catalog after publishing at least two videos to inspect upload cycle gaps and top content comparisons."}
+                : "Use the Refresh button in the header after publishing at least two videos to inspect upload cycle gaps and top content comparisons."}
             </p>
           </div>
         ) : (
@@ -290,15 +279,18 @@ export default function UploadComparisonPage() {
                 <div>
                   <h2 className="inline-flex items-center gap-2 text-base font-bold text-studio-ink">
                     <CalendarClock className="h-4 w-4 text-studio-pulse" />
-                    Upload Cycle Gaps History ({uploadGaps.length} Intervals)
+                    Upload Cycle Gaps History ({uploadGaps.length} Intervals &bull; {getGraphDateRangeLabel(graphRange)})
                   </h2>
                   <p className="text-xs text-studio-muted mt-0.5">
                     Time gap between consecutive uploads compared against your {snapshot?.averageDaysBetweenUploads ?? 0}-day channel average.
                   </p>
                 </div>
-                <span className="rounded-lg border border-studio-border bg-studio-bg px-2.5 py-1 font-mono text-[11px] text-studio-muted">
-                  Channel Avg: <strong className="text-studio-ink">{snapshot?.averageDaysBetweenUploads ?? 0}d</strong>
-                </span>
+                <div className="flex flex-wrap items-center gap-2">
+                  <GraphRangeButtons value={graphRange} onChange={setGraphRange} />
+                  <span className="rounded-lg border border-studio-border bg-studio-bg px-2.5 py-1 font-mono text-[11px] text-studio-muted">
+                    Channel Avg: <strong className="text-studio-ink">{snapshot?.averageDaysBetweenUploads ?? 0}d</strong>
+                  </span>
+                </div>
               </div>
 
               <div className="space-y-2.5">
@@ -466,19 +458,27 @@ export default function UploadComparisonPage() {
 
               {/* Top 5 Content Leaderboard */}
               <div className="rounded-xl border border-studio-border bg-studio-bg p-4 space-y-3">
-                <div className="flex items-center justify-between">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <h3 className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-studio-muted">
                     <Flame className="h-3.5 w-3.5 text-studio-amber" />
-                    Top 5 Content Comparison Leaderboard
+                    Top 5 Content Comparison Leaderboard ({getGraphDateRangeLabel(graphRange)})
                   </h3>
-                  <span className="font-mono text-[11px] text-studio-muted">
-                    Scaled vs #1 ({rankedByViews[0]?.views.toLocaleString() ?? 0} views)
-                  </span>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <GraphRangeButtons value={graphRange} onChange={setGraphRange} />
+                    <span className="font-mono text-[11px] text-studio-muted">
+                      Scaled vs #1 ({graphRankedByViews[0]?.views.toLocaleString() ?? 0} views)
+                    </span>
+                  </div>
                 </div>
 
+                {graphRankedByViews.length === 0 ? (
+                  <div className="rounded-lg border border-dashed border-studio-border bg-studio-surface/60 p-6 text-center text-xs text-studio-muted">
+                    No uploads published in {getGraphDateRangeLabel(graphRange)}. Switch to 28 Days or All.
+                  </div>
+                ) : (
                 <div className="space-y-2.5">
-                  {rankedByViews.slice(0, 5).map((v, idx) => {
-                    const topViews = Math.max(1, rankedByViews[0]?.views ?? 1);
+                  {graphRankedByViews.slice(0, 5).map((v, idx) => {
+                    const topViews = Math.max(1, graphRankedByViews[0]?.views ?? 1);
                     const pctOfTop = Math.max(4, Math.round((v.views / topViews) * 100));
                     const engRate = v.views > 0 ? ((v.ratingCount / v.views) * 100).toFixed(2) : "0.00";
                     return (
@@ -528,6 +528,7 @@ export default function UploadComparisonPage() {
                     );
                   })}
                 </div>
+                )}
               </div>
             </section>
           </>

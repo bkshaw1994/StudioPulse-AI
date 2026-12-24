@@ -163,6 +163,12 @@ export interface ChannelVideoDto {
   subscribersGained?: number;
   hasCaptions?: boolean;
   transcriptPreview?: string;
+  liveBroadcast?: boolean;
+  liveBroadcastStatus?: string;
+  actualStartTime?: string;
+  actualEndTime?: string;
+  scheduledStartTime?: string;
+  concurrentViewers?: number;
 }
 
 export interface ChannelSnapshotDto {
@@ -187,6 +193,7 @@ export interface ChannelSnapshotDto {
   avgViewDurationSeconds?: number;
   totalSubscribersGained?: number;
   channelTotalViews?: number;
+  totalLikes?: number;
   totalComments?: number;
   estimatedRevenueUsd?: number;
   revenueSynced?: boolean;
@@ -266,12 +273,84 @@ export interface YoutubeConnectionStatusResponse {
   redirectUri: string;
 }
 
+export interface InstagramConnectionStatusResponse {
+  connected: boolean;
+  oauthConfigured: boolean;
+  serverDefaultAvailable: boolean;
+  appIdMasked: string | null;
+  configId: string | null;
+  connectedUsername: string | null;
+  igUserId: string | null;
+  redirectUri: string;
+}
+
+export interface UploadedInstagramReelResult {
+  mediaId: string;
+  permalink: string;
+}
+
+export interface InstagramMediaItemDto {
+  id: string;
+  caption: string;
+  mediaType: string;
+  mediaProductType: string;
+  permalink: string;
+  thumbnailUrl: string | null;
+  timestamp: string;
+  likeCount: number | null;
+  commentsCount: number | null;
+  playsCount: number | null;
+}
+
+export interface InstagramOverviewResponse {
+  connected: boolean;
+  igUserId: string | null;
+  username: string | null;
+  profileName: string | null;
+  profilePictureUrl: string | null;
+  followersCount: number | null;
+  followsCount: number | null;
+  mediaCount: number | null;
+  totalReelsPublishedFromStudio: number;
+  totalRecentLikes: number;
+  totalRecentComments: number;
+  totalRecentPlays: number;
+  recentMedia: InstagramMediaItemDto[];
+  note: string | null;
+}
+
 export interface YoutubeAutoReplySettingsResponse {
   enabled: boolean;
   instructions: string;
   lastCheckedAt: string | null;
   totalReplies: number;
   failedReplies: number;
+}
+
+export interface YoutubeAutoReplyScanResultResponse {
+  checkedComments: number;
+  repliedCount: number;
+  skippedCount: number;
+  failedCount: number;
+  lastCheckedAt: string | null;
+}
+
+export interface YoutubeRecentCommentItem {
+  commentId: string;
+  videoId: string;
+  videoTitle: string;
+  authorDisplayName: string;
+  likeCount: number;
+  text: string;
+  publishedAt: string;
+  alreadyRepliedByOwner: boolean;
+  attemptStatus: "NONE" | "REPLIED" | "SKIPPED" | "FAILED" | "PROCESSING";
+}
+
+export interface YoutubeAutoReplyPreviewResponse {
+  replyText: string;
+  skipped: boolean;
+  reason: string | null;
 }
 
 export interface OauthUrlResponse {
@@ -381,6 +460,43 @@ export interface GeneratedThumbnailImageResponse {
 
 export type QueuedShortStatus = "READY" | "SCHEDULED" | "POSTED";
 export type ShortCutMode = "SINGLE" | "MIX";
+export type ShortEditStyle =
+  | "AUTO"
+  | "VIRAL_HYPE"
+  | "GAMING_ADRENALINE"
+  | "CINEMATIC_EPIC"
+  | "CRISP_TUTORIAL";
+
+export interface TimedCaptionBeatDto {
+  startSeconds: number;
+  endSeconds: number;
+  text: string;
+  highlightWord: string;
+}
+
+export interface AiEditPlanDto {
+  presetName: string;
+  hookBannerText: string;
+  ctaBannerText: string;
+  accentColorHex: string;
+  motionCurve: string;
+  colorMood: string;
+  audioProfile: string;
+  transitionStyle: string;
+  pacingMultiplier: number;
+  trimSilence: boolean;
+  progressBar: boolean;
+  aiRationale: string;
+  captionBeats: TimedCaptionBeatDto[];
+}
+
+export interface BatchEnhanceShortsResponse {
+  totalShorts: number;
+  enhancedPlanCount: number;
+  reRenderedClipCount: number;
+  pendingVideoCutCount: number;
+  shorts: QueuedShortResponse[];
+}
 
 export interface QueuedShortResponse {
   id: string;
@@ -407,12 +523,17 @@ export interface QueuedShortResponse {
   autoCreated: boolean;
   publishedYoutubeVideoId: string | null;
   publishedYoutubeUrl: string | null;
+  publishedInstagramMediaId: string | null;
+  publishedInstagramUrl: string | null;
   cutClipStatus: "PENDING" | "CUTTING" | "READY" | "FAILED";
   cutClipReady: boolean;
   cutClipUrl: string | null;
   cutClipError: string | null;
   createdAt: string;
   updatedAt: string;
+  editStyle?: string;
+  aiEditNotes?: string | null;
+  editPlan?: AiEditPlanDto | null;
 }
 
 export interface PostProgressResponse {

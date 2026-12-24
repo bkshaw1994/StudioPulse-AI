@@ -2,9 +2,9 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { FormEvent, useState } from "react";
+import { FormEvent, useEffect, useState } from "react";
 import { ArrowRight, KeyRound, Loader2, Sparkles, Youtube } from "lucide-react";
-import { api, ApiError, storeAuthSession } from "@/lib/api";
+import { api, ApiError, getStoredToken, storeAuthSession } from "@/lib/api";
 import { useAppDispatch } from "@/store/hooks";
 import { clearWorkspaceState } from "@/store/workspaceSlice";
 
@@ -23,6 +23,12 @@ export default function RegisterPage() {
   const [password, setPassword] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (getStoredToken()) {
+      router.replace("/dashboard");
+    }
+  }, [router]);
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();

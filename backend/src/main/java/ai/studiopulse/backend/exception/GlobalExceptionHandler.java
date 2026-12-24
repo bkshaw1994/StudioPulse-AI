@@ -15,8 +15,10 @@ import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.context.request.ServletWebRequest;
 import org.springframework.web.context.request.WebRequest;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import org.springframework.web.multipart.MaxUploadSizeExceededException;
 import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler;
 
 import java.net.URI;
@@ -121,19 +123,27 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
         return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(problem);
     }
 
+    @Override
+    protected ResponseEntity<Object> handleMaxUploadSizeExceededException(
+        MaxUploadSizeExceededException ex,
+        HttpHeaders headers,
+        HttpStatusCode status,
+        WebRequest request
+    ) {
+        ProblemDetail problem = ProblemDetail.forStatusAndDetail(
+            HttpStatus.PAYLOAD_TOO_LARGE,
+            "Uploaded request exceeds the configured multipart size limit. Shorts videos may be up to 100 MB; configure MULTIPART_MAX_FILE_SIZE=100MB and MULTIPART_MAX_REQUEST_SIZE=110MB."
+        );
+        problem.setTitle("Upload Too Large");
+        problem.setType(URI.create("https://studiopulse.ai/errors/413"));
+        problem.setInstance(URI.create(((ServletWebRequest) request).getRequest().getRequestURI()));
+        problem.setProperty("timestamp", Instant.now());
+        return handleExceptionInternal(ex, problem, headers, HttpStatus.PAYLOAD_TOO_LARGE, request);
+    }
+
     @ExceptionHandler(Exception.class)
     public ProblemDetail handleUnexpected(Exception ex, HttpServletRequest request) {
-        Throwable rootCause = ex;
-        while (rootCause.getCause() != null && rootCause.getCause() != rootCause) {
-            rootCause = rootCause.getCause();
-        }
-        log.error(
-            "Unhandled exception for {} {} (exception {}, root cause {})",
-            request.getMethod(),
-            request.getRequestURI(),
-            ex.getClass().getSimpleName(),
-            rootCause.getClass().getSimpleName()
-        );
+        log.error("Unhandled exception for {} {}", request.getMethod(), request.getRequestURI(), ex);
         ProblemDetail problem = ProblemDetail.forStatusAndDetail(
             HttpStatus.INTERNAL_SERVER_ERROR,
             "An unexpected internal error occurred"

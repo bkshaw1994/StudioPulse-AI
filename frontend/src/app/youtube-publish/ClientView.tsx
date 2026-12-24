@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { StudioShell } from "@/components/StudioShell";
-import { StudioLoadingSkeleton } from "@/components/StudioLoadingSkeleton";
+import { StudioLoadingState } from "@/components/LoadingState";
 import { YoutubePublishBetaPanel } from "@/components/YoutubePublishBetaPanel";
 import { useStudioWorkspace } from "@/store/useStudioWorkspace";
 import { PublishingKitDto } from "@/types/api";
@@ -14,6 +14,7 @@ export default function YoutubePublishBetaPage() {
   const [oauthNotice, setOauthNotice] = useState<string | null>(null);
   const [oauthError, setOauthError] = useState<string | null>(null);
   const [initialVideoId, setInitialVideoId] = useState<string | null>(null);
+  const [initialPlatform, setInitialPlatform] = useState<"youtube" | "instagram">("youtube");
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -24,6 +25,16 @@ export default function YoutubePublishBetaPage() {
     const errParam = params.get("oauthError");
     if (errParam) {
       setOauthError(errParam);
+    }
+    const igOauth = params.get("ig_oauth");
+    if (igOauth === "connected") {
+      setOauthNotice("Instagram Reels connected successfully via Meta Business Login! You can now publish 9:16 Reels directly from Shorts Queue.");
+      setInitialPlatform("instagram");
+    } else if (igOauth === "error") {
+      setOauthError(params.get("ig_message") || "Instagram OAuth failed. Check Meta App ID, Secret, and Redirect URI.");
+      setInitialPlatform("instagram");
+    } else if (window.location.hash === "#instagram-reels") {
+      setInitialPlatform("instagram");
     }
     const vid = params.get("videoId");
     if (vid) {
@@ -49,15 +60,15 @@ export default function YoutubePublishBetaPage() {
     : availableVideos[0] ?? null;
 
   if (loading) {
-    return <StudioLoadingSkeleton />;
+    return <StudioLoadingState />;
   }
 
   return (
     <StudioShell
       user={user}
       aiConfigured={aiStatus?.configured}
-      pageTitle="Direct Publish to YouTube (Beta)"
-      pageSubtitle={channel ? `Channel: ${channel.title}` : "YouTube Data API v3 OAuth"}
+      pageTitle="Direct Publish (YouTube & Instagram)"
+      pageSubtitle={channel ? `Channel: ${channel.title}` : "YouTube Data API v3 & Meta Instagram OAuth"}
       backHref="/dashboard"
       backLabel="Channel Studio"
       headerActions={
@@ -73,6 +84,7 @@ export default function YoutubePublishBetaPage() {
           findSuggestedKitForVideo={findSuggestedKitForVideo}
           oauthNotice={oauthNotice}
           oauthError={effectiveOauthError}
+          initialPlatform={initialPlatform}
         />
       </main>
     </StudioShell>

@@ -9,16 +9,20 @@ import {
   Film,
   Flame,
   Globe,
-  Loader2,
-  RefreshCw,
   Sparkles,
   TrendingUp,
   Tv,
   Zap,
 } from "lucide-react";
 import { CopyButton } from "@/components/CopyButton";
+import { GraphRangeButtons } from "@/components/GraphRangeButtons";
 import { StudioShell } from "@/components/StudioShell";
-import { StudioLoadingSkeleton } from "@/components/StudioLoadingSkeleton";
+import { StudioLoadingState } from "@/components/LoadingState";
+import {
+  filterVideosByDateRange,
+  getGraphDateRangeLabel,
+  type GraphDateRange,
+} from "@/lib/graphDateRange";
 import {
   analyzeUploadSchedule,
   TIME_WINDOWS,
@@ -49,15 +53,12 @@ export default function BestUploadTimePage() {
     snapshot,
     aiStatus,
     loading,
-    loadingSnapshot: refreshing,
     error: workspaceError,
-    forceRefreshSnapshot,
   } = useStudioWorkspace();
   const selectedTz = useAppSelector((s) => s.ui.preferredTimeZone);
 
   const [scopeTab, setScopeTab] = useState<ScopeTab>("long");
-  const [localError, setLocalError] = useState<string | null>(null);
-  const error = localError ?? workspaceError;
+  const error = workspaceError;
 
   useEffect(() => {
     void _router;
@@ -72,26 +73,30 @@ export default function BestUploadTimePage() {
     }
   };
 
-  const handleRefresh = async () => {
-    setLocalError(null);
-    try {
-      await forceRefreshSnapshot();
-    } catch (err) {
-      setLocalError(err instanceof Error ? err.message : "Failed to refresh channel timestamps");
-    }
-  };
-
   const videos = useMemo(() => snapshot?.videos ?? [], [snapshot]);
+  const [graphRange, setGraphRange] = useState<GraphDateRange>("all");
   const schedule = useMemo(
     () => analyzeUploadSchedule(videos, { timeZone: selectedTz || undefined }),
     [videos, selectedTz]
   );
 
+  const graphVideos = useMemo(
+    () => filterVideosByDateRange(videos, graphRange),
+    [videos, graphRange]
+  );
+  const graphSchedule = useMemo(
+    () =>
+      graphRange === "all"
+        ? schedule
+        : analyzeUploadSchedule(graphVideos, { timeZone: selectedTz || undefined }),
+    [graphRange, schedule, graphVideos, selectedTz]
+  );
+
   const activeReport: FormatScheduleRecommendation = useMemo(() => {
-    if (scopeTab === "short") return schedule.shorts;
-    if (scopeTab === "all") return schedule.overall;
-    return schedule.longForm;
-  }, [scopeTab, schedule]);
+    if (scopeTab === "short") return graphSchedule.shorts;
+    if (scopeTab === "all") return graphSchedule.overall;
+    return graphSchedule.longForm;
+  }, [scopeTab, graphSchedule]);
 
   const maxDayAvgViews = useMemo(
     () => Math.max(1, ...activeReport.dayStats.map((d) => d.avgViews)),
@@ -117,7 +122,7 @@ export default function BestUploadTimePage() {
   }, [schedule]);
 
   if (loading) {
-    return <StudioLoadingSkeleton />;
+    return <StudioLoadingState />;
   }
 
   return (
@@ -147,21 +152,6 @@ export default function BestUploadTimePage() {
               ))}
             </select>
           </div>
-          {channel && (
-            <button
-              type="button"
-              disabled={refreshing}
-              onClick={handleRefresh}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-studio-border bg-studio-elevated px-3 py-1.5 text-xs font-semibold text-studio-ink hover:border-studio-accent disabled:opacity-50"
-            >
-              {refreshing ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <RefreshCw className="h-3.5 w-3.5" />
-              )}
-              Sync Timestamps
-            </button>
-          )}
         </>
       }
     >
@@ -273,16 +263,17 @@ export default function BestUploadTimePage() {
             <div className="grid gap-5 lg:grid-cols-2">
               {/* Day-of-Week Breakdown */}
               <section className="rounded-2xl border border-studio-border bg-studio-surface p-4 sm:p-5 space-y-4">
-                <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-start justify-between gap-2">
                   <div>
                     <h2 className="text-sm font-semibold text-studio-ink inline-flex items-center gap-1.5">
                       <Calendar className="h-4 w-4 text-studio-accent" />
-                      Best Day of Week ({scopeTab === "short" ? "Shorts" : scopeTab === "long" ? "Long Videos" : "All"})
+                      Best Day of Week ({scopeTab === "short" ? "Shorts" : scopeTab === "long" ? "Long Videos" : "All"} &bull; {getGraphDateRangeLabel(graphRange)})
                     </h2>
                     <p className="text-[11px] text-studio-muted">
                       Average views and upload volume per weekday in {schedule.timeZone}
                     </p>
                   </div>
+                  <GraphRangeButtons value={graphRange} onChange={setGraphRange} />
                 </div>
 
                 <div className="space-y-2.5">
@@ -341,14 +332,17 @@ export default function BestUploadTimePage() {
 
               {/* Time-of-Day Window Breakdown */}
               <section className="rounded-2xl border border-studio-border bg-studio-surface p-4 sm:p-5 space-y-4">
-                <div>
-                  <h2 className="text-sm font-semibold text-studio-ink inline-flex items-center gap-1.5">
-                    <Clock className="h-4 w-4 text-studio-amber" />
-                    Best Time-of-Day Window
-                  </h2>
-                  <p className="text-[11px] text-studio-muted">
-                    When your viewers click and engage fastest after publishing
-                  </p>
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div>
+                    <h2 className="text-sm font-semibold text-studio-ink inline-flex items-center gap-1.5">
+                      <Clock className="h-4 w-4 text-studio-amber" />
+                      Best Time-of-Day Window ({getGraphDateRangeLabel(graphRange)})
+                    </h2>
+                    <p className="text-[11px] text-studio-muted">
+                      When your viewers click and engage fastest after publishing
+                    </p>
+                  </div>
+                  <GraphRangeButtons value={graphRange} onChange={setGraphRange} />
                 </div>
 
                 <div className="space-y-2.5">
@@ -399,16 +393,17 @@ export default function BestUploadTimePage() {
 
             {/* Day x Time Heatmap Matrix */}
             <section className="rounded-2xl border border-studio-border bg-studio-surface p-4 sm:p-5 space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-start justify-between gap-2">
                 <div>
                   <h2 className="text-sm font-semibold text-studio-ink inline-flex items-center gap-1.5">
                     <Flame className="h-4 w-4 text-studio-rose" />
-                    Day &times; Time Performance Heatmap
+                    Day &times; Time Performance Heatmap ({getGraphDateRangeLabel(graphRange)})
                   </h2>
                   <p className="text-[11px] text-studio-muted">
                     Highlights which day and time combinations drove peak views (dashed highlight = suggested next slot)
                   </p>
                 </div>
+                <GraphRangeButtons value={graphRange} onChange={setGraphRange} />
               </div>
 
               <div className="overflow-x-auto pb-1">

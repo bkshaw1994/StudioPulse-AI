@@ -103,7 +103,7 @@ export const bootstrapWorkspace = createAsyncThunk<
 
 export const refreshChannelSnapshot = createAsyncThunk<
   { snapshot: ChannelSnapshotDto; fetchedAt: number },
-  { projectId: string; youtubeUrl?: string; force?: boolean },
+  { projectId: string; youtubeUrl?: string; force?: boolean; silent?: boolean },
   { extra: ThunkExtra; state: { workspace: WorkspaceState }; rejectValue: string }
 >(
   "workspace/refreshSnapshot",
@@ -225,8 +225,10 @@ const workspaceSlice = createSlice({
         state.loadingBootstrap = false;
         state.error = action.payload ?? "Failed to load workspace";
       })
-      .addCase(refreshChannelSnapshot.pending, (state) => {
-        state.loadingSnapshot = true;
+      .addCase(refreshChannelSnapshot.pending, (state, action) => {
+        if (!action.meta.arg.silent) {
+          state.loadingSnapshot = true;
+        }
         state.error = null;
       })
       .addCase(refreshChannelSnapshot.fulfilled, (state, action) => {

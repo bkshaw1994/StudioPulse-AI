@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from "react";
 import { ArrowLeftRight, Check, GitCompare, RotateCcw, X } from "lucide-react";
+import { formatUtcDateTime } from "@/components/HydrationSafeDateTime";
 import { GenerationRunResponse, PublishingKitDto } from "@/types/api";
 
 interface VersionDiffDrawerProps {
@@ -80,7 +81,7 @@ export function VersionDiffDrawer({
             >
               {runs.map((r) => (
                 <option key={r.id} value={r.id}>
-                  {r.runType} &bull; {new Date(r.createdAt).toLocaleTimeString()} ({r.modelUsed})
+                  {r.runType} &bull; {formatUtcDateTime(r.createdAt, "time")} ({r.modelUsed})
                 </option>
               ))}
             </select>
@@ -110,7 +111,7 @@ export function VersionDiffDrawer({
             >
               {runs.map((r) => (
                 <option key={r.id} value={r.id}>
-                  {r.runType} &bull; {new Date(r.createdAt).toLocaleTimeString()} ({r.modelUsed})
+                  {r.runType} &bull; {formatUtcDateTime(r.createdAt, "time")} ({r.modelUsed})
                 </option>
               ))}
             </select>

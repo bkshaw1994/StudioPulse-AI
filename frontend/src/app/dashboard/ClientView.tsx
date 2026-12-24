@@ -16,9 +16,10 @@ import {
   GitCompare,
   History,
   Image as ImageIcon,
+  Instagram,
   Loader2,
   Play,
-  RefreshCw,
+  ArrowLeftRight,
   Send,
   Sparkles,
   Trash2,
@@ -29,8 +30,9 @@ import {
 import { OnboardingTutorialModal } from "@/components/OnboardingTutorialModal";
 import { PaginationBar } from "@/components/PaginationBar";
 import { StudioShell } from "@/components/StudioShell";
-import { StudioLoadingSkeleton } from "@/components/StudioLoadingSkeleton";
+import { StudioLoadingState } from "@/components/LoadingState";
 import { StudioOutputCards } from "@/components/StudioOutputCards";
+import { HydrationSafeDateTime } from "@/components/HydrationSafeDateTime";
 import { VersionDiffDrawer } from "@/components/VersionDiffDrawer";
 import { api } from "@/lib/api";
 import { computeFormatMetrics } from "@/lib/formatMetrics";
@@ -46,6 +48,7 @@ import {
 } from "@/store/workspaceSlice";
 import {
   GenerationRunResponse,
+  InstagramOverviewResponse,
   ModifierType,
   PublishingKitDto,
   SectionType,
@@ -78,10 +81,8 @@ export default function ChannelDashboardPage() {
     aiStatus,
     snapshot: channelSnapshot,
     loading,
-    loadingSnapshot,
     connectingChannel: connecting,
     error: workspaceError,
-    forceRefreshSnapshot,
   } = useStudioWorkspace();
 
   const [activeRun, setActiveRun] = useState<GenerationRunResponse | null>(null);
@@ -108,8 +109,19 @@ export default function ChannelDashboardPage() {
   const [tutorialOpen, setTutorialOpen] = useState(false);
   const [savingTutorial, setSavingTutorial] = useState(false);
   const [tutorialAutoChecked, setTutorialAutoChecked] = useState(false);
+  const [instagramOverview, setInstagramOverview] = useState<InstagramOverviewResponse | null>(null);
   const error = localError ?? workspaceError;
   const setError = setLocalError;
+
+  useEffect(() => {
+    if (!user) return;
+    void api
+      .getInstagramOverview()
+      .then((res) => setInstagramOverview(res))
+      .catch(() => {
+        // optional Instagram status
+      });
+  }, [user]);
 
   useEffect(() => {
     if (loading || !user || tutorialAutoChecked) return;
@@ -162,15 +174,6 @@ export default function ChannelDashboardPage() {
       setActiveRun(packagingRuns[0]);
     }
   }, [activeRun, packagingRuns]);
-
-  const fetchSnapshot = useCallback(async () => {
-    setLocalError(null);
-    try {
-      await forceRefreshSnapshot();
-    } catch (err) {
-      setLocalError(err instanceof Error ? err.message : "Failed to fetch channel summary");
-    }
-  }, [forceRefreshSnapshot]);
 
   const handleConnectChannel = async (e: FormEvent) => {
     e.preventDefault();
@@ -318,7 +321,7 @@ export default function ChannelDashboardPage() {
   };
 
   if (loading) {
-    return <StudioLoadingSkeleton />;
+    return <StudioLoadingState />;
   }
 
   // Onboarding: User hasn't connected their YouTube channel yet
@@ -445,7 +448,7 @@ export default function ChannelDashboardPage() {
               onClick={() => setEditingChannelUrl(true)}
               className="inline-flex items-center gap-1.5 rounded-xl border border-studio-border bg-studio-bg px-3 py-1.5 text-xs font-medium text-studio-muted hover:border-studio-accent hover:text-studio-ink"
             >
-              <RefreshCw className="h-3.5 w-3.5" />
+              <ArrowLeftRight className="h-3.5 w-3.5" />
               Switch Channel
             </button>
           )}
@@ -489,25 +492,31 @@ export default function ChannelDashboardPage() {
                       {channelSnapshot.subscriberText}
                     </span>
                   )}
+                  {instagramOverview?.connected ? (
+                    <Link
+                      href="/youtube-publish#instagram-reels"
+                      className="inline-flex items-center gap-1 rounded-full border border-fuchsia-500/40 bg-fuchsia-500/10 px-2.5 py-0.5 text-[11px] font-semibold text-fuchsia-300 hover:bg-fuchsia-500/20"
+                    >
+                      <Instagram className="h-3 w-3" />
+                      IG @{instagramOverview.username || "connected"}
+                      {instagramOverview.followersCount != null &&
+                        ` • ${instagramOverview.followersCount.toLocaleString()} followers`}
+                    </Link>
+                  ) : (
+                    <Link
+                      href="/youtube-publish#instagram-reels"
+                      className="inline-flex items-center gap-1 rounded-full border border-studio-border bg-studio-bg px-2.5 py-0.5 text-[11px] font-medium text-studio-muted hover:border-fuchsia-400 hover:text-studio-ink"
+                    >
+                      <Instagram className="h-3 w-3 text-fuchsia-400" />
+                      Connect Instagram Reels
+                    </Link>
+                  )}
                 </div>
                 {channel.youtubeUrl && (
                   <p className="truncate font-mono text-xs text-studio-muted">{channel.youtubeUrl}</p>
                 )}
               </div>
             </div>
-            <button
-              type="button"
-              disabled={loadingSnapshot}
-              onClick={() => fetchSnapshot()}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-studio-border bg-studio-bg px-3 py-1.5 text-xs font-medium text-studio-ink hover:border-studio-accent disabled:opacity-50"
-            >
-              {loadingSnapshot ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <RefreshCw className="h-3.5 w-3.5" />
-              )}
-              Sync Summary
-            </button>
           </div>
 
           {/* 4 quick numeric counters (details are in their respective routes) */}
@@ -594,7 +603,7 @@ export default function ChannelDashboardPage() {
               href="/youtube-publish"
               title="Direct Publish"
               badge="BETA"
-              description="Connect YouTube OAuth, push metadata & rollback"
+              description="Connect YouTube & Instagram OAuth, push updates & Reels"
               icon={<Send className="h-4 w-4 text-studio-amber" />}
             />
           </div>
@@ -853,7 +862,7 @@ export default function ChannelDashboardPage() {
                             )}
                           </div>
                           <p className="mt-0.5 truncate text-[11px] text-studio-muted">
-                            {new Date(run.createdAt).toLocaleString()} &bull; {run.totalTokens} tok
+                            <HydrationSafeDateTime value={run.createdAt} /> &bull; {run.totalTokens} tok
                           </p>
                         </button>
                         <button

@@ -189,6 +189,18 @@ test("workspaceSlice thunks bootstrap, cache snapshot, connect, upsert, delete, 
   );
   assert.equal(analyticsCalls, 2);
 
+  const silentRefresh = store.dispatch(
+    refreshChannelSnapshot({
+      projectId: "proj-1",
+      youtubeUrl: sampleChannel.youtubeUrl!,
+      force: true,
+      silent: true,
+    })
+  );
+  assert.equal(store.getState().workspace.loadingSnapshot, false);
+  await silentRefresh;
+  assert.equal(analyticsCalls, 3);
+
   // upsertRun adds/updates runs cleanly
   store.dispatch(upsertRun({ ...sampleRun, id: "run-2" }));
   assert.equal(store.getState().workspace.runs.length, 2);

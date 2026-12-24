@@ -2,6 +2,8 @@ package ai.studiopulse.backend.service;
 
 import ai.studiopulse.backend.controller.YoutubeAutoReplyController;
 import ai.studiopulse.backend.dto.SettingsDtos.ApiKeyStatusResponse;
+import ai.studiopulse.backend.dto.YoutubeAutoReplyDtos.PostManualReplyRequest;
+import ai.studiopulse.backend.dto.YoutubeAutoReplyDtos.PreviewReplyRequest;
 import ai.studiopulse.backend.dto.YoutubeAutoReplyDtos.UpdateSettingsRequest;
 import ai.studiopulse.backend.dto.YoutubePublishDtos.YoutubeConnectionStatusResponse;
 import ai.studiopulse.backend.entity.User;
@@ -25,6 +27,7 @@ import java.util.UUID;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -193,6 +196,117 @@ class YoutubeAutoReplyServiceTest {
         assertThat(controller.updateSettings(new UpdateSettingsRequest(false, "Custom"), principal).getBody().enabled())
             .isFalse();
         verify(historyService).record(userId, "SETTINGS", "YOUTUBE_AUTO_REPLY_DISABLED");
+    }
+
+    @Test
+    void scanNowListRecentCommentsPreviewAndManualReplyWorkSafely() {
+        UUID userId = UUID.randomUUID();
+        when(youtubePublishService.getStatus(userId)).thenReturn(new YoutubeConnectionStatusResponse(
+            true, true, false, null, "Channel", "http://localhost:8080/api/youtube/oauth/callback"
+        ));
+        when(settingsService.getApiKeyStatus(userId)).thenReturn(new ApiKeyStatusResponse(
+            true, "AIza...1234", false, 0, 10, java.time.LocalDate.now()
+        ));
+
+        YoutubeAutoReplyService service = createService();
+        when(settingsRepository.findByUserId(userId)).thenReturn(Optional.empty());
+        assertThatThrownBy(() -> service.scanNow(userId))
+            .isInstanceOf(BadRequestException.class)
+            .hasMessageContaining("Enable Auto-Reply");
+
+        YoutubeAutoReplySettings settings = YoutubeAutoReplySettings.builder()
+            .userId(userId)
+            .enabled(true)
+            .instructions("Upbeat creator voice")
+            .lastCheckedAt(Instant.parse("2026-12-12T10:00:00Z"))
+            .build();
+        when(settingsRepository.findByUserId(userId)).thenReturn(Optional.of(settings));
+        when(settingsRepository.save(any(YoutubeAutoReplySettings.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(attemptRepository.saveAndFlush(any(YoutubeAutoReplyAttempt.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(attemptRepository.save(any(YoutubeAutoReplyAttempt.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        YoutubePublishService.YoutubeComment contextualComment = new YoutubePublishService.YoutubeComment(
+            "c-ctx",
+            "vid-1",
+            "Desk Setup 2026",
+            "Viewer One",
+            4L,
+            "What monitor is that?",
+            Instant.parse("2026-12-12T10:05:00Z"),
+            false
+        );
+        when(youtubePublishService.fetchNewPublicComments(eq(userId), any()))
+            .thenReturn(List.of(contextualComment));
+        when(attemptRepository.existsByUserIdAndCommentId(userId, "c-ctx")).thenReturn(false);
+        when(aiOrchestratorService.generateYoutubeCommentReply(
+            userId,
+            "What monitor is that?",
+            "Upbeat creator voice",
+            "Desk Setup 2026"
+        )).thenReturn(Optional.of("Thanks! It's linked in the description setup list."));
+
+        var scanResult = service.scanNow(userId);
+        assertThat(scanResult.checkedComments()).isEqualTo(1);
+        assertThat(scanResult.repliedCount()).isEqualTo(1);
+        assertThat(scanResult.skippedCount()).isZero();
+        assertThat(scanResult.failedCount()).isZero();
+
+        when(youtubePublishService.fetchRecentPublicComments(userId, 100))
+            .thenReturn(List.of(contextualComment));
+        when(attemptRepository.findAllByUserIdAndCommentIdIn(userId, List.of("c-ctx")))
+            .thenReturn(List.of(YoutubeAutoReplyAttempt.builder()
+                .userId(userId)
+                .commentId("c-ctx")
+                .status(YoutubeAutoReplyAttempt.REPLIED)
+                .build()));
+
+        var recent = service.listRecentPublicComments(userId);
+        assertThat(recent).hasSize(1);
+        assertThat(recent.getFirst().attemptStatus()).isEqualTo(YoutubeAutoReplyAttempt.REPLIED);
+        assertThat(recent.getFirst().videoTitle()).isEqualTo("Desk Setup 2026");
+        assertThat(recent.getFirst().likeCount()).isEqualTo(4L);
+
+        when(aiOrchestratorService.generateYoutubeCommentReply(
+            userId,
+            "Nice lighting!",
+            "Upbeat creator voice",
+            "Desk Setup 2026"
+        )).thenReturn(Optional.of("Appreciate it!"));
+        var previewOk = service.previewReply(
+            userId,
+            new PreviewReplyRequest("Nice lighting!", "Desk Setup 2026", null)
+        );
+        assertThat(previewOk.skipped()).isFalse();
+        assertThat(previewOk.replyText()).isEqualTo("Appreciate it!");
+
+        when(aiOrchestratorService.generateYoutubeCommentReply(userId, "Spam link", "Short"))
+            .thenReturn(Optional.empty());
+        var previewSkipped = service.previewReply(
+            userId,
+            new PreviewReplyRequest("Spam link", null, "Short")
+        );
+        assertThat(previewSkipped.skipped()).isTrue();
+
+        when(attemptRepository.findByUserIdAndCommentId(userId, "c-manual")).thenReturn(Optional.empty());
+        YoutubeAutoReplyController controller = new YoutubeAutoReplyController(service, historyService);
+        CustomUserDetails principal = new CustomUserDetails(User.builder()
+            .id(userId)
+            .email("creator@example.com")
+            .fullName("Creator")
+            .passwordHash("hash")
+            .build());
+
+        assertThat(controller.listRecentComments(principal).getBody()).hasSize(1);
+        assertThat(controller.scanNow(principal).getBody().checkedComments()).isEqualTo(1);
+        assertThat(controller.previewReply(
+            new PreviewReplyRequest("Nice lighting!", "Desk Setup 2026", null),
+            principal
+        ).getBody().replyText()).isEqualTo("Appreciate it!");
+        assertThat(controller.postManualReply(
+            new PostManualReplyRequest("c-manual", "Thanks so much!"),
+            principal
+        ).getStatusCode().value()).isEqualTo(204);
+        verify(youtubePublishService).postYoutubeCommentReply(userId, "c-manual", "Thanks so much!");
     }
 
     private YoutubeAutoReplyService createService() {

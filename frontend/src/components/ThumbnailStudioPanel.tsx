@@ -102,6 +102,14 @@ export function ThumbnailStudioPanel({
           customFocus: focusText.trim() || undefined,
           tone,
           model: selectedModel || undefined,
+          videoContext: selectedVideoMeta
+            ? {
+                title: selectedVideoMeta.title,
+                views: selectedVideoMeta.views,
+                descriptionSnippet: selectedVideoMeta.descriptionSnippet?.slice(0, 2000) ?? "",
+                shortVideo: selectedVideoMeta.shortVideo,
+              }
+            : undefined,
         });
         if (recommendationRequestIdRef.current !== requestId) return;
         setRecommendation(res);
@@ -122,7 +130,7 @@ export function ThumbnailStudioPanel({
         }
       }
     },
-    [projectId, tone, selectedModel]
+    [projectId, tone, selectedModel, selectedVideoMeta]
   );
 
   useEffect(() => {
