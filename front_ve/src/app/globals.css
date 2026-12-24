@@ -1,0 +1,51 @@
+@import "tailwindcss";
+
+@theme {
+  --color-obsidian: #09090b;
+  --color-on-obsidian: #ffffff;
+  --color-surface: #121216;
+  --color-on-surface: #ffffff;
+  --color-surface-container-low: #16161c;
+  --color-surface-container: #1c1c24;
+  --color-surface-container-high: #252530;
+  --color-on-surface-variant: #adaaad;
+  --color-electric-coral: #ff3b5c;
+  --color-on-electric-coral: #09090b;
+  --color-electric-coral-soft: #2b1117;
+  --color-on-electric-coral-soft: #ff8890;
+  --color-violet-indigo: #7c3aed;
+  --color-on-violet-indigo: #ffffff;
+  --color-violet-indigo-soft: #1e1436;
+  --color-on-violet-indigo-soft: #d2bbff;
+  --color-outline: #5f5e60;
+  --color-outline-variant: #2c2c36;
+  --color-success: #18a56d;
+  --color-warning: #f59e0b;
+  --color-error: #ff5449;
+
+  --font-display: var(--font-display), sans-serif;
+  --font-title: var(--font-body), sans-serif;
+  --font-body: var(--font-body), sans-serif;
+  --font-label: var(--font-body), sans-serif;
+  --font-mono: var(--font-mono), monospace;
+
+  --spacing-gutter-xs: 4px;
+  --spacing-gutter-sm: 8px;
+  --spacing-gutter-md: 16px;
+  --spacing-gutter-lg: 24px;
+  --spacing-gutter-xl: 32px;
+  --spacing-section-sm: 48px;
+  --spacing-section-lg: 80px;
+}
+
+.material-symbols-outlined {
+  display: inline-block;
+  width: 1em;
+  height: 1em;
+  line-height: 1 !important;
+  box-sizing: content-box;
+  overflow: hidden;
+  white-space: nowrap;
+  direction: ltr;
+  vertical-align: middle;
+}
