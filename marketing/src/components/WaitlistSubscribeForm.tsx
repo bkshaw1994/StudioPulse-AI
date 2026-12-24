@@ -42,10 +42,15 @@ export function WaitlistSubscribeForm({
           source,
         }),
       });
-      const data = (await res.json()) as {
-        message?: string;
-        alreadySubscribed?: boolean;
-      };
+      const rawText = await res.text();
+      let data: { message?: string } = {};
+      if (rawText) {
+        try {
+          data = JSON.parse(rawText) as { message?: string };
+        } catch {
+          data = {};
+        }
+      }
       if (!res.ok) {
         setIsError(true);
         setStatusMessage(data.message || "Could not complete subscription.");
@@ -57,11 +62,9 @@ export function WaitlistSubscribeForm({
         data.message ||
           "You're on the list! We'll notify you as soon as StudioPulse AI launches."
       );
-      if (!data.alreadySubscribed) {
-        setEmail("");
-        setFullName("");
-        setYoutubeChannelUrl("");
-      }
+      setEmail("");
+      setFullName("");
+      setYoutubeChannelUrl("");
     } catch {
       setIsError(true);
       setStatusMessage("Network error while subscribing. Please try again.");

@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { StudioShell } from "@/components/StudioShell";
-import { StudioLoadingSkeleton } from "@/components/StudioLoadingSkeleton";
+import { StudioLoadingState } from "@/components/LoadingState";
 import { YoutubePublishBetaPanel } from "@/components/YoutubePublishBetaPanel";
 import { useStudioWorkspace } from "@/store/useStudioWorkspace";
 import { PublishingKitDto } from "@/types/api";
@@ -14,6 +14,7 @@ export default function YoutubePublishBetaPage() {
   const [oauthNotice, setOauthNotice] = useState<string | null>(null);
   const [oauthError, setOauthError] = useState<string | null>(null);
   const [initialVideoId, setInitialVideoId] = useState<string | null>(null);
+  const [initialPlatform, setInitialPlatform] = useState<"youtube" | "instagram">("youtube");
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -23,7 +24,20 @@ export default function YoutubePublishBetaPage() {
     }
     const errParam = params.get("oauthError");
     if (errParam) {
-      setOauthError(errParam);
+      setOauthError(errParam.replace(/[\u0000-\u001F\u007F<>]/g, "").slice(0, 220));
+    }
+    const igOauth = params.get("ig_oauth");
+    if (igOauth === "connected") {
+      setOauthNotice("Instagram Reels connected successfully via Meta Business Login! You can now publish 9:16 Reels directly from Shorts Queue.");
+      setInitialPlatform("instagram");
+    } else if (igOauth === "error") {
+      const safeIgMsg = (params.get("ig_message") || "")
+        .replace(/[\u0000-\u001F\u007F<>]/g, "")
+        .slice(0, 220);
+      setOauthError(safeIgMsg || "Instagram OAuth failed. Check Meta App ID, Secret, and Redirect URI.");
+      setInitialPlatform("instagram");
+    } else if (window.location.hash === "#instagram-reels") {
+      setInitialPlatform("instagram");
     }
     const vid = params.get("videoId");
     if (vid) {
@@ -49,20 +63,20 @@ export default function YoutubePublishBetaPage() {
     : availableVideos[0] ?? null;
 
   if (loading) {
-    return <StudioLoadingSkeleton />;
+    return <StudioLoadingState />;
   }
 
   return (
     <StudioShell
       user={user}
       aiConfigured={aiStatus?.configured}
-      pageTitle="Direct Publish to YouTube (Beta)"
-      pageSubtitle={channel ? `Channel: ${channel.title}` : "YouTube Data API v3 OAuth"}
+      pageTitle="Connections & Direct Publish"
+      pageSubtitle={channel ? `Channel: ${channel.title}` : "Connect YouTube & Instagram"}
       backHref="/dashboard"
-      backLabel="Channel Studio"
+      backLabel="Creator Home"
       headerActions={
         <span className="rounded-full bg-studio-amber/20 border border-studio-amber/40 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-studio-amber">
-          BETA
+          YT &amp; IG
         </span>
       }
     >
@@ -73,6 +87,7 @@ export default function YoutubePublishBetaPage() {
           findSuggestedKitForVideo={findSuggestedKitForVideo}
           oauthNotice={oauthNotice}
           oauthError={effectiveOauthError}
+          initialPlatform={initialPlatform}
         />
       </main>
     </StudioShell>

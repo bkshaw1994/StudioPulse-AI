@@ -5,6 +5,7 @@ import ai.studiopulse.backend.dto.GenerationDtos.ChannelVideoDto;
 import ai.studiopulse.backend.dto.ProjectDtos.ProjectResponse;
 import ai.studiopulse.backend.dto.ThumbnailStudioDtos.GenerateThumbnailImageRequest;
 import ai.studiopulse.backend.dto.ThumbnailStudioDtos.GeneratedThumbnailImageResponse;
+import ai.studiopulse.backend.dto.ThumbnailStudioDtos.ThumbnailAuditVideoContext;
 import ai.studiopulse.backend.dto.ThumbnailStudioDtos.ThumbnailRecommendationRequest;
 import ai.studiopulse.backend.dto.ThumbnailStudioDtos.ThumbnailRecommendationResponse;
 import ai.studiopulse.backend.entity.SourceType;
@@ -14,14 +15,19 @@ import ai.studiopulse.backend.service.SettingsService.ResolvedApiKey;
 import ai.studiopulse.backend.service.ThumbnailStudioService.DownloadedThumbnail;
 import ai.studiopulse.backend.service.ThumbnailStudioService.GeneratedImageBytes;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.google.genai.errors.ClientException;
+import com.google.genai.errors.GenAiIOException;
+import com.google.genai.errors.ServerException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
+import org.springframework.http.HttpStatus;
 
 import javax.imageio.ImageIO;
 import java.awt.Color;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayInputStream;
+import java.io.IOException;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.Base64;
@@ -33,6 +39,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class ThumbnailStudioServiceTest {
@@ -134,15 +142,83 @@ class ThumbnailStudioServiceTest {
         );
 
         ThumbnailRecommendationResponse res = service.recommendThumbnails(
-            new ThumbnailRecommendationRequest(null, "LvK_GMColPE", "Focus on boss weak point", null, null),
+            new ThumbnailRecommendationRequest(
+                null,
+                "LvK_GMColPE",
+                "Focus on boss weak point",
+                null,
+                null,
+                new ThumbnailAuditVideoContext(
+                    "Shellsnapper Boss Fight Walkthrough",
+                    1250,
+                    "Boss fight tips",
+                    false
+                )
+            ),
             userId
         );
 
+        verify(youtubeIngestionService, never()).fetchVideoDetails(any(), any());
+        assertThat(res.videoTitle()).isEqualTo("Shellsnapper Boss Fight Walkthrough");
         assertThat(res.analyzedWithVision()).isTrue();
         assertThat(res.overallScore()).isEqualTo(64);
         assertThat(res.updateRecommendations()).hasSize(2);
         assertThat(res.concepts()).hasSize(1);
         assertThat(res.concepts().get(0).overlayText()).isEqualTo("DON'T DO THIS");
+    }
+
+    @Test
+    void mapsGeminiQuotaAndAvailabilityErrorsToActionableResponses() {
+        assertGeminiFailure(
+            new ClientException(429, "RESOURCE_EXHAUSTED", "daily quota exceeded"),
+            HttpStatus.TOO_MANY_REQUESTS,
+            "quota"
+        );
+        assertGeminiFailure(
+            new ServerException(503, "UNAVAILABLE", "model is experiencing high demand"),
+            HttpStatus.SERVICE_UNAVAILABLE,
+            "temporarily unavailable"
+        );
+        assertGeminiFailure(
+            new GenAiIOException("Failed to execute HTTP request", new IOException("Connection reset")),
+            HttpStatus.BAD_GATEWAY,
+            "connect"
+        );
+    }
+
+    private void assertGeminiFailure(
+        RuntimeException upstreamFailure,
+        HttpStatus expectedStatus,
+        String expectedMessage
+    ) {
+        ThumbnailStudioService service = new ThumbnailStudioService(
+            props,
+            settingsService,
+            projectService,
+            youtubeIngestionService,
+            aiCacheService,
+            objectMapper,
+            (key, model, content, config) -> {
+                throw upstreamFailure;
+            },
+            (key, prompt, ref, mime) -> Optional.empty(),
+            vid -> Optional.empty()
+        );
+
+        assertThatThrownBy(() -> service.recommendThumbnails(
+            new ThumbnailRecommendationRequest(
+                null,
+                "LvK_GMColPE",
+                null,
+                null,
+                null,
+                new ThumbnailAuditVideoContext("Shellsnapper Boss Fight", 1250, "Boss fight tips", false)
+            ),
+            userId
+        )).isInstanceOfSatisfying(AiServiceException.class, ex -> {
+            assertThat(ex.getStatus()).isEqualTo(expectedStatus);
+            assertThat(ex.getMessage()).containsIgnoringCase(expectedMessage);
+        });
     }
 
     @Test
@@ -249,7 +325,7 @@ class ThumbnailStudioServiceTest {
             """;
         when(aiCacheService.getCachedResponse("hash123")).thenReturn(Optional.of(cachedPayload));
         ThumbnailRecommendationResponse cached = service.recommendThumbnails(
-            new ThumbnailRecommendationRequest(null, "LvK_GMColPE", "Focus", "Bold", null),
+            new ThumbnailRecommendationRequest(null, "LvK_GMColPE", "Focus", "Bold", null, null),
             userId
         );
         assertThat(cached.summary()).isEqualTo("Cached recommendation");
@@ -257,7 +333,7 @@ class ThumbnailStudioServiceTest {
         // Cache miss with invalid JSON -> AiServiceException
         when(aiCacheService.getCachedResponse("hash123")).thenReturn(Optional.empty());
         assertThatThrownBy(() -> service.recommendThumbnails(
-            new ThumbnailRecommendationRequest(null, "LvK_GMColPE", null, null, null),
+            new ThumbnailRecommendationRequest(null, "LvK_GMColPE", null, null, null, null),
             userId
         )).isInstanceOf(AiServiceException.class);
 
@@ -301,7 +377,7 @@ class ThumbnailStudioServiceTest {
             vid -> Optional.empty()
         );
         ThumbnailRecommendationResponse textOnly = fallbackService.recommendThumbnails(
-            new ThumbnailRecommendationRequest(null, "LvK_GMColPE", null, "Crisp", "gemini-4-hydrogen"),
+            new ThumbnailRecommendationRequest(null, "LvK_GMColPE", null, "Crisp", "gemini-4-hydrogen", null),
             userId
         );
         assertThat(textOnly.analyzedWithVision()).isFalse();

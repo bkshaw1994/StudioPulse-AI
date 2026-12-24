@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 
-set -u
+set -uo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")" && pwd)"
 cd "$ROOT_DIR" || exit 1
@@ -68,7 +68,7 @@ fi
 
 if [ ! -x frontend/node_modules/.bin/next ]; then
   printf 'Installing frontend dependencies...\n'
-  (cd frontend && npm install --ignore-scripts) || fail "Frontend dependency installation failed."
+  (cd frontend && npm ci --ignore-scripts) || fail "Frontend dependency installation failed."
 fi
 
 if command -v docker >/dev/null 2>&1 && docker compose version >/dev/null 2>&1; then
@@ -138,7 +138,7 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-(cd backend && exec ./mvnw spring-boot:run) &
+(cd backend && SPRING_PROFILES_ACTIVE="${SPRING_PROFILES_ACTIVE:-dev}" exec ./mvnw spring-boot:run) &
 backend_pid=$!
 (cd frontend && exec ./node_modules/.bin/next dev -p 3000) &
 frontend_pid=$!

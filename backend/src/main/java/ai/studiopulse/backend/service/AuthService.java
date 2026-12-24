@@ -176,8 +176,17 @@ public class AuthService {
             );
         }
 
+        // Atomic single-use claim prevents concurrent refresh race conditions
+        int claimed = refreshTokenRepository.revokeIfActive(existing.getId(), now);
+        if (claimed == 0) {
+            refreshTokenRepository.revokeAllActiveByUserId(existing.getUser().getId(), now);
+            throw new ApiException(
+                HttpStatus.UNAUTHORIZED,
+                "Refresh Token Revoked",
+                "This session was already logged out or rotated. Please sign in again."
+            );
+        }
         existing.setRevokedAt(now);
-        refreshTokenRepository.save(existing);
         syncRefreshToken(existing);
 
         return issueAuthTokens(existing.getUser());

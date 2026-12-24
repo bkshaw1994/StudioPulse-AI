@@ -3,7 +3,7 @@ WORKDIR /workspace
 
 COPY .mvn .mvn
 COPY mvnw pom.xml lombok.config ./
-RUN ./mvnw dependency:go-offline -B
+RUN ./mvnw dependency:resolve dependency:resolve-plugins -B
 
 COPY src src
 RUN ./mvnw package -DskipTests -B

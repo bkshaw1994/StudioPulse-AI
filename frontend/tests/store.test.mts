@@ -17,7 +17,10 @@ import workspaceReducer, {
   deleteRunThunk,
   markOnboardingCompleted,
   refreshChannelSnapshot,
+  refreshInstagramWorkspace,
   refreshProjectRuns,
+  setInstagramOverview,
+  setInstagramStatus,
   setSnapshot,
   upsertRun,
   type WorkspaceApiDeps,
@@ -189,6 +192,18 @@ test("workspaceSlice thunks bootstrap, cache snapshot, connect, upsert, delete, 
   );
   assert.equal(analyticsCalls, 2);
 
+  const silentRefresh = store.dispatch(
+    refreshChannelSnapshot({
+      projectId: "proj-1",
+      youtubeUrl: sampleChannel.youtubeUrl!,
+      force: true,
+      silent: true,
+    })
+  );
+  assert.equal(store.getState().workspace.loadingSnapshot, false);
+  await silentRefresh;
+  assert.equal(analyticsCalls, 3);
+
   // upsertRun adds/updates runs cleanly
   store.dispatch(upsertRun({ ...sampleRun, id: "run-2" }));
   assert.equal(store.getState().workspace.runs.length, 2);
@@ -209,6 +224,28 @@ test("workspaceSlice thunks bootstrap, cache snapshot, connect, upsert, delete, 
 
   store.dispatch(setSnapshot(null));
   assert.equal(store.getState().workspace.snapshot, null);
+  store.dispatch(
+    setInstagramOverview({
+      connected: true,
+      igUserId: "17841",
+      username: "creator_ig",
+      profileName: "Creator",
+      biography: null,
+      profilePictureUrl: null,
+      followersCount: 1200,
+      followsCount: 100,
+      mediaCount: 10,
+      totalReelsPublishedFromStudio: 2,
+      totalRecentLikes: 500,
+      totalRecentComments: 25,
+      totalRecentPlays: 4000,
+      recentMedia: [],
+      note: null,
+    })
+  );
+  assert.equal(store.getState().workspace.instagramOverview?.username, "creator_ig");
+  store.dispatch(setInstagramStatus(null));
+  await store.dispatch(refreshInstagramWorkspace({ silent: true }));
   store.dispatch(clearWorkspaceError());
   store.dispatch(clearWorkspaceState());
   assert.equal(store.getState().workspace.bootstrapped, false);

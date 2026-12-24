@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from "react";
 import { ArrowLeftRight, Check, GitCompare, RotateCcw, X } from "lucide-react";
+import { formatUtcDateTime } from "@/components/HydrationSafeDateTime";
 import { GenerationRunResponse, PublishingKitDto } from "@/types/api";
 
 interface VersionDiffDrawerProps {
@@ -45,7 +46,12 @@ export function VersionDiffDrawer({
   const rightKit = rightRun?.publishingKit ?? null;
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-end bg-black/50 backdrop-blur-sm">
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Version Diff & Cherry-Pick"
+      className="fixed inset-0 z-50 flex justify-end bg-black/50 backdrop-blur-sm"
+    >
       <div className="flex h-full w-full max-w-4xl flex-col border-l border-studio-border bg-studio-surface shadow-2xl">
         {/* Header */}
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-studio-border px-4 sm:px-6 py-3.5 sm:py-4">
@@ -60,6 +66,7 @@ export function VersionDiffDrawer({
           </div>
           <button
             type="button"
+            aria-label="Close diff drawer"
             onClick={onClose}
             className="rounded-lg p-1.5 text-studio-muted hover:bg-studio-elevated hover:text-studio-ink"
           >
@@ -80,7 +87,7 @@ export function VersionDiffDrawer({
             >
               {runs.map((r) => (
                 <option key={r.id} value={r.id}>
-                  {r.runType} &bull; {new Date(r.createdAt).toLocaleTimeString()} ({r.modelUsed})
+                  {r.runType} &bull; {formatUtcDateTime(r.createdAt, "time")} ({r.modelUsed})
                 </option>
               ))}
             </select>
@@ -110,7 +117,7 @@ export function VersionDiffDrawer({
             >
               {runs.map((r) => (
                 <option key={r.id} value={r.id}>
-                  {r.runType} &bull; {new Date(r.createdAt).toLocaleTimeString()} ({r.modelUsed})
+                  {r.runType} &bull; {formatUtcDateTime(r.createdAt, "time")} ({r.modelUsed})
                 </option>
               ))}
             </select>

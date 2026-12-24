@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { ReactNode, useEffect, useState } from "react";
+import { ReactNode, useEffect, useRef, useState } from "react";
 import {
   ArrowLeft,
   Award,
@@ -23,6 +23,7 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Radio,
+  RefreshCw,
   Scissors,
   Send,
   Settings,
@@ -33,6 +34,18 @@ import {
 } from "lucide-react";
 import { api } from "@/lib/api";
 import { computeCreatorRankSummary } from "@/lib/creatorRank";
+import {
+  AUTO_REFRESH_INTERVAL_STORAGE_KEY,
+  AUTO_REFRESH_STORAGE_KEY,
+  DEFAULT_AUTO_REFRESH_SECONDS,
+  formatAutoRefreshCountdown,
+  readAutoRefreshPrefs,
+  requestAutoRefresh,
+  subscribeToAutoRefresh,
+  subscribeToAutoRefreshPrefs,
+  writeAutoRefreshPrefs,
+} from "@/lib/autoRefresh";
+import { useAutoRefreshRequest } from "@/hooks/useAutoRefreshRequest";
 import { SessionIdleGuard } from "@/components/SessionIdleGuard";
 import { useAppDispatch, useAppSelector } from "@/store/hooks";
 import {
@@ -40,7 +53,11 @@ import {
   toggleSidebarCollapsed as toggleSidebarCollapsedAction,
   toggleTheme as toggleThemeAction,
 } from "@/store/uiSlice";
-import { clearWorkspaceState } from "@/store/workspaceSlice";
+import {
+  bootstrapWorkspace,
+  clearWorkspaceState,
+  refreshChannelSnapshot,
+} from "@/store/workspaceSlice";
 import { UserSummary } from "@/types/api";
 
 interface StudioShellProps {
@@ -75,62 +92,16 @@ const TIMEZONE_KEY = "studiopulse_timezone";
 
 const NAV_GROUPS: NavGroup[] = [
   {
-    heading: "Studio",
+    heading: "Start & Create",
     items: [
       {
-        label: "Channel Studio",
+        label: "Creator Home",
         href: "/dashboard",
         icon: <LayoutDashboard className="h-4 w-4 shrink-0" />,
         isActive: (p) => p === "/dashboard" || p.startsWith("/projects"),
       },
-    ],
-  },
-  {
-    heading: "Analytics & Growth",
-    items: [
       {
-        label: "Channel Analytics",
-        href: "/channel-analytics",
-        icon: <BarChart3 className="h-4 w-4 shrink-0 text-studio-emerald" />,
-        isActive: (p) => p === "/channel-analytics",
-      },
-      {
-        label: "Live Stats",
-        href: "/live-stats",
-        icon: <Radio className="h-4 w-4 shrink-0 text-studio-emerald" />,
-        isActive: (p) => p === "/live-stats",
-      },
-      {
-        label: "Content Analytics",
-        href: "/video-analytics",
-        icon: <Film className="h-4 w-4 shrink-0 text-studio-accent" />,
-        isActive: (p) => p === "/video-analytics" || p.startsWith("/videos"),
-      },
-      {
-        label: "Upload & Top Compare",
-        href: "/upload-comparison",
-        icon: <GitCompare className="h-4 w-4 shrink-0 text-studio-pulse" />,
-        isActive: (p) => p === "/upload-comparison",
-      },
-      {
-        label: "Best Upload Time",
-        href: "/best-upload-time",
-        icon: <Clock className="h-4 w-4 shrink-0 text-studio-amber" />,
-        isActive: (p) => p === "/best-upload-time",
-      },
-      {
-        label: "Day-Wise Data",
-        href: "/day-wise-data",
-        icon: <Calendar className="h-4 w-4 shrink-0 text-studio-pulse" />,
-        isActive: (p) => p === "/day-wise-data",
-      },
-    ],
-  },
-  {
-    heading: "Creative & Publishing",
-    items: [
-      {
-        label: "Shorts Queue",
+        label: "Shorts & Reels Queue",
         href: "/shorts-queue",
         icon: <Scissors className="h-4 w-4 shrink-0 text-studio-rose" />,
         isActive: (p) => p === "/shorts-queue",
@@ -142,10 +113,9 @@ const NAV_GROUPS: NavGroup[] = [
         isActive: (p) => p === "/thumbnail-studio",
       },
       {
-        label: "Direct Publish",
+        label: "Connections & Publish",
         href: "/youtube-publish",
         icon: <Send className="h-4 w-4 shrink-0 text-studio-amber" />,
-        badge: "BETA",
         isActive: (p) => p === "/youtube-publish",
       },
       {
@@ -157,22 +127,69 @@ const NAV_GROUPS: NavGroup[] = [
     ],
   },
   {
-    heading: "System",
+    heading: "Analytics & Timing",
     items: [
       {
-        label: "Profile & Milestones",
+        label: "Channel Overview",
+        href: "/channel-analytics",
+        icon: <BarChart3 className="h-4 w-4 shrink-0 text-studio-emerald" />,
+        isActive: (p) => p === "/channel-analytics",
+      },
+      {
+        label: "Post Performance",
+        href: "/video-analytics",
+        icon: <Film className="h-4 w-4 shrink-0 text-studio-accent" />,
+        isActive: (p) => p === "/video-analytics" || p.startsWith("/videos"),
+      },
+      {
+        label: "Best Time to Post",
+        href: "/best-upload-time",
+        icon: <Clock className="h-4 w-4 shrink-0 text-studio-amber" />,
+        isActive: (p) => p === "/best-upload-time",
+      },
+      {
+        label: "Daily Calendar",
+        href: "/day-wise-data",
+        icon: <Calendar className="h-4 w-4 shrink-0 text-studio-pulse" />,
+        isActive: (p) => p === "/day-wise-data",
+      },
+      {
+        label: "Compare Posts",
+        href: "/upload-comparison",
+        icon: <GitCompare className="h-4 w-4 shrink-0 text-studio-pulse" />,
+        isActive: (p) => p === "/upload-comparison",
+      },
+      {
+        label: "Live Metrics",
+        href: "/live-stats",
+        icon: <Radio className="h-4 w-4 shrink-0 text-studio-emerald" />,
+        isActive: (p) => p === "/live-stats",
+      },
+      {
+        label: "Live Streams",
+        href: "/live-broadcasts",
+        icon: <Sparkles className="h-4 w-4 shrink-0 text-studio-rose" />,
+        isActive: (p) => p === "/live-broadcasts",
+      },
+    ],
+  },
+  {
+    heading: "Account",
+    items: [
+      {
+        label: "Milestones & Profile",
         href: "/profile",
         icon: <Award className="h-4 w-4 shrink-0 text-studio-amber" />,
         isActive: (p) => p === "/profile",
       },
       {
-        label: "History",
+        label: "AI History",
         href: "/history",
         icon: <HistoryIcon className="h-4 w-4 shrink-0 text-studio-pulse" />,
         isActive: (p) => p === "/history",
       },
       {
-        label: "BYOK & Quota",
+        label: "AI Keys & Settings",
         href: "/settings",
         icon: <Settings className="h-4 w-4 shrink-0" />,
         isActive: (p) => p === "/settings",
@@ -203,11 +220,106 @@ export function StudioShell({
   const reduxUser = useAppSelector((s) => s.workspace.user);
   const reduxAiStatus = useAppSelector((s) => s.workspace.aiStatus);
   const reduxSnapshot = useAppSelector((s) => s.workspace.snapshot);
+  const reduxLoadingBootstrap = useAppSelector((s) => s.workspace.loadingBootstrap);
+  const reduxLoadingSnapshot = useAppSelector((s) => s.workspace.loadingSnapshot);
 
   const effectiveUser = user ?? reduxUser;
   const effectiveAiConfigured = aiConfigured ?? reduxAiStatus?.configured;
   const rankSummary = computeCreatorRankSummary(reduxSnapshot);
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [autoRefreshEnabled, setAutoRefreshEnabled] = useState(false);
+  const [autoRefreshSeconds, setAutoRefreshSeconds] = useState(DEFAULT_AUTO_REFRESH_SECONDS);
+  const [secondsRemaining, setSecondsRemaining] = useState(DEFAULT_AUTO_REFRESH_SECONDS);
+  const [autoRefreshPrefsLoaded, setAutoRefreshPrefsLoaded] = useState(false);
+  const secondsRemainingRef = useRef(DEFAULT_AUTO_REFRESH_SECONDS);
+  const snapshotRefreshInFlightRef = useRef(false);
+
+  useAutoRefreshRequest(async (source) => {
+    if (!effectiveUser || reduxLoadingBootstrap) return;
+    const result = await dispatch(bootstrapWorkspace({ force: true }));
+    if (!bootstrapWorkspace.fulfilled.match(result)) return;
+
+    const channel = result.payload.channel;
+    if (!channel?.youtubeUrl || reduxLoadingSnapshot || snapshotRefreshInFlightRef.current) return;
+    snapshotRefreshInFlightRef.current = true;
+    try {
+      await dispatch(
+        refreshChannelSnapshot({
+          projectId: channel.id,
+          youtubeUrl: channel.youtubeUrl,
+          force: true,
+          silent: source === "automatic",
+        })
+      );
+    } finally {
+      snapshotRefreshInFlightRef.current = false;
+    }
+  });
+
+  useEffect(() => {
+    const initial = readAutoRefreshPrefs(window.localStorage);
+    setAutoRefreshEnabled(initial.enabled);
+    setAutoRefreshSeconds(initial.intervalSeconds);
+    secondsRemainingRef.current = initial.intervalSeconds;
+    setSecondsRemaining(initial.intervalSeconds);
+    setAutoRefreshPrefsLoaded(true);
+
+    const unsubscribePrefs = subscribeToAutoRefreshPrefs(window, (prefs) => {
+      setAutoRefreshEnabled(prefs.enabled);
+      setAutoRefreshSeconds(prefs.intervalSeconds);
+      secondsRemainingRef.current = prefs.intervalSeconds;
+      setSecondsRemaining(prefs.intervalSeconds);
+    });
+
+    const handleStorage = (event: StorageEvent) => {
+      if (
+        event.key === AUTO_REFRESH_STORAGE_KEY ||
+        event.key === AUTO_REFRESH_INTERVAL_STORAGE_KEY
+      ) {
+        const synced = readAutoRefreshPrefs(window.localStorage);
+        setAutoRefreshEnabled(synced.enabled);
+        setAutoRefreshSeconds(synced.intervalSeconds);
+        secondsRemainingRef.current = synced.intervalSeconds;
+        setSecondsRemaining(synced.intervalSeconds);
+      }
+    };
+    window.addEventListener("storage", handleStorage);
+
+    const unsubscribeRefresh = subscribeToAutoRefresh(window, () => {
+      const latest = readAutoRefreshPrefs(window.localStorage);
+      secondsRemainingRef.current = latest.intervalSeconds;
+      setSecondsRemaining(latest.intervalSeconds);
+    });
+
+    return () => {
+      unsubscribePrefs();
+      window.removeEventListener("storage", handleStorage);
+      unsubscribeRefresh();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!autoRefreshPrefsLoaded || !autoRefreshEnabled || !effectiveUser) return;
+
+    secondsRemainingRef.current = autoRefreshSeconds;
+    setSecondsRemaining(autoRefreshSeconds);
+
+    const intervalId = window.setInterval(() => {
+      if (document.visibilityState !== "visible") {
+        return;
+      }
+      const next = secondsRemainingRef.current - 1;
+      if (next <= 0) {
+        secondsRemainingRef.current = autoRefreshSeconds;
+        setSecondsRemaining(autoRefreshSeconds);
+        requestAutoRefresh(window, "automatic");
+      } else {
+        secondsRemainingRef.current = next;
+        setSecondsRemaining(next);
+      }
+    }, 1000);
+    return () => window.clearInterval(intervalId);
+  }, [autoRefreshEnabled, autoRefreshPrefsLoaded, autoRefreshSeconds, effectiveUser]);
 
   useEffect(() => {
     if (!uiHydrated) {
@@ -245,6 +357,21 @@ export function StudioShell({
     const serialized = next ? "1" : "0";
     window.localStorage.setItem(SIDEBAR_COLLAPSED_KEY, serialized);
     document.cookie = `${SIDEBAR_COLLAPSED_KEY}=${serialized}; Path=/; SameSite=Lax; Max-Age=31536000`;
+  };
+
+  const toggleAutoRefresh = () => {
+    const next = !autoRefreshEnabled;
+    writeAutoRefreshPrefs(
+      { enabled: next, intervalSeconds: autoRefreshSeconds },
+      window.localStorage,
+      window
+    );
+  };
+
+  const refreshCurrentPage = () => {
+    secondsRemainingRef.current = autoRefreshSeconds;
+    setSecondsRemaining(autoRefreshSeconds);
+    requestAutoRefresh(window, "manual");
   };
 
   const handleLogout = async () => {
@@ -291,6 +418,7 @@ export function StudioShell({
                 type="button"
                 onClick={toggleCollapsed}
                 title={compact ? "Expand sidebar" : "Collapse sidebar"}
+                aria-label={compact ? "Expand sidebar" : "Collapse sidebar"}
                 className="hidden lg:inline-flex rounded-lg p-1.5 text-studio-muted hover:bg-studio-elevated hover:text-studio-ink"
               >
                 {compact ? (
@@ -402,6 +530,7 @@ export function StudioShell({
                 type="button"
                 onClick={handleLogout}
                 title="Sign out"
+                aria-label="Sign out"
                 className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-studio-border bg-studio-surface text-studio-muted hover:border-studio-rose/50 hover:text-studio-rose"
               >
                 <LogOut className="h-3.5 w-3.5" />
@@ -415,7 +544,7 @@ export function StudioShell({
               <a
                 href="https://bishal-portfolio-chi.vercel.app/"
                 target="_blank"
-                rel="noreferrer"
+                rel="noopener noreferrer"
                 className="font-semibold text-studio-accent hover:underline"
               >
                 Bishal Kumar Shaw
@@ -500,6 +629,64 @@ export function StudioShell({
             <div className="flex flex-wrap items-center justify-end gap-2 w-full sm:w-auto">
               {headerActions}
 
+              {effectiveUser && autoRefreshPrefsLoaded && (
+                <>
+                  <button
+                    type="button"
+                    onClick={refreshCurrentPage}
+                    title="Refresh data on this page"
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-studio-border bg-studio-bg px-2.5 py-1.5 text-xs font-medium text-studio-muted transition hover:border-studio-accent/50 hover:text-studio-ink"
+                  >
+                    <RefreshCw className="h-3.5 w-3.5" />
+                    <span>Refresh</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={autoRefreshEnabled}
+                    aria-label={
+                      autoRefreshEnabled
+                        ? `Automatic data refresh on, refreshing in ${formatAutoRefreshCountdown(
+                            secondsRemaining
+                          )}`
+                        : "Automatic data refresh off"
+                    }
+                    onClick={toggleAutoRefresh}
+                    title={
+                      autoRefreshEnabled
+                        ? `Refreshing every ${formatAutoRefreshCountdown(
+                            autoRefreshSeconds
+                          )} (next in ${formatAutoRefreshCountdown(
+                            secondsRemaining
+                          )}). Click to turn off or adjust interval in Settings.`
+                        : `Automatic refresh is off (${formatAutoRefreshCountdown(
+                            autoRefreshSeconds
+                          )} configured in Settings)`
+                    }
+                    className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-medium transition ${
+                      autoRefreshEnabled
+                        ? "border-studio-emerald/40 bg-studio-emerald/10 text-studio-emerald"
+                        : "border-studio-border bg-studio-bg text-studio-muted hover:border-studio-accent/50 hover:text-studio-ink"
+                    }`}
+                  >
+                    <Clock className="h-3.5 w-3.5 shrink-0" />
+                    <span>Auto {autoRefreshEnabled ? "On" : "Off"}</span>
+                    <span
+                      data-testid={autoRefreshEnabled ? "auto-refresh-countdown" : undefined}
+                      className={`rounded-md px-1.5 py-0.5 font-mono text-[11px] font-semibold tabular-nums ${
+                        autoRefreshEnabled
+                          ? "bg-studio-emerald/15 text-studio-emerald"
+                          : "bg-studio-surface text-studio-muted"
+                      }`}
+                    >
+                      {formatAutoRefreshCountdown(
+                        autoRefreshEnabled ? secondsRemaining : autoRefreshSeconds
+                      )}
+                    </span>
+                  </button>
+                </>
+              )}
+
               <button
                 type="button"
                 onClick={() => {
@@ -553,7 +740,7 @@ export function StudioShell({
           <a
             href="https://bishal-portfolio-chi.vercel.app/"
             target="_blank"
-            rel="noreferrer"
+            rel="noopener noreferrer"
             className="font-semibold text-studio-accent hover:underline"
           >
             Bishal Kumar Shaw

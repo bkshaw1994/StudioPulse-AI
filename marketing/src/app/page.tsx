@@ -1,4 +1,3 @@
-import { cookies } from "next/headers";
 import { FaqAccordion, type FaqEntry } from "@/components/FaqAccordion";
 import { HeroPreviewToggle } from "@/components/HeroPreviewToggle";
 import { MarketingHeader } from "@/components/MarketingHeader";
@@ -6,8 +5,6 @@ import { RevealObserver } from "@/components/RevealObserver";
 import { TitleCheckerDemo } from "@/components/TitleCheckerDemo";
 import { WaitlistSubscribeForm } from "@/components/WaitlistSubscribeForm";
 import { WorkflowTabs } from "@/components/WorkflowTabs";
-
-export const dynamic = "force-dynamic";
 
 function resolveSafeHttpUrl(candidate: string | undefined, fallback: string): string {
   const target = (candidate || fallback).trim();
@@ -195,11 +192,7 @@ function buildStructuredData(siteUrl: string) {
   };
 }
 
-export default async function HomePage() {
-  const cookieStore = await cookies();
-  const initialTheme =
-    cookieStore.get("studiopulse_marketing_theme_v3")?.value === "dusk" ? "dusk" : "paper";
-
+export default function HomePage() {
   const siteUrl = resolveSafeHttpUrl(
     process.env.NEXT_PUBLIC_MARKETING_URL,
     "https://studiopulse-ai.vercel.app"
@@ -217,7 +210,7 @@ export default async function HomePage() {
         Skip to main content
       </a>
 
-      <MarketingHeader initialTheme={initialTheme} />
+      <MarketingHeader initialTheme="paper" />
 
       <main id="main-content">
         {/* Hero */}

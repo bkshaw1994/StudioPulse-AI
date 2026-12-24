@@ -108,10 +108,10 @@ public class AiController {
     @Operation(summary = "Run the 3-step chained Gemini pipeline with an uploaded audio/video clip")
     public ResponseEntity<GenerationRunResponse> generateWithMedia(
         @RequestParam("projectId") UUID projectId,
-        @RequestParam(value = "youtubeUrl", required = false) String youtubeUrl,
-        @RequestParam(value = "rawContent", required = false) String rawContent,
-        @RequestParam(value = "tone", required = false) String tone,
-        @RequestParam(value = "model", required = false) String model,
+        @RequestParam(value = "youtubeUrl", required = false) @jakarta.validation.constraints.Size(max = 500) String youtubeUrl,
+        @RequestParam(value = "rawContent", required = false) @jakarta.validation.constraints.Size(max = 60000) String rawContent,
+        @RequestParam(value = "tone", required = false) @jakarta.validation.constraints.Size(max = 120) String tone,
+        @RequestParam(value = "model", required = false) @jakarta.validation.constraints.Size(max = 80) String model,
         @RequestPart(value = "mediaClip", required = false) MultipartFile mediaClip,
         @AuthenticationPrincipal CustomUserDetails principal
     ) {
@@ -157,28 +157,35 @@ public class AiController {
         );
         aiJobService.save(initial);
 
-        aiTaskExecutor.execute(() -> {
-            try {
-                GenerationOutcome outcome = orchestratorService.generatePublishingKitWithStageCallback(
-                    request,
-                    userId,
-                    stage -> aiJobService.save(new AiJobStatusResponse(
-                        jobId, userId, request.projectId(), "RUNNING", stage, null, null, Instant.now()
-                    ))
-                );
-                recordGeneratedRun(userId, outcome.run());
-                aiJobService.save(new AiJobStatusResponse(
-                    jobId, userId, request.projectId(), "DONE", "DONE", outcome.run(), null, Instant.now()
-                ));
-            } catch (Exception ex) {
-                String safeError = ex instanceof ai.studiopulse.backend.exception.ApiException
-                    ? sanitizeJobError(ex.getMessage())
-                    : "AI generation failed. Please retry.";
-                aiJobService.save(new AiJobStatusResponse(
-                    jobId, userId, request.projectId(), "FAILED", "IDLE", null, safeError, Instant.now()
-                ));
-            }
-        });
+        try {
+            aiTaskExecutor.execute(() -> {
+                try {
+                    GenerationOutcome outcome = orchestratorService.generatePublishingKitWithStageCallback(
+                        request,
+                        userId,
+                        stage -> aiJobService.save(new AiJobStatusResponse(
+                            jobId, userId, request.projectId(), "RUNNING", stage, null, null, Instant.now()
+                        ))
+                    );
+                    recordGeneratedRun(userId, outcome.run());
+                    aiJobService.save(new AiJobStatusResponse(
+                        jobId, userId, request.projectId(), "DONE", "DONE", outcome.run(), null, Instant.now()
+                    ));
+                } catch (Exception ex) {
+                    String safeError = ex instanceof ai.studiopulse.backend.exception.ApiException
+                        ? sanitizeJobError(ex.getMessage())
+                        : "AI generation failed. Please retry.";
+                    aiJobService.save(new AiJobStatusResponse(
+                        jobId, userId, request.projectId(), "FAILED", "IDLE", null, safeError, Instant.now()
+                    ));
+                }
+            });
+        } catch (RuntimeException rejected) {
+            aiJobService.save(new AiJobStatusResponse(
+                jobId, userId, request.projectId(), "FAILED", "IDLE", null, "AI worker queue is busy. Please retry.", Instant.now()
+            ));
+            throw rejected;
+        }
 
         return ResponseEntity.status(HttpStatus.ACCEPTED).body(initial);
     }
@@ -197,9 +204,9 @@ public class AiController {
     public ResponseEntity<GenerationRunResponse> critiqueThumbnail(
         @RequestParam("projectId") UUID projectId,
         @RequestPart("image") MultipartFile image,
-        @RequestParam("titleCandidates") List<String> titleCandidates,
-        @RequestParam(value = "tone", required = false) String tone,
-        @RequestParam(value = "model", required = false) String model,
+        @RequestParam("titleCandidates") @jakarta.validation.constraints.Size(max = 5) List<String> titleCandidates,
+        @RequestParam(value = "tone", required = false) @jakarta.validation.constraints.Size(max = 120) String tone,
+        @RequestParam(value = "model", required = false) @jakarta.validation.constraints.Size(max = 80) String model,
         @AuthenticationPrincipal CustomUserDetails principal
     ) {
         GenerationOutcome outcome = orchestratorService.critiqueThumbnail(
@@ -239,7 +246,6 @@ public class AiController {
         @PathVariable UUID runId,
         @AuthenticationPrincipal CustomUserDetails principal
     ) {
-        GenerationRunResponse run = projectService.getRun(runId, principal.getId());
         projectService.deleteRun(runId, principal.getId());
         historyService.record(principal.getId(), "AI", "RUN_DELETED");
         return ResponseEntity.noContent().build();

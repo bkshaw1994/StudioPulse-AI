@@ -9,6 +9,8 @@ spring:
       ddl-auto: create-drop
 
 app:
+  security:
+    swagger-enabled: true
   jwt:
     secret: studiopulse-test-secret-key-with-more-than-32-chars
     expiration-ms: 900000

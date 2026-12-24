@@ -4,7 +4,6 @@ import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
-  ArrowLeft,
   ArrowRight,
   BarChart3,
   CheckCircle2,
@@ -13,21 +12,26 @@ import {
   Film,
   Flame,
   Image as ImageIcon,
+  Instagram,
   Loader2,
-  RefreshCw,
   Scissors,
   Search,
   Sparkles,
   Target,
   ThumbsUp,
   TrendingUp,
-  Tv,
   Wand2,
 } from "lucide-react";
+import { ChannelDiagnosticsGrid } from "@/components/ChannelDiagnosticsGrid";
+import { GraphRangeButtons } from "@/components/GraphRangeButtons";
+import { MetricSummaryGrid } from "@/components/MetricSummaryGrid";
 import { PaginationBar } from "@/components/PaginationBar";
-import { GraphDateRangeToggle } from "@/components/GraphDateRangeToggle";
+import { PlatformConnectPrompt } from "@/components/PlatformConnectPrompt";
+import { PlatformTabs } from "@/components/PlatformTabs";
+import { SegmentedTabs } from "@/components/SegmentedTabs";
 import { StudioShell } from "@/components/StudioShell";
-import { StudioLoadingSkeleton } from "@/components/StudioLoadingSkeleton";
+import { DataLoadingState, StudioLoadingState } from "@/components/LoadingState";
+import { useAutoRefreshRequest } from "@/hooks/useAutoRefreshRequest";
 import { api } from "@/lib/api";
 import {
   computeFormatMetrics,
@@ -39,16 +43,29 @@ import {
   videoNeedsOptimization,
   type FormatMetrics,
 } from "@/lib/formatMetrics";
-import { paginateItems } from "@/lib/pagination";
 import {
-  describeGraphDateRange,
   filterVideosByDateRange,
+  getGraphDateRangeLabel,
   type GraphDateRange,
 } from "@/lib/graphDateRange";
+import { paginateItems } from "@/lib/pagination";
+import {
+  buildInstagramChannelSnapshot,
+  buildInstagramImprovementDiagnostics,
+  cleanInstagramHandle,
+  instagramUsesPlayMetrics,
+} from "@/lib/instagramAnalytics";
+import { getPlatformUiMeta, type CreatorPlatform } from "@/lib/platformConfig";
+import { safeHttpUrl } from "@/lib/safeUrl";
 import { useAppDispatch } from "@/store/hooks";
 import { useStudioWorkspace } from "@/store/useStudioWorkspace";
 import { refreshProjectRuns, upsertRun } from "@/store/workspaceSlice";
-import { ChannelVideoDto, GenerationRunResponse } from "@/types/api";
+import {
+  ChannelVideoDto,
+  GenerationRunResponse,
+  InstagramConnectionStatusResponse,
+  InstagramOverviewResponse,
+} from "@/types/api";
 
 type SortKey = "newest" | "most_viewed" | "least_viewed" | "most_engaged" | "highest_rate";
 type FilterMode = "all" | "needs_improvement" | "outperforming";
@@ -60,12 +77,13 @@ export default function VideoAnalyticsPage() {
     user,
     channel,
     snapshot,
+    instagramStatus,
+    instagramOverview,
+    loadingInstagram,
     runs,
     aiStatus,
     loading,
-    loadingSnapshot: refreshing,
     error: workspaceError,
-    forceRefreshSnapshot,
   } = useStudioWorkspace();
 
   const latestAuditFromRuns = useMemo(
@@ -80,22 +98,19 @@ export default function VideoAnalyticsPage() {
   const [queuedVideoIds, setQueuedVideoIds] = useState<Record<string, boolean>>({});
   const [shortQueueMessage, setShortQueueMessage] = useState<string | null>(null);
   const [localError, setLocalError] = useState<string | null>(null);
+  const [platform, setPlatform] = useState<CreatorPlatform>("youtube");
   const error = localError ?? workspaceError;
 
   const [searchQuery, setSearchQuery] = useState("");
   const [sectionView, setSectionView] = useState<SectionView>("both");
   const [filterMode, setFilterMode] = useState<FilterMode>("all");
   const [sortBy, setSortBy] = useState<SortKey>("newest");
-  const [graphDateRange, setGraphDateRange] = useState<GraphDateRange>(28);
 
-  const refreshVideos = useCallback(async () => {
-    setLocalError(null);
-    try {
-      await forceRefreshSnapshot();
-    } catch (err) {
-      setLocalError(err instanceof Error ? err.message : "Failed to fetch video analytics");
+  useEffect(() => {
+    if (typeof window !== "undefined" && window.location.hash === "#instagram") {
+      setPlatform("instagram");
     }
-  }, [forceRefreshSnapshot]);
+  }, []);
 
   useEffect(() => {
     if (!user) return;
@@ -109,9 +124,27 @@ export default function VideoAnalyticsPage() {
         setQueuedVideoIds(next);
       })
       .catch(() => {
-        // ignore background fetch error
+        // optional shorts queue badges
       });
   }, [user]);
+
+  const refreshQueuedVideos = useCallback(async () => {
+    if (!user) return;
+    try {
+      const items = await api.listQueuedShorts();
+      const next: Record<string, boolean> = {};
+      for (const item of items) {
+        next[item.sourceVideoId] = true;
+      }
+      setQueuedVideoIds(next);
+    } catch (err) {
+      setLocalError(err instanceof Error ? err.message : "Failed to refresh queued Shorts");
+    }
+  }, [user]);
+
+  useAutoRefreshRequest(() => {
+    return refreshQueuedVideos();
+  });
 
   const handleCreateFutureShort = useCallback(
     async (video: ChannelVideoDto) => {
@@ -142,6 +175,7 @@ export default function VideoAnalyticsPage() {
   );
 
   const videos = useMemo(() => snapshot?.videos ?? [], [snapshot]);
+  const [graphRange, setGraphRange] = useState<GraphDateRange>("all");
   const rawLongVideos = useMemo(() => videos.filter((v) => !v.shortVideo), [videos]);
   const rawShortVideos = useMemo(() => videos.filter((v) => v.shortVideo), [videos]);
 
@@ -159,10 +193,6 @@ export default function VideoAnalyticsPage() {
     if (sectionView === "short") return rawShortVideos;
     return videos;
   }, [sectionView, rawLongVideos, rawShortVideos, videos]);
-  const graphVideos = useMemo(
-    () => filterVideosByDateRange(scopedVideos, graphDateRange),
-    [scopedVideos, graphDateRange]
-  );
 
   const activeFormatMetrics = useMemo(() => {
     if (sectionView === "long") return longMetrics;
@@ -242,9 +272,41 @@ export default function VideoAnalyticsPage() {
     [filterAndSortVideos, rawShortVideos, shortMetrics.avgViews]
   );
 
+  const graphScopedVideos = useMemo(
+    () => filterVideosByDateRange(scopedVideos, graphRange),
+    [scopedVideos, graphRange]
+  );
+
   const maxRatings = useMemo(
-    () => Math.max(1, ...graphVideos.map((v) => v.ratingCount)),
-    [graphVideos]
+    () => Math.max(1, ...graphScopedVideos.map((v) => v.ratingCount)),
+    [graphScopedVideos]
+  );
+
+  const graphHighlightVideos = useMemo(() => {
+    const sorted = [...graphScopedVideos].sort((a, b) => b.views - a.views);
+    return {
+      topPerformer: sorted[0] ?? null,
+      lowestPerformer: sorted[sorted.length - 1] ?? null,
+    };
+  }, [graphScopedVideos]);
+
+  const igSnapshot = useMemo(
+    () =>
+      instagramOverview?.connected
+        ? buildInstagramChannelSnapshot(instagramOverview)
+        : null,
+    [instagramOverview]
+  );
+  const igUsesPlays = useMemo(
+    () => instagramUsesPlayMetrics(instagramOverview),
+    [instagramOverview]
+  );
+  const igDiagnostics = useMemo(
+    () => buildInstagramImprovementDiagnostics(instagramOverview),
+    [instagramOverview]
+  );
+  const igHandle = cleanInstagramHandle(
+    instagramOverview?.username ?? instagramStatus?.connectedUsername
   );
 
   const handleGenerateReachPlan = async () => {
@@ -431,7 +493,7 @@ export default function VideoAnalyticsPage() {
   }, [videos.length, sectionView, rawLongVideos, rawShortVideos, longMetrics, shortMetrics]);
 
   if (loading) {
-    return <StudioLoadingSkeleton />;
+    return <StudioLoadingState />;
   }
 
   return (
@@ -439,32 +501,21 @@ export default function VideoAnalyticsPage() {
       user={user}
       aiConfigured={aiStatus?.configured}
       pageTitle="Content & Video Analytics"
-      pageSubtitle={channel ? `${snapshot?.channelTitle || channel.title} • Per-Video Reach & Optimization` : "Per-Video Analytics"}
+      pageSubtitle={
+        channel
+          ? `${snapshot?.channelTitle || channel.title}${igHandle ? ` • IG @${igHandle}` : ""} • Per-Video Reach & Optimization`
+          : igHandle
+          ? `IG @${igHandle} • Content Analytics`
+          : "Per-Video Analytics"
+      }
       headerActions={
-        <>
-          <Link
-            href="/channel-analytics"
-            className="inline-flex items-center gap-1.5 rounded-xl border border-studio-border bg-studio-bg px-3 py-1.5 text-xs font-medium text-studio-ink hover:border-studio-emerald"
-          >
-            <BarChart3 className="h-3.5 w-3.5 text-studio-emerald" />
-            Channel Analytics
-          </Link>
-          {channel && (
-            <button
-              type="button"
-              disabled={refreshing}
-              onClick={() => refreshVideos()}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-studio-border bg-studio-elevated px-3 py-1.5 text-xs font-semibold text-studio-ink hover:border-studio-accent disabled:opacity-50"
-            >
-              {refreshing ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <RefreshCw className="h-3.5 w-3.5" />
-              )}
-              Refresh Videos
-            </button>
-          )}
-        </>
+        <Link
+          href={platform === "instagram" ? "/channel-analytics#instagram" : "/channel-analytics"}
+          className="inline-flex items-center gap-1.5 rounded-xl border border-studio-border bg-studio-bg px-3 py-1.5 text-xs font-medium text-studio-ink hover:border-studio-emerald"
+        >
+          <BarChart3 className="h-3.5 w-3.5 text-studio-emerald" />
+          Channel Analytics
+        </Link>
       }
     >
       <main className="mx-auto w-full max-w-[1440px] px-3 sm:px-6 py-4 sm:py-6 space-y-5 sm:space-y-6">
@@ -476,342 +527,124 @@ export default function VideoAnalyticsPage() {
             </Link>
           </div>
         )}
-        {!channel ? (
-          <div className="rounded-2xl border border-dashed border-studio-border bg-studio-surface p-10 text-center space-y-3">
-            <Tv className="h-8 w-8 text-studio-accent mx-auto" />
-            <h2 className="text-base font-bold text-studio-ink">Connect Your Channel First</h2>
-            <p className="text-xs text-studio-muted">
-              Connect your YouTube channel in Channel Studio to inspect per-video analytics, engagement ratios, and AI improvements.
-            </p>
-            <Link
-              href="/dashboard"
-              className="inline-flex items-center gap-1.5 rounded-xl bg-studio-accent px-4 py-2 text-xs font-semibold text-studio-accent-ink"
-            >
-              Go to Channel Studio
-            </Link>
-          </div>
-        ) : (
-          <>
-            {error && (
-              <div className="rounded-xl border border-studio-rose/40 bg-studio-rose/10 px-4 py-3 text-xs text-studio-rose">
-                {error}
-              </div>
-            )}
 
-            {/* Video-Focused KPI Strip (Adapts to All / Long-Form / Shorts) */}
-            <div className="grid grid-cols-1 min-[420px]:grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
-              <VideoKpi
-                label={
-                  sectionView === "short"
-                    ? "Shorts Analyzed"
-                    : sectionView === "long"
-                    ? "Long Videos Analyzed"
-                    : "Catalog Analyzed"
-                }
-                value={String(scopedVideos.length)}
-                sub={
-                  sectionView === "both"
-                    ? `${rawLongVideos.length} Long • ${rawShortVideos.length} Shorts`
-                    : sectionView === "short"
-                    ? "Vertical (<60s)"
-                    : "Long-Form horizontal"
-                }
-                icon={<Film className="h-3.5 w-3.5 text-studio-accent" />}
+        <PlatformTabs
+          platform={platform}
+          onChange={setPlatform}
+          youtubeBadge={channel ? `${videos.length} videos` : null}
+          instagramBadge={
+            instagramOverview?.connected || instagramStatus?.connected
+              ? igHandle
+                ? `@${igHandle}`
+                : "Connected"
+              : null
+          }
+          youtubePanel={
+            !channel ? (
+              <PlatformConnectPrompt
+                platform="youtube"
+                featureName="per-video metrics, engagement comparison, and Shorts ideas"
               />
-              <VideoKpi
-                label={
-                  sectionView === "short"
-                    ? "Shorts Avg / Above Avg"
-                    : sectionView === "long"
-                    ? "Long Avg / Above Avg"
-                    : "Outperforming Format Avg"
-                }
-                value={
-                  activeFormatMetrics
+            ) : (
+              <>
+                {error && (
+                  <div className="rounded-xl border border-studio-rose/40 bg-studio-rose/10 px-4 py-3 text-xs text-studio-rose">
+                    {error}
+                  </div>
+                )}
+
+            <MetricSummaryGrid
+              columns={5}
+              items={[
+                {
+                  label:
+                    sectionView === "short"
+                      ? "Shorts Analyzed"
+                      : sectionView === "long"
+                      ? "Long Videos Analyzed"
+                      : "Catalog Analyzed",
+                  value: String(scopedVideos.length),
+                  sub:
+                    sectionView === "both"
+                      ? `${rawLongVideos.length} Long • ${rawShortVideos.length} Shorts`
+                      : sectionView === "short"
+                      ? "Vertical (<60s)"
+                      : "Long-Form horizontal",
+                  icon: <Film className="h-3.5 w-3.5 text-studio-accent" />,
+                },
+                {
+                  label:
+                    sectionView === "short"
+                      ? "Shorts Avg Views"
+                      : sectionView === "long"
+                      ? "Long Avg Views"
+                      : "Beat Format Avg",
+                  value: activeFormatMetrics
                     ? `${Math.round(activeFormatMetrics.avgViews).toLocaleString()} avg`
-                    : String(stats.outperformingCount)
-                }
-                sub={
-                  activeFormatMetrics
-                    ? `${activeFormatMetrics.outperformingCount}/${activeFormatMetrics.count} beat ${sectionView === "short" ? "Short" : "Long"} avg`
-                    : `L: ${Math.round(longMetrics.avgViews).toLocaleString()} • S: ${Math.round(shortMetrics.avgViews).toLocaleString()}`
-                }
-                icon={<TrendingUp className="h-3.5 w-3.5 text-studio-emerald" />}
-              />
-              <VideoKpi
-                label="Needs Optimization"
-                value={String(stats.needsWorkCount)}
-                sub={
-                  sectionView === "short"
-                    ? "Below Short avg or >50ch hook"
-                    : sectionView === "long"
-                    ? "Below Long avg, >60ch or <60ch desc"
-                    : "Scored by format rules"
-                }
-                icon={<AlertTriangle className="h-3.5 w-3.5 text-studio-amber" />}
-              />
-              <VideoKpi
-                label={sectionView === "short" ? "Shorts Like Rate" : sectionView === "long" ? "Long Engagement Rate" : "Format Engagement Split"}
-                value={
-                  sectionView === "both"
-                    ? `${longMetrics.avgEngagementPct}% / ${shortMetrics.avgEngagementPct}%`
-                    : `${stats.avgEngagementPct}%`
-                }
-                sub={
-                  sectionView === "both"
-                    ? "Long % vs Shorts %"
-                    : "Ratings / Views in format"
-                }
-                icon={<ThumbsUp className="h-3.5 w-3.5 text-studio-pulse" />}
-              />
-              <VideoKpi
-                label={
-                  sectionView === "short"
-                    ? "Hook Titles (>50ch)"
-                    : sectionView === "long"
-                    ? "Truncated Titles (>60ch)"
-                    : "Clipped Titles"
-                }
-                value={String(stats.truncatedTitles)}
-                sub={
-                  sectionView === "short"
-                    ? "Shorts overlay clips >50ch"
-                    : sectionView === "long"
-                    ? "Mobile Search clips >60ch"
-                    : `${longMetrics.truncatedTitlesCount}L (>60ch) • ${shortMetrics.truncatedTitlesCount}S (>50ch)`
-                }
-                icon={<Flame className="h-3.5 w-3.5 text-studio-rose" />}
-              />
-            </div>
+                    : String(stats.outperformingCount),
+                  sub: activeFormatMetrics
+                    ? `${activeFormatMetrics.outperformingCount}/${activeFormatMetrics.count} above avg`
+                    : `L: ${Math.round(longMetrics.avgViews).toLocaleString()} • S: ${Math.round(shortMetrics.avgViews).toLocaleString()}`,
+                  icon: <TrendingUp className="h-3.5 w-3.5 text-studio-emerald" />,
+                },
+                {
+                  label: "Needs Optimization",
+                  value: String(stats.needsWorkCount),
+                  sub: "Titles or hooks to tighten",
+                  icon: <AlertTriangle className="h-3.5 w-3.5 text-studio-amber" />,
+                },
+                {
+                  label: "Engagement Rate",
+                  value:
+                    sectionView === "both"
+                      ? `${longMetrics.avgEngagementPct}% / ${shortMetrics.avgEngagementPct}%`
+                      : `${stats.avgEngagementPct}%`,
+                  sub: sectionView === "both" ? "Long % vs Shorts %" : "Likes / Views in format",
+                  icon: <ThumbsUp className="h-3.5 w-3.5 text-studio-pulse" />,
+                },
+                {
+                  label: "Clipped Titles",
+                  value: String(stats.truncatedTitles),
+                  sub: `${longMetrics.truncatedTitlesCount}L (>60ch) • ${shortMetrics.truncatedTitlesCount}S (>50ch)`,
+                  icon: <Flame className="h-3.5 w-3.5 text-studio-rose" />,
+                },
+              ]}
+            />
 
-            {/* Side-by-Side Long-Form vs Shorts Format Metrics Benchmark */}
             {videos.length > 0 && (
-              <section className="rounded-2xl border border-studio-border bg-studio-surface p-4 sm:p-5 space-y-4">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <h2 className="text-sm font-semibold text-studio-ink">
-                      Shorts vs. Long-Form Metrics Comparison
-                    </h2>
-                    <p className="text-[11px] text-studio-muted">
-                      Each upload is benchmarked strictly against its own format baseline—Shorts are never judged by Long-Form view or SEO chapter rules.
-                    </p>
-                  </div>
-                </div>
-
-                <div className="grid gap-4 md:grid-cols-2">
-                  <div className="rounded-xl border border-studio-accent/35 bg-studio-bg p-4 space-y-3">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="inline-flex items-center gap-1.5 text-xs font-bold text-studio-accent">
-                        LONG-FORM METRICS ({longMetrics.count})
-                      </span>
-                      <span className="font-mono text-[11px] text-studio-muted">
-                        Title limit &le;60ch &bull; SEO desc &ge;60ch
-                      </span>
-                    </div>
-                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-xs font-mono">
-                      <MiniMetric label="Long Avg Views" value={Math.round(longMetrics.avgViews).toLocaleString()} />
-                      <MiniMetric label="Long Median" value={longMetrics.medianViews.toLocaleString()} />
-                      <MiniMetric label="Long Engagement" value={`${longMetrics.avgEngagementPct}%`} />
-                      <MiniMetric
-                        label="Mobile Titles <=60ch"
-                        value={`${longMetrics.crispTitlesCount}/${longMetrics.count}`}
-                      />
-                      <MiniMetric
-                        label="SEO Desc >=60ch"
-                        value={`${longMetrics.formatPackagingReadyCount}/${longMetrics.count}`}
-                      />
-                      <MiniMetric
-                        label="Long Cadence"
-                        value={longMetrics.avgUploadGapDays > 0 ? `${longMetrics.avgUploadGapDays}d` : "—"}
-                      />
-                      {longMetrics.totalWatchTimeHours > 0 && (
-                        <MiniMetric label="Watch Time" value={`${longMetrics.totalWatchTimeHours}h`} />
-                      )}
-                      {longMetrics.avgDurationSeconds > 0 && (
-                        <MiniMetric
-                          label="Avg Episode Len"
-                          value={formatVideoDuration(longMetrics.avgDurationSeconds)}
-                        />
-                      )}
-                      {longMetrics.avgViewDurationSeconds > 0 && (
-                        <MiniMetric
-                          label="Avg View Dur"
-                          value={formatVideoDuration(longMetrics.avgViewDurationSeconds)}
-                        />
-                      )}
-                    </div>
-                  </div>
-
-                  <div className="rounded-xl border border-studio-rose/35 bg-studio-bg p-4 space-y-3">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="inline-flex items-center gap-1.5 text-xs font-bold text-studio-rose">
-                        SHORTS METRICS ({shortMetrics.count})
-                      </span>
-                      <span className="font-mono text-[11px] text-studio-muted">
-                        Hook limit &le;50ch &bull; Vertical &le;60s
-                      </span>
-                    </div>
-                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-xs font-mono">
-                      <MiniMetric label="Shorts Avg Views" value={Math.round(shortMetrics.avgViews).toLocaleString()} />
-                      <MiniMetric label="Shorts Median" value={shortMetrics.medianViews.toLocaleString()} />
-                      <MiniMetric label="Shorts Like Rate" value={`${shortMetrics.avgEngagementPct}%`} />
-                      <MiniMetric
-                        label="Hook Titles <=50ch"
-                        value={`${shortMetrics.crispTitlesCount}/${shortMetrics.count}`}
-                      />
-                      <MiniMetric
-                        label="#shorts Tagged"
-                        value={`${shortMetrics.formatPackagingReadyCount}/${shortMetrics.count}`}
-                      />
-                      <MiniMetric
-                        label="Shorts Cadence"
-                        value={shortMetrics.avgUploadGapDays > 0 ? `${shortMetrics.avgUploadGapDays}d` : "—"}
-                      />
-                      {shortMetrics.avgDurationSeconds > 0 && (
-                        <MiniMetric
-                          label="Avg Clip Len"
-                          value={formatVideoDuration(shortMetrics.avgDurationSeconds)}
-                        />
-                      )}
-                      {shortMetrics.avgCompletionPct > 0 && (
-                        <MiniMetric
-                          label="Loop / Retention"
-                          value={`${shortMetrics.avgCompletionPct}%`}
-                        />
-                      )}
-                      {shortMetrics.avgViewDurationSeconds > 0 && (
-                        <MiniMetric
-                          label="Avg Watch Dur"
-                          value={formatVideoDuration(shortMetrics.avgViewDurationSeconds)}
-                        />
-                      )}
-                    </div>
-                  </div>
-                </div>
-              </section>
+              <FormatBenchmarkComparisonCard
+                platform="youtube"
+                longMetrics={longMetrics}
+                shortMetrics={shortMetrics}
+              />
             )}
 
             {/* Per-Video Graphs (Scoped to Active Format) */}
             {scopedVideos.length > 0 && (
-              <div className="grid gap-5 lg:grid-cols-2">
-                <section className="rounded-2xl border border-studio-border bg-studio-surface p-4 sm:p-5 space-y-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div>
-                      <h2 className="text-sm font-semibold text-studio-ink">
-                        {sectionView === "short"
-                          ? "Shorts Engagement (Likes/Ratings)"
-                          : sectionView === "long"
-                          ? "Long-Form Engagement (Ratings)"
-                          : "Engagement (Ratings) by Video"}
-                      </h2>
-                      <p className="text-[11px] text-studio-muted">
-                        Lifetime ratings for uploads published in {describeGraphDateRange(graphDateRange)}
-                      </p>
-                    </div>
-                    <GraphDateRangeToggle value={graphDateRange} onChange={setGraphDateRange} />
-                  </div>
-                  <div className="space-y-2.5">
-                    {[...graphVideos]
-                      .sort((a, b) => b.ratingCount - a.ratingCount)
-                      .slice(0, 6)
-                      .map((v) => {
-                        const pct = Math.max(5, Math.round((v.ratingCount / maxRatings) * 100));
-                        const rate = v.views > 0 ? ((v.ratingCount / v.views) * 100).toFixed(1) : "0.0";
-                        return (
-                          <Link
-                            key={v.videoId}
-                            href={`/videos/${v.videoId}`}
-                            className="block space-y-1 group"
-                          >
-                            <div className="flex items-center justify-between gap-2 text-xs">
-                              <span className="truncate font-medium text-studio-ink group-hover:text-studio-accent inline-flex items-center gap-1.5 min-w-0">
-                                <span
-                                  className={`shrink-0 rounded px-1 py-0.5 text-[9px] font-bold ${
-                                    v.shortVideo
-                                      ? "bg-studio-rose/15 text-studio-rose"
-                                      : "bg-studio-accent/15 text-studio-accent"
-                                  }`}
-                                >
-                                  {v.shortVideo ? "SHORT" : "LONG"}
-                                </span>
-                                <span className="truncate">{v.title}</span>
-                              </span>
-                              <span className="shrink-0 font-mono text-studio-pulse">
-                                {v.ratingCount.toLocaleString()} ({rate}%)
-                              </span>
-                            </div>
-                            <div className="h-2 w-full overflow-hidden rounded-full border border-studio-border bg-studio-bg">
-                              <div
-                                className={`h-full rounded-full transition-all ${
-                                  v.shortVideo ? "bg-studio-rose" : "bg-studio-pulse"
-                                }`}
-                                style={{ width: `${pct}%` }}
-                              />
-                            </div>
-                          </Link>
-                        );
-                      })}
-                    {graphVideos.length === 0 && (
-                      <p className="text-xs text-studio-muted">
-                        No uploads published for {describeGraphDateRange(graphDateRange)}.
-                      </p>
-                    )}
-                  </div>
-                </section>
-
-                <section className="rounded-2xl border border-studio-border bg-studio-surface p-4 sm:p-5 space-y-4">
-                  <div>
-                    <h2 className="text-sm font-semibold text-studio-ink">
-                      {sectionView === "short"
-                        ? "Top Short vs. Highest-Upside Short"
-                        : sectionView === "long"
-                        ? "Top Long Video vs. Highest-Upside Long Video"
-                        : "Top Performer vs. Highest-Upside Fix"}
-                    </h2>
-                    <p className="text-[11px] text-studio-muted">
-                      Click either video to inspect format-specific suggestions, thumbnails, or direct updates
-                    </p>
-                  </div>
-
-                  <div className="grid gap-3 sm:grid-cols-2">
-                    {stats.topPerformer && (
-                      <Link
-                        href={`/videos/${stats.topPerformer.videoId}`}
-                        className="rounded-xl border border-studio-emerald/40 bg-studio-emerald/5 p-3.5 space-y-2 hover:border-studio-emerald transition"
-                      >
-                        <span className="inline-flex rounded-full bg-studio-emerald/15 px-2 py-0.5 text-[10px] font-bold uppercase text-studio-emerald">
-                          #1 Top {stats.topPerformer.shortVideo ? "Short" : "Long Video"}
-                        </span>
-                        <p className="text-xs font-bold text-studio-ink line-clamp-2">
-                          {stats.topPerformer.title}
-                        </p>
-                        <p className="font-mono text-xs text-studio-emerald">
-                          {stats.topPerformer.views.toLocaleString()} views &bull;{" "}
-                          {stats.topPerformer.ratingCount.toLocaleString()} likes
-                        </p>
-                      </Link>
-                    )}
-
-                    {stats.lowestPerformer && (
-                      <Link
-                        href={`/videos/${stats.lowestPerformer.videoId}`}
-                        className="rounded-xl border border-studio-amber/40 bg-studio-amber/5 p-3.5 space-y-2 hover:border-studio-amber transition"
-                      >
-                        <span className="inline-flex rounded-full bg-studio-amber/15 px-2 py-0.5 text-[10px] font-bold uppercase text-studio-amber">
-                          Upside {stats.lowestPerformer.shortVideo ? "Short" : "Long Video"}
-                        </span>
-                        <p className="text-xs font-bold text-studio-ink line-clamp-2">
-                          {stats.lowestPerformer.title}
-                        </p>
-                        <p className="font-mono text-xs text-studio-amber">
-                          {stats.lowestPerformer.views.toLocaleString()} views &bull;{" "}
-                          {stats.lowestPerformer.titleLength}/{getTitleLimitForVideo(stats.lowestPerformer)}ch title
-                        </p>
-                      </Link>
-                    )}
-                  </div>
-                </section>
-              </div>
+              <EngagementAndHighlightsGrid
+                scopedVideos={graphScopedVideos}
+                graphRange={graphRange}
+                onChangeGraphRange={setGraphRange}
+                maxRatings={maxRatings}
+                topPerformer={graphHighlightVideos.topPerformer}
+                lowestPerformer={graphHighlightVideos.lowestPerformer}
+                title={
+                  sectionView === "short"
+                    ? "Shorts Engagement (Likes/Ratings)"
+                    : sectionView === "long"
+                    ? "Long-Form Engagement (Ratings)"
+                    : "Engagement (Ratings) by Video"
+                }
+                subtitle="Compares viewer rating volume and like-to-view rate"
+                highlightTitle={
+                  sectionView === "short"
+                    ? "Top Short vs. Highest-Upside Short"
+                    : sectionView === "long"
+                    ? "Top Long Video vs. Highest-Upside Long Video"
+                    : "Top Performer vs. Highest-Upside Fix"
+                }
+                highlightSubtitle="Click either video to inspect format-specific suggestions"
+              />
             )}
 
             {/* Areas of Improvement — How to Improve Content Reach */}
@@ -842,7 +675,7 @@ export default function VideoAnalyticsPage() {
                     ) : (
                       <>
                         <Sparkles className="h-3.5 w-3.5" />
-                        <span>{auditRun?.channelAudit ? "Refresh AI Reach Plan" : "Generate AI Reach Plan"}</span>
+                        <span>{auditRun?.channelAudit ? "Regenerate AI Reach Plan" : "Generate AI Reach Plan"}</span>
                       </>
                     )}
                   </button>
@@ -933,41 +766,17 @@ export default function VideoAnalyticsPage() {
 
             {/* Content Format Controls + Split Sections: Long Videos & Short Videos */}
             <div className="rounded-2xl border border-studio-border bg-studio-surface p-3.5 sm:p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-              <div className="flex flex-wrap sm:inline-flex w-full lg:w-auto rounded-xl border border-studio-border bg-studio-bg p-1 gap-1">
-                <button
-                  type="button"
-                  onClick={() => setSectionView("both")}
-                  className={`flex-1 sm:flex-none rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
-                    sectionView === "both"
-                      ? "bg-studio-accent text-studio-accent-ink"
-                      : "text-studio-muted hover:text-studio-ink"
-                  }`}
-                >
-                  All Content ({videos.length})
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setSectionView("long")}
-                  className={`flex-1 sm:flex-none rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
-                    sectionView === "long"
-                      ? "bg-studio-accent text-studio-accent-ink"
-                      : "text-studio-muted hover:text-studio-ink"
-                  }`}
-                >
-                  Long Videos ({rawLongVideos.length})
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setSectionView("short")}
-                  className={`flex-1 sm:flex-none rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
-                    sectionView === "short"
-                      ? "bg-studio-rose text-studio-accent-ink"
-                      : "text-studio-muted hover:text-studio-ink"
-                  }`}
-                >
-                  Short Videos ({rawShortVideos.length})
-                </button>
-              </div>
+              <SegmentedTabs
+                label="YouTube format view"
+                value={sectionView}
+                onChange={setSectionView}
+                fullWidthOnMobile
+                items={[
+                  { id: "both", label: `All (${videos.length})`, tone: "accent" },
+                  { id: "long", label: `Long (${rawLongVideos.length})`, tone: "accent" },
+                  { id: "short", label: `Shorts (${rawShortVideos.length})`, tone: "amber" },
+                ]}
+              />
 
               <div className="flex flex-wrap items-center gap-2 w-full lg:w-auto">
                 <div className="relative w-full sm:w-44">
@@ -1032,6 +841,7 @@ export default function VideoAnalyticsPage() {
                 rawVideos={rawShortVideos}
                 filteredVideos={shortVideos}
                 metrics={shortMetrics}
+                instagramStatus={instagramStatus}
                 emptyMessage={
                   rawShortVideos.length === 0
                     ? "No Shorts detected in your recent catalog yet. Open any Long Video to extract high-retention Shorts hooks & timestamps."
@@ -1039,14 +849,612 @@ export default function VideoAnalyticsPage() {
                 }
               />
             )}
-          </>
-        )}
+              </>
+            )
+          }
+          instagramPanel={
+            loadingInstagram && !instagramOverview ? (
+              <DataLoadingState label="Loading Instagram content metrics..." />
+            ) : !instagramOverview?.connected || !igSnapshot ? (
+              <PlatformConnectPrompt
+                platform="instagram"
+                featureName="Reel play rates, hook length checks, and engagement analytics"
+              />
+            ) : (
+              <InstagramContentTab
+                overview={instagramOverview}
+                snapshot={igSnapshot}
+                usesPlays={igUsesPlays}
+                diagnostics={igDiagnostics}
+                graphRange={graphRange}
+                onChangeGraphRange={setGraphRange}
+              />
+            )
+          }
+        />
       </main>
     </StudioShell>
   );
 }
 
+function EngagementAndHighlightsGrid({
+  scopedVideos,
+  graphRange,
+  onChangeGraphRange,
+  maxRatings,
+  topPerformer,
+  lowestPerformer,
+  title,
+  subtitle,
+  highlightTitle,
+  highlightSubtitle,
+  platform = "youtube",
+  metricWord = "views",
+}: Readonly<{
+  scopedVideos: ChannelVideoDto[];
+  graphRange: GraphDateRange;
+  onChangeGraphRange: (next: GraphDateRange) => void;
+  maxRatings: number;
+  topPerformer: ChannelVideoDto | null;
+  lowestPerformer: ChannelVideoDto | null;
+  title: string;
+  subtitle: string;
+  highlightTitle: string;
+  highlightSubtitle: string;
+  platform?: "youtube" | "instagram";
+  metricWord?: string;
+}>) {
+  const isInstagram = platform === "instagram";
+  const shortTag = isInstagram ? "REEL" : "SHORT";
+  const longTag = isInstagram ? "FEED" : "LONG";
+  const shortName = isInstagram ? "Reel" : "Short";
+  const longName = isInstagram ? "Feed Post" : "Long Video";
+
+  return (
+    <div className="grid gap-5 lg:grid-cols-2">
+      <section className="rounded-2xl border border-studio-border bg-studio-surface p-4 sm:p-5 space-y-3">
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <div>
+            <h2 className="text-sm font-semibold text-studio-ink">{title}</h2>
+            <p className="text-[11px] text-studio-muted">
+              {subtitle} ({getGraphDateRangeLabel(graphRange)})
+            </p>
+          </div>
+          <GraphRangeButtons value={graphRange} onChange={onChangeGraphRange} />
+        </div>
+        {scopedVideos.length === 0 ? (
+          <div className="rounded-xl border border-dashed border-studio-border bg-studio-bg/60 p-6 text-center text-xs text-studio-muted">
+            No items published in {getGraphDateRangeLabel(graphRange)}. Switch to 28 Days or All.
+          </div>
+        ) : (
+          <div className="space-y-2.5">
+            {[...scopedVideos]
+              .sort((a, b) => b.ratingCount - a.ratingCount)
+              .slice(0, 6)
+              .map((v) => {
+                const pct = Math.max(5, Math.round((v.ratingCount / Math.max(1, maxRatings)) * 100));
+                const rate = v.views > 0 ? ((v.ratingCount / v.views) * 100).toFixed(1) : "0.0";
+                const rowContent = (
+                  <>
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <span className="truncate font-medium text-studio-ink group-hover:text-studio-accent inline-flex items-center gap-1.5 min-w-0">
+                        <span
+                          className={`shrink-0 rounded px-1 py-0.5 text-[9px] font-bold ${
+                            v.shortVideo
+                              ? "bg-studio-rose/15 text-studio-rose"
+                              : "bg-studio-accent/15 text-studio-accent"
+                          }`}
+                        >
+                          {v.shortVideo ? shortTag : longTag}
+                        </span>
+                        <span className="truncate">{v.title}</span>
+                      </span>
+                      <span className="shrink-0 font-mono text-studio-pulse">
+                        {v.ratingCount.toLocaleString()}
+                        {isInstagram ? "" : ` (${rate}%)`}
+                      </span>
+                    </div>
+                    <div className="h-2 w-full overflow-hidden rounded-full border border-studio-border bg-studio-bg">
+                      <div
+                        className={`h-full rounded-full transition-all ${
+                          v.shortVideo ? "bg-studio-rose" : "bg-studio-pulse"
+                        }`}
+                        style={{ width: `${pct}%` }}
+                      />
+                    </div>
+                  </>
+                );
+                return isInstagram ? (
+                  <a
+                    key={v.videoId}
+                    href={v.url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="block space-y-1 group"
+                  >
+                    {rowContent}
+                  </a>
+                ) : (
+                  <Link
+                    key={v.videoId}
+                    href={`/videos/${v.videoId}`}
+                    className="block space-y-1 group"
+                  >
+                    {rowContent}
+                  </Link>
+                );
+              })}
+          </div>
+        )}
+      </section>
+
+      <section className="rounded-2xl border border-studio-border bg-studio-surface p-4 sm:p-5 space-y-4">
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <div>
+            <h2 className="text-sm font-semibold text-studio-ink">{highlightTitle}</h2>
+            <p className="text-[11px] text-studio-muted">
+              {highlightSubtitle} ({getGraphDateRangeLabel(graphRange)})
+            </p>
+          </div>
+          <GraphRangeButtons value={graphRange} onChange={onChangeGraphRange} />
+        </div>
+
+        {scopedVideos.length === 0 ? (
+          <div className="rounded-xl border border-dashed border-studio-border bg-studio-bg/60 p-6 text-center text-xs text-studio-muted">
+            No items published in {getGraphDateRangeLabel(graphRange)}. Switch to 28 Days or All.
+          </div>
+        ) : (
+          <div className="grid gap-3 sm:grid-cols-2">
+            {topPerformer && (
+              isInstagram ? (
+                <a
+                  href={topPerformer.url}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="rounded-xl border border-studio-emerald/40 bg-studio-emerald/5 p-3.5 space-y-2 hover:border-studio-emerald transition"
+                >
+                  <span className="inline-flex rounded-full bg-studio-emerald/15 px-2 py-0.5 text-[10px] font-bold uppercase text-studio-emerald">
+                    #1 Top {topPerformer.shortVideo ? shortName : longName}
+                  </span>
+                  <p className="text-xs font-bold text-studio-ink line-clamp-2">{topPerformer.title}</p>
+                  <p className="font-mono text-xs text-studio-emerald">
+                    {topPerformer.views.toLocaleString()} {metricWord} &bull;{" "}
+                    {topPerformer.ratingCount.toLocaleString()} interactions
+                  </p>
+                </a>
+              ) : (
+                <Link
+                  href={`/videos/${topPerformer.videoId}`}
+                  className="rounded-xl border border-studio-emerald/40 bg-studio-emerald/5 p-3.5 space-y-2 hover:border-studio-emerald transition"
+                >
+                  <span className="inline-flex rounded-full bg-studio-emerald/15 px-2 py-0.5 text-[10px] font-bold uppercase text-studio-emerald">
+                    #1 Top {topPerformer.shortVideo ? shortName : longName}
+                  </span>
+                  <p className="text-xs font-bold text-studio-ink line-clamp-2">{topPerformer.title}</p>
+                  <p className="font-mono text-xs text-studio-emerald">
+                    {topPerformer.views.toLocaleString()} {metricWord} &bull;{" "}
+                    {topPerformer.ratingCount.toLocaleString()} likes
+                  </p>
+                </Link>
+              )
+            )}
+
+            {lowestPerformer && (
+              isInstagram ? (
+                <a
+                  href={lowestPerformer.url}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="rounded-xl border border-studio-amber/40 bg-studio-amber/5 p-3.5 space-y-2 hover:border-studio-amber transition"
+                >
+                  <span className="inline-flex rounded-full bg-studio-amber/15 px-2 py-0.5 text-[10px] font-bold uppercase text-studio-amber">
+                    Upside {lowestPerformer.shortVideo ? shortName : longName}
+                  </span>
+                  <p className="text-xs font-bold text-studio-ink line-clamp-2">{lowestPerformer.title}</p>
+                  <p className="font-mono text-xs text-studio-amber">
+                    {lowestPerformer.views.toLocaleString()} {metricWord} &bull;{" "}
+                    {lowestPerformer.titleLength}/50ch hook
+                  </p>
+                </a>
+              ) : (
+                <Link
+                  href={`/videos/${lowestPerformer.videoId}`}
+                  className="rounded-xl border border-studio-amber/40 bg-studio-amber/5 p-3.5 space-y-2 hover:border-studio-amber transition"
+                >
+                  <span className="inline-flex rounded-full bg-studio-amber/15 px-2 py-0.5 text-[10px] font-bold uppercase text-studio-amber">
+                    Upside {lowestPerformer.shortVideo ? shortName : longName}
+                  </span>
+                  <p className="text-xs font-bold text-studio-ink line-clamp-2">{lowestPerformer.title}</p>
+                  <p className="font-mono text-xs text-studio-amber">
+                    {lowestPerformer.views.toLocaleString()} {metricWord} &bull;{" "}
+                    {lowestPerformer.titleLength}/{getTitleLimitForVideo(lowestPerformer)}ch title
+                  </p>
+                </Link>
+              )
+            )}
+          </div>
+        )}
+      </section>
+    </div>
+  );
+}
+
+function InstagramContentTab({
+  overview,
+  snapshot,
+  usesPlays,
+  diagnostics,
+  graphRange,
+  onChangeGraphRange,
+}: Readonly<{
+  overview: InstagramOverviewResponse;
+  snapshot: ReturnType<typeof buildInstagramChannelSnapshot>;
+  usesPlays: boolean;
+  diagnostics: ReturnType<typeof buildInstagramImprovementDiagnostics>;
+  graphRange: GraphDateRange;
+  onChangeGraphRange: (next: GraphDateRange) => void;
+}>) {
+  const [igSectionView, setIgSectionView] = useState<SectionView>("both");
+  const [igSearch, setIgSearch] = useState("");
+  const [igSortBy, setIgSortBy] = useState<SortKey>("newest");
+
+  const rawIgFeeds = useMemo(
+    () => snapshot.videos.filter((v) => !v.shortVideo),
+    [snapshot.videos]
+  );
+  const rawIgReels = useMemo(
+    () => snapshot.videos.filter((v) => v.shortVideo),
+    [snapshot.videos]
+  );
+  const igFeedMetrics = useMemo(
+    () => computeFormatMetrics(rawIgFeeds, "long"),
+    [rawIgFeeds]
+  );
+  const igReelMetrics = useMemo(
+    () => computeFormatMetrics(rawIgReels, "short"),
+    [rawIgReels]
+  );
+
+  const scopedPosts = useMemo(() => {
+    if (igSectionView === "long") return rawIgFeeds;
+    if (igSectionView === "short") return rawIgReels;
+    return snapshot.videos;
+  }, [igSectionView, rawIgFeeds, rawIgReels, snapshot.videos]);
+
+  const filterAndSortIg = useCallback(
+    (source: ChannelVideoDto[]) => {
+      const q = igSearch.trim().toLowerCase();
+      const list = q ? source.filter((v) => v.title.toLowerCase().includes(q)) : source;
+      return [...list].sort((a, b) => {
+        switch (igSortBy) {
+          case "most_viewed":
+            return b.views - a.views;
+          case "least_viewed":
+            return a.views - b.views;
+          case "most_engaged":
+            return b.ratingCount - a.ratingCount;
+          case "highest_rate": {
+            const rateA = a.views > 0 ? a.ratingCount / a.views : 0;
+            const rateB = b.views > 0 ? b.ratingCount / b.views : 0;
+            return rateB - rateA;
+          }
+          case "newest":
+          default:
+            return (b.publishedAt || "").localeCompare(a.publishedAt || "");
+        }
+      });
+    },
+    [igSearch, igSortBy]
+  );
+
+  const filteredIgFeeds = useMemo(() => filterAndSortIg(rawIgFeeds), [filterAndSortIg, rawIgFeeds]);
+  const filteredIgReels = useMemo(() => filterAndSortIg(rawIgReels), [filterAndSortIg, rawIgReels]);
+
+  const graphScoped = useMemo(
+    () => filterVideosByDateRange(scopedPosts, graphRange),
+    [scopedPosts, graphRange]
+  );
+  const maxInteractions = useMemo(
+    () => Math.max(1, ...graphScoped.map((v) => v.ratingCount)),
+    [graphScoped]
+  );
+  const highlights = useMemo(() => {
+    const sorted = [...graphScoped].sort((a, b) => b.views - a.views);
+    return {
+      topPerformer: sorted[0] ?? null,
+      lowestPerformer: sorted[sorted.length - 1] ?? null,
+    };
+  }, [graphScoped]);
+  const longHooksCount = useMemo(
+    () => snapshot.videos.filter((v) => v.titleLength > 50).length,
+    [snapshot.videos]
+  );
+
+  return (
+    <>
+      <MetricSummaryGrid
+        columns={5}
+        items={[
+          {
+            label: "Recent IG Media",
+            value: String(snapshot.videoCount),
+            sub: `${snapshot.shortsCount} Reels • ${snapshot.longFormCount} Feed`,
+            icon: <Instagram className="h-3.5 w-3.5 text-fuchsia-400" />,
+          },
+          {
+            label: usesPlays ? "Total Recent Views" : "Total Interactions",
+            value: snapshot.totalViews.toLocaleString(),
+            sub: `Avg ${Math.round(snapshot.averageViews).toLocaleString()} / post`,
+            icon: <Eye className="h-3.5 w-3.5 text-studio-pulse" />,
+          },
+          {
+            label: "Recent Likes",
+            value: overview.totalRecentLikes.toLocaleString(),
+            sub: "Across fetched media",
+            icon: <ThumbsUp className="h-3.5 w-3.5 text-fuchsia-400" />,
+          },
+          {
+            label: "Recent Comments",
+            value: overview.totalRecentComments.toLocaleString(),
+            sub: `${overview.totalReelsPublishedFromStudio} posted via Studio`,
+            icon: <Sparkles className="h-3.5 w-3.5 text-studio-emerald" />,
+          },
+          {
+            label: "Long First Lines (>50ch)",
+            value: String(longHooksCount),
+            sub: "Opening hooks >50ch clip on mobile",
+            icon: <Flame className="h-3.5 w-3.5 text-studio-rose" />,
+          },
+        ]}
+      />
+
+      {overview.note && (
+        <div className="rounded-xl border border-studio-amber/40 bg-studio-amber/10 px-4 py-2.5 text-xs text-studio-amber">
+          {overview.note}
+        </div>
+      )}
+
+      {snapshot.videos.length > 0 && (
+        <FormatBenchmarkComparisonCard
+          platform="instagram"
+          longMetrics={igFeedMetrics}
+          shortMetrics={igReelMetrics}
+        />
+      )}
+
+      {scopedPosts.length > 0 && (
+        <EngagementAndHighlightsGrid
+          scopedVideos={graphScoped}
+          graphRange={graphRange}
+          onChangeGraphRange={onChangeGraphRange}
+          maxRatings={maxInteractions}
+          topPerformer={highlights.topPerformer}
+          lowestPerformer={highlights.lowestPerformer}
+          title="Instagram Interactions (Likes + Comments) by Post"
+          subtitle="Compares per-Reel engagement volume across your recent feed"
+          highlightTitle="Top Instagram Post vs. Highest-Upside Post"
+          highlightSubtitle="Click either card to open it on Instagram"
+          platform="instagram"
+          metricWord={usesPlays ? "views" : "interactions"}
+        />
+      )}
+
+      {diagnostics.length > 0 && (
+        <section className="rounded-2xl border border-fuchsia-500/35 bg-studio-surface p-5 space-y-4">
+          <div>
+            <h2 className="text-base font-bold text-studio-ink inline-flex items-center gap-2">
+              <Target className="h-4 w-4 text-fuchsia-400" />
+              Instagram Reach Improvements (
+              {diagnostics.filter((d) => d.severity !== "good").length} flagged)
+            </h2>
+            <p className="text-xs text-studio-muted">
+              Specific caption hook, Reels frequency, and Studio cross-posting opportunities across
+              your Instagram media.
+            </p>
+          </div>
+          <ChannelDiagnosticsGrid
+            items={diagnostics}
+            actionTextClassName="text-fuchsia-300"
+            recommendationLabel="How to improve reach:"
+          />
+        </section>
+      )}
+
+      {snapshot.videos.length > 0 && (
+        <>
+          <div className="rounded-2xl border border-studio-border bg-studio-surface p-3.5 sm:p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+            <SegmentedTabs
+              label="Instagram format view"
+              value={igSectionView}
+              onChange={setIgSectionView}
+              fullWidthOnMobile
+              items={[
+                { id: "both", label: `All (${snapshot.videos.length})`, tone: "fuchsia" },
+                { id: "short", label: `Reels (${rawIgReels.length})`, tone: "fuchsia" },
+                { id: "long", label: `Feed (${rawIgFeeds.length})`, tone: "accent" },
+              ]}
+            />
+            <div className="flex flex-wrap items-center gap-2 w-full lg:w-auto">
+              <div className="relative w-full sm:w-44">
+                <Search className="pointer-events-none absolute left-2.5 top-2.5 h-3.5 w-3.5 text-studio-muted" />
+                <input
+                  type="text"
+                  value={igSearch}
+                  onChange={(e) => setIgSearch(e.target.value)}
+                  placeholder="Filter captions..."
+                  className="w-full rounded-xl border border-studio-border bg-studio-bg pl-8 pr-3 py-1.5 text-xs text-studio-ink focus:border-fuchsia-400 focus:outline-none"
+                />
+              </div>
+              <select
+                aria-label="Sort Instagram posts"
+                value={igSortBy}
+                onChange={(e) => setIgSortBy(e.target.value as SortKey)}
+                className="flex-1 sm:flex-none rounded-xl border border-studio-border bg-studio-bg px-2.5 py-1.5 text-xs text-studio-ink focus:outline-none"
+              >
+                <option value="newest">Newest First</option>
+                <option value="most_viewed">Most {usesPlays ? "Viewed" : "Interacted"}</option>
+                <option value="least_viewed">Lowest {usesPlays ? "Viewed" : "Interacted"}</option>
+                <option value="most_engaged">Most Likes + Comments</option>
+              </select>
+            </div>
+          </div>
+
+          {(igSectionView === "both" || igSectionView === "short") && (
+            <ContentFormatSection
+              platform="instagram"
+              title="Instagram Reels"
+              subtitle="Vertical Reels (<90s discovery clips: hook line <=50ch & high engagement rate)"
+              badgeLabel="REELS"
+              accentTone="rose"
+              rawVideos={rawIgReels}
+              filteredVideos={filteredIgReels}
+              metrics={igReelMetrics}
+              emptyMessage="No Instagram Reels matched your current filter."
+            />
+          )}
+
+          {(igSectionView === "both" || igSectionView === "long") && rawIgFeeds.length > 0 && (
+            <ContentFormatSection
+              platform="instagram"
+              title="Instagram Feed & Carousel Posts"
+              subtitle="Feed posts & carousels measured on likes, comments, and caption hook clarity"
+              badgeLabel="FEED"
+              accentTone="accent"
+              rawVideos={rawIgFeeds}
+              filteredVideos={filteredIgFeeds}
+              metrics={igFeedMetrics}
+              emptyMessage="No Instagram Feed posts matched your current filter."
+            />
+          )}
+        </>
+      )}
+    </>
+  );
+}
+
+function FormatBenchmarkComparisonCard({
+  platform,
+  longMetrics,
+  shortMetrics,
+}: Readonly<{
+  platform: CreatorPlatform;
+  longMetrics: FormatMetrics;
+  shortMetrics: FormatMetrics;
+}>) {
+  const isIg = platform === "instagram";
+  const meta = getPlatformUiMeta(platform);
+
+  return (
+    <section className="rounded-2xl border border-studio-border bg-studio-surface p-4 sm:p-5 space-y-4">
+      <div>
+        <h2 className="text-sm font-semibold text-studio-ink">
+          {meta.shortFormatLabel} vs. {meta.longFormatLabel} Comparison
+        </h2>
+        <p className="text-[11px] text-studio-muted">
+          Each post is compared strictly against its own format average so {meta.shortFormatLabel} and{" "}
+          {meta.longFormatLabel} stay fair and easy to interpret.
+        </p>
+      </div>
+
+      <div className="grid gap-4 md:grid-cols-2">
+        <div className="rounded-xl border border-studio-accent/35 bg-studio-bg p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5 text-xs font-bold text-studio-accent">
+              {meta.longFormatLabel.toUpperCase()} ({longMetrics.count})
+            </span>
+            <span className="font-mono text-[11px] text-studio-muted">
+              Hook limit &le;{meta.hookLimitLong}ch
+            </span>
+          </div>
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-xs font-mono">
+            <MiniMetric
+              label={`Avg ${meta.metricTitle}`}
+              value={Math.round(longMetrics.avgViews).toLocaleString()}
+            />
+            <MiniMetric label="Median" value={longMetrics.medianViews.toLocaleString()} />
+            <MiniMetric label="Engagement" value={`${longMetrics.avgEngagementPct}%`} />
+            <MiniMetric
+              label={`Hooks <=${meta.hookLimitLong}ch`}
+              value={`${longMetrics.crispTitlesCount}/${longMetrics.count}`}
+            />
+            {!isIg && (
+              <MiniMetric
+                label="SEO Desc >=60ch"
+                value={`${longMetrics.formatPackagingReadyCount}/${longMetrics.count}`}
+              />
+            )}
+            <MiniMetric
+              label="Cadence"
+              value={longMetrics.avgUploadGapDays > 0 ? `${longMetrics.avgUploadGapDays}d` : "—"}
+            />
+            {longMetrics.totalWatchTimeHours > 0 && (
+              <MiniMetric label="Watch Time" value={`${longMetrics.totalWatchTimeHours}h`} />
+            )}
+            {longMetrics.avgDurationSeconds > 0 && (
+              <MiniMetric
+                label="Avg Len"
+                value={formatVideoDuration(longMetrics.avgDurationSeconds)}
+              />
+            )}
+          </div>
+        </div>
+
+        <div
+          className={`rounded-xl border bg-studio-bg p-4 space-y-3 ${
+            isIg ? "border-fuchsia-500/35" : "border-studio-rose/35"
+          }`}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span
+              className={`inline-flex items-center gap-1.5 text-xs font-bold ${
+                isIg ? "text-fuchsia-300" : "text-studio-rose"
+              }`}
+            >
+              {meta.shortFormatLabel.toUpperCase()} ({shortMetrics.count})
+            </span>
+            <span className="font-mono text-[11px] text-studio-muted">
+              Hook limit &le;{meta.hookLimitShort}ch &bull; Vertical 9:16
+            </span>
+          </div>
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-xs font-mono">
+            <MiniMetric
+              label={`Avg ${meta.metricTitle}`}
+              value={Math.round(shortMetrics.avgViews).toLocaleString()}
+            />
+            <MiniMetric label="Median" value={shortMetrics.medianViews.toLocaleString()} />
+            <MiniMetric label="Engagement" value={`${shortMetrics.avgEngagementPct}%`} />
+            <MiniMetric
+              label={`Hooks <=${meta.hookLimitShort}ch`}
+              value={`${shortMetrics.crispTitlesCount}/${shortMetrics.count}`}
+            />
+            {!isIg && (
+              <MiniMetric
+                label="#shorts Tagged"
+                value={`${shortMetrics.formatPackagingReadyCount}/${shortMetrics.count}`}
+              />
+            )}
+            <MiniMetric
+              label="Cadence"
+              value={shortMetrics.avgUploadGapDays > 0 ? `${shortMetrics.avgUploadGapDays}d` : "—"}
+            />
+            {shortMetrics.avgDurationSeconds > 0 && (
+              <MiniMetric
+                label="Avg Clip Len"
+                value={formatVideoDuration(shortMetrics.avgDurationSeconds)}
+              />
+            )}
+            {shortMetrics.avgCompletionPct > 0 && (
+              <MiniMetric label="Retention" value={`${shortMetrics.avgCompletionPct}%`} />
+            )}
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+}
+
 function ContentFormatSection({
+  platform = "youtube",
   title,
   subtitle,
   badgeLabel,
@@ -1057,8 +1465,10 @@ function ContentFormatSection({
   creatingShortId,
   queuedVideoIds,
   onCreateFutureShort,
+  instagramStatus,
   emptyMessage,
 }: {
+  platform?: CreatorPlatform;
   title: string;
   subtitle: string;
   badgeLabel: string;
@@ -1069,8 +1479,10 @@ function ContentFormatSection({
   creatingShortId?: string | null;
   queuedVideoIds?: Record<string, boolean>;
   onCreateFutureShort?: (video: ChannelVideoDto) => Promise<void>;
+  instagramStatus?: InstagramConnectionStatusResponse | null;
   emptyMessage: string;
 }) {
+  const isInstagram = platform === "instagram";
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(6);
 
@@ -1097,6 +1509,16 @@ function ContentFormatSection({
             >
               {badgeLabel} &bull; {rawVideos.length}
             </span>
+            {isShortSection && instagramStatus?.connected && (
+              <span className="inline-flex items-center gap-1 rounded-full border border-fuchsia-500/40 bg-fuchsia-500/10 px-2.5 py-0.5 text-[10px] font-semibold text-fuchsia-300">
+                <Instagram className="h-3 w-3" />
+                IG{" "}
+                {instagramStatus.connectedUsername &&
+                instagramStatus.connectedUsername !== "instagram_creator"
+                  ? `@${instagramStatus.connectedUsername.replace(/^@/, "")}`
+                  : "Connected"}
+              </span>
+            )}
           </div>
           <p className="text-xs text-studio-muted mt-0.5">{subtitle}</p>
         </div>
@@ -1164,29 +1586,54 @@ function ContentFormatSection({
             return (
               <div
                 key={video.videoId}
-                className="flex flex-col md:flex-row md:items-center justify-between gap-3 rounded-xl border border-studio-border bg-studio-bg p-3.5 hover:border-studio-accent/50 transition"
+                className="rounded-xl border border-studio-border bg-studio-bg p-3.5 hover:border-studio-accent/50 transition space-y-3"
               >
+                <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
                 <div className="flex flex-col sm:flex-row sm:items-start gap-3 min-w-0 flex-1">
                   {video.thumbnailUrl && (
-                    <Link href={`/videos/${video.videoId}`} className="shrink-0 w-full sm:w-auto">
-                      {/* eslint-disable-next-line @next/next/no-img-element */}
-                      <img
-                        src={video.thumbnailUrl}
-                        alt={video.title}
-                        className="w-full sm:w-28 aspect-video sm:aspect-auto sm:h-16 rounded-lg border border-studio-border object-cover"
-                      />
-                    </Link>
+                    isInstagram ? (
+                      <a
+                        href={safeHttpUrl(video.url) ?? "#"}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="shrink-0 w-full sm:w-auto"
+                      >
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src={video.thumbnailUrl}
+                          alt={video.title}
+                          className="w-full sm:w-28 aspect-video sm:aspect-auto sm:h-16 rounded-lg border border-studio-border object-cover"
+                        />
+                      </a>
+                    ) : (
+                      <Link href={`/videos/${video.videoId}`} className="shrink-0 w-full sm:w-auto">
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src={video.thumbnailUrl}
+                          alt={video.title}
+                          className="w-full sm:w-28 aspect-video sm:aspect-auto sm:h-16 rounded-lg border border-studio-border object-cover"
+                        />
+                      </Link>
+                    )
                   )}
                   <div className="min-w-0 space-y-1">
                     <div className="flex flex-wrap items-center gap-1.5">
                       <span
                         className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
                           video.shortVideo
-                            ? "bg-studio-rose/15 text-studio-rose"
+                            ? isInstagram
+                              ? "bg-fuchsia-500/15 text-fuchsia-300"
+                              : "bg-studio-rose/15 text-studio-rose"
                             : "bg-studio-accent/15 text-studio-accent"
                         }`}
                       >
-                        {video.shortVideo ? "SHORT" : "LONG VIDEO"}
+                        {video.shortVideo
+                          ? isInstagram
+                            ? "REEL"
+                            : "SHORT"
+                          : isInstagram
+                          ? "FEED POST"
+                          : "LONG VIDEO"}
                       </span>
                       <span className="font-mono text-[11px] text-studio-muted">
                         {video.publishedAt ? video.publishedAt.slice(0, 10) : "—"}
@@ -1202,7 +1649,7 @@ function ContentFormatSection({
                         }`}
                       >
                         {video.titleLength}/{titleLimit}ch{" "}
-                        {video.shortVideo
+                        {video.shortVideo || isInstagram
                           ? crispTitle
                             ? "(hook crisp)"
                             : "(hook clipped)"
@@ -1210,35 +1657,48 @@ function ContentFormatSection({
                           ? "(crisp)"
                           : "(mobile truncated)"}
                       </span>
-                      {video.shortVideo ? (
-                        <span
-                          className={`rounded px-1.5 py-0.5 text-[10px] font-mono ${
-                            hasShortHashtag(video)
-                              ? "bg-studio-emerald/15 text-studio-emerald"
-                              : "bg-studio-amber/15 text-studio-amber"
-                          }`}
-                        >
-                          {hasShortHashtag(video) ? "#shorts ✓" : "no #shorts"}
-                        </span>
-                      ) : (
-                        <span
-                          className={`rounded px-1.5 py-0.5 text-[10px] font-mono ${
-                            hasLongSeoDescription(video)
-                              ? "bg-studio-emerald/15 text-studio-emerald"
-                              : "bg-studio-amber/15 text-studio-amber"
-                          }`}
-                        >
-                          {hasLongSeoDescription(video) ? "SEO Desc ✓" : "Thin Desc"}
-                        </span>
+                      {!isInstagram && (
+                        video.shortVideo ? (
+                          <span
+                            className={`rounded px-1.5 py-0.5 text-[10px] font-mono ${
+                              hasShortHashtag(video)
+                                ? "bg-studio-emerald/15 text-studio-emerald"
+                                : "bg-studio-amber/15 text-studio-amber"
+                            }`}
+                          >
+                            {hasShortHashtag(video) ? "#shorts ✓" : "no #shorts"}
+                          </span>
+                        ) : (
+                          <span
+                            className={`rounded px-1.5 py-0.5 text-[10px] font-mono ${
+                              hasLongSeoDescription(video)
+                                ? "bg-studio-emerald/15 text-studio-emerald"
+                                : "bg-studio-amber/15 text-studio-amber"
+                            }`}
+                          >
+                            {hasLongSeoDescription(video) ? "SEO Desc ✓" : "Thin Desc"}
+                          </span>
+                        )
                       )}
                     </div>
 
-                    <Link
-                      href={`/videos/${video.videoId}`}
-                      className="block text-sm font-semibold text-studio-ink line-clamp-1 hover:text-studio-accent"
-                    >
-                      {video.title}
-                    </Link>
+                    {isInstagram ? (
+                      <a
+                        href={safeHttpUrl(video.url) ?? "#"}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="block text-sm font-semibold text-studio-ink line-clamp-1 hover:text-fuchsia-300"
+                      >
+                        {video.title}
+                      </a>
+                    ) : (
+                      <Link
+                        href={`/videos/${video.videoId}`}
+                        className="block text-sm font-semibold text-studio-ink line-clamp-1 hover:text-studio-accent"
+                      >
+                        {video.title}
+                      </Link>
+                    )}
 
                     <div className="flex flex-wrap items-center gap-3 text-xs text-studio-muted font-mono">
                       <span className="inline-flex items-center gap-1 text-studio-ink">
@@ -1273,44 +1733,59 @@ function ContentFormatSection({
                 </div>
 
                 <div className="flex flex-wrap items-center justify-end gap-2 w-full md:w-auto shrink-0">
-                  <a
-                    href={video.url}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex items-center gap-1 rounded-lg border border-studio-border bg-studio-surface px-2.5 py-1.5 text-xs text-studio-muted hover:text-studio-ink"
-                  >
-                    <ExternalLink className="h-3.5 w-3.5" />
-                    Watch
-                  </a>
-                  <Link
-                    href={`/thumbnail-studio?videoId=${video.videoId}`}
-                    className="inline-flex items-center gap-1 rounded-lg border border-studio-pulse/40 bg-studio-pulse/10 px-2.5 py-1.5 text-xs font-medium text-studio-pulse hover:bg-studio-pulse/20"
-                  >
-                    <ImageIcon className="h-3.5 w-3.5" />
-                    Thumbnails
-                  </Link>
-                  {!video.shortVideo && onCreateFutureShort && (
-                    <button
-                      type="button"
-                      disabled={creatingShortId === video.videoId}
-                      onClick={() => void onCreateFutureShort(video)}
-                      className="inline-flex items-center gap-1 rounded-lg border border-studio-rose/40 bg-studio-rose/10 px-2.5 py-1.5 text-xs font-medium text-studio-rose hover:bg-studio-rose/20 disabled:opacity-50"
+                  {safeHttpUrl(video.url) && (
+                    <a
+                      href={safeHttpUrl(video.url)}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 rounded-lg border border-studio-border bg-studio-surface px-2.5 py-1.5 text-xs text-studio-muted hover:text-studio-ink"
                     >
-                      {creatingShortId === video.videoId ? (
-                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                      ) : (
-                        <Scissors className="h-3.5 w-3.5" />
-                      )}
-                      {queuedVideoIds?.[video.videoId] ? "Short Queued" : "Create Future Short"}
-                    </button>
+                      <ExternalLink className="h-3.5 w-3.5" />
+                      {isInstagram ? "Open Post" : "Watch"}
+                    </a>
                   )}
-                  <Link
-                    href={`/videos/${video.videoId}`}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-studio-accent px-3 py-1.5 text-xs font-semibold text-studio-accent-ink hover:opacity-90"
-                  >
-                    <Wand2 className="h-3.5 w-3.5" />
-                    Video Details &amp; Optimize
-                  </Link>
+                  {isInstagram ? (
+                    <Link
+                      href="/dashboard?mode=TEXT"
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-fuchsia-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-fuchsia-500"
+                    >
+                      <Wand2 className="h-3.5 w-3.5" />
+                      Rewrite Hook in Studio
+                    </Link>
+                  ) : (
+                    <>
+                      <Link
+                        href={`/thumbnail-studio?videoId=${video.videoId}`}
+                        className="inline-flex items-center gap-1 rounded-lg border border-studio-pulse/40 bg-studio-pulse/10 px-2.5 py-1.5 text-xs font-medium text-studio-pulse hover:bg-studio-pulse/20"
+                      >
+                        <ImageIcon className="h-3.5 w-3.5" />
+                        Thumbnails
+                      </Link>
+                      {!video.shortVideo && onCreateFutureShort && (
+                        <button
+                          type="button"
+                          disabled={creatingShortId === video.videoId}
+                          onClick={() => void onCreateFutureShort(video)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-studio-rose/40 bg-studio-rose/10 px-2.5 py-1.5 text-xs font-medium text-studio-rose hover:bg-studio-rose/20 disabled:opacity-50"
+                        >
+                          {creatingShortId === video.videoId ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          ) : (
+                            <Scissors className="h-3.5 w-3.5" />
+                          )}
+                          {queuedVideoIds?.[video.videoId] ? "Short Queued" : "Create Future Short"}
+                        </button>
+                      )}
+                      <Link
+                        href={`/videos/${video.videoId}`}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-studio-accent px-3 py-1.5 text-xs font-semibold text-studio-accent-ink hover:opacity-90"
+                      >
+                        <Wand2 className="h-3.5 w-3.5" />
+                        Video Details &amp; Optimize
+                      </Link>
+                    </>
+                  )}
+                </div>
                 </div>
               </div>
             );
@@ -1341,29 +1816,6 @@ function MiniMetric({ label, value }: { label: string; value: string }) {
     <div className="rounded-lg border border-studio-border bg-studio-surface px-2.5 py-1.5">
       <p className="text-[10px] text-studio-muted truncate">{label}</p>
       <p className="text-xs font-bold text-studio-ink">{value}</p>
-    </div>
-  );
-}
-
-function VideoKpi({
-  label,
-  value,
-  sub,
-  icon,
-}: {
-  label: string;
-  value: string;
-  sub: string;
-  icon: React.ReactNode;
-}) {
-  return (
-    <div className="rounded-2xl border border-studio-border bg-studio-surface p-3.5">
-      <div className="flex items-center justify-between text-[11px] text-studio-muted">
-        <span>{label}</span>
-        {icon}
-      </div>
-      <p className="mt-1.5 font-mono text-xl font-bold text-studio-ink">{value}</p>
-      <p className="mt-0.5 text-[10px] text-studio-muted">{sub}</p>
     </div>
   );
 }

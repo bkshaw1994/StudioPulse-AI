@@ -1,27 +1,53 @@
-import type { ChannelVideoDto } from "../types/api";
+export type GraphDateRange = "7d" | "28d" | "all";
 
-export type GraphDateRange = 7 | 28 | "all";
-
-export function describeGraphDateRange(range: GraphDateRange): string {
-  return range === "all" ? "all time" : `the last ${range} days`;
+export interface TimestampedVideoLike {
+  publishedAt?: string | null;
 }
 
-export function formatGraphDateRange(range: GraphDateRange): string {
-  return range === "all" ? "All Time" : `Last ${range} Days`;
+export interface DateKeyedEntryLike {
+  dateKey: string;
 }
 
-export function filterVideosByDateRange(
-  videos: ChannelVideoDto[],
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+export function filterVideosByDateRange<T extends TimestampedVideoLike>(
+  videos: readonly T[],
   range: GraphDateRange,
-  now = Date.now()
-): ChannelVideoDto[] {
+  nowMs: number = Date.now()
+): T[] {
   if (range === "all") {
-    return videos;
+    return [...videos];
   }
-
-  const start = now - range * 24 * 60 * 60 * 1000;
+  const days = range === "7d" ? 7 : 28;
+  const cutoffMs = nowMs - days * DAY_MS;
   return videos.filter((video) => {
-    const publishedAt = Date.parse(video.publishedAt);
-    return Number.isFinite(publishedAt) && publishedAt >= start && publishedAt <= now;
+    if (!video.publishedAt) return false;
+    const ms = Date.parse(video.publishedAt);
+    return Number.isFinite(ms) && ms >= cutoffMs;
   });
+}
+
+export function filterDayEntriesByDateRange<T extends DateKeyedEntryLike>(
+  entries: readonly T[],
+  range: GraphDateRange,
+  nowMs: number = Date.now()
+): T[] {
+  if (range === "all") {
+    return [...entries];
+  }
+  const days = range === "7d" ? 7 : 28;
+  const cutoffKey = new Date(nowMs - (days - 1) * DAY_MS).toISOString().slice(0, 10);
+  return entries.filter((entry) => entry.dateKey >= cutoffKey);
+}
+
+export function getGraphDateRangeLabel(range: GraphDateRange): string {
+  switch (range) {
+    case "7d":
+      return "Last 7 Days";
+    case "28d":
+      return "Last 28 Days";
+    case "all":
+    default:
+      return "All Time";
+  }
 }

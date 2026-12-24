@@ -1,5 +1,7 @@
 package ai.studiopulse.backend.service;
 
+import ai.studiopulse.backend.dto.ShortsQueueDtos.AiEditPlanDto;
+import ai.studiopulse.backend.dto.ShortsQueueDtos.TimedCaptionBeatDto;
 import ai.studiopulse.backend.exception.BadRequestException;
 import ai.studiopulse.backend.service.VideoCutService.CommandResult;
 import org.junit.jupiter.api.Test;
@@ -9,6 +11,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -141,7 +144,7 @@ class VideoCutServiceTest {
                             "Server returned 403 Forbidden https://cdn.example/video?sig=temporary-secret"
                         );
                     }
-                    assertThat(cmd).contains("--force-overwrites", "--no-continue");
+                    assertThat(cmd).contains("--force-overwrites", "--no-continue", "--extractor-args");
                     for (int i = 0; i < cmd.size() - 1; i++) {
                         if ("-o".equals(cmd.get(i))) {
                             Files.write(
@@ -190,6 +193,57 @@ class VideoCutServiceTest {
                 assertThat(error.getMessage()).doesNotContain("temporary-secret", "cdn.example");
             });
         assertThat(deniedAttempts).hasValue(2);
+
+        // Mix Short on HTTP 403 switches to single native stream download and reuses it across all Mix parts
+        UUID mixRetryId = UUID.randomUUID();
+        AtomicInteger mixYtDlpCalls = new AtomicInteger();
+        List<List<String>> mixFfmpegCmds = new ArrayList<>();
+        VideoCutService mixFallbackSvc = new VideoCutService(
+            tempDir,
+            (cmd, timeout) -> {
+                if (cmd.getFirst().contains("yt-dlp")) {
+                    if (mixYtDlpCalls.incrementAndGet() == 1) {
+                        assertThat(cmd).contains("--download-sections");
+                        return new CommandResult(1, "HTTP Error 403: Forbidden");
+                    }
+                    assertThat(cmd).doesNotContain("--download-sections");
+                    for (int i = 0; i < cmd.size() - 1; i++) {
+                        if ("-o".equals(cmd.get(i))) {
+                            Files.write(Path.of(cmd.get(i + 1).replace("%(ext)s", "mp4")), new byte[] {1, 2, 3});
+                            break;
+                        }
+                    }
+                    return new CommandResult(0, "full stream ok");
+                }
+                mixFfmpegCmds.add(List.copyOf(cmd));
+                Files.write(Path.of(cmd.getLast()), new byte[] {4, 5, 6});
+                return new CommandResult(0, "ok");
+            },
+            "/usr/bin/ffmpeg",
+            "/usr/bin/yt-dlp"
+        );
+        assertThat(mixFallbackSvc.cutYoutubeClipToShort(
+            mixRetryId,
+            "CoHMn6F2cQk",
+            "01:00 - 01:15, 02:30 - 02:45, 04:00 - 04:15",
+            "MIX HOOK"
+        )).exists();
+        assertThat(mixYtDlpCalls).hasValue(2);
+        long seekedEncodeCount = mixFfmpegCmds.stream()
+            .filter(c -> c.contains("-ss"))
+            .count();
+        assertThat(seekedEncodeCount).isEqualTo(3);
+
+        // HTTP 429 rate-limit reports clean guidance
+        VideoCutService rateLimitedSvc = new VideoCutService(
+            tempDir,
+            (cmd, timeout) -> new CommandResult(1, "HTTP Error 429: Too Many Requests"),
+            "/usr/bin/ffmpeg",
+            "/usr/bin/yt-dlp"
+        );
+        assertThatThrownBy(() -> rateLimitedSvc.cutYoutubeClipToShort(UUID.randomUUID(), "CoHMn6F2cQk", "00:10 - 00:30", "X"))
+            .isInstanceOf(IllegalStateException.class)
+            .hasMessageContaining("HTTP 429");
     }
 
     @Test
@@ -228,6 +282,19 @@ class VideoCutServiceTest {
         String secondFilter = encodeCommands.getLast().get(encodeCommands.getLast().indexOf("-vf") + 1);
         assertThat(firstFilter).contains("fade=t=out").doesNotContain("fade=t=in");
         assertThat(secondFilter).contains("fade=t=in").doesNotContain("fade=t=out");
+
+        String firstAudioFilter = encodeCommands.getFirst().get(encodeCommands.getFirst().indexOf("-af") + 1);
+        String secondAudioFilter = encodeCommands.getLast().get(encodeCommands.getLast().indexOf("-af") + 1);
+        assertThat(firstAudioFilter).contains("dynaudnorm").contains("afade=t=out");
+        assertThat(secondAudioFilter).contains("dynaudnorm").contains("afade=t=in");
+
+        // 5-clip Mix highlight window spanning 75 seconds (1 min - 1.5 mins) parses fully up to 90s
+        var longMixWindows = VideoCutService.parseTimeWindows(
+            "00:45 - 01:00, 02:10 - 02:25, 04:00 - 04:15, 06:20 - 06:35, 08:30 - 08:45"
+        );
+        assertThat(longMixWindows).hasSize(5);
+        assertThat(longMixWindows.stream().mapToInt(VideoCutService.CutTimeWindow::durationSeconds).sum())
+            .isEqualTo(75);
     }
 
     @Test
@@ -310,5 +377,172 @@ class VideoCutServiceTest {
         procSvc.deleteClipIfExists(null);
         procSvc.deleteClipIfExists(clipped.toString());
         assertThat(Files.exists(clipped)).isFalse();
+
+        // Full YouTube Short MP4 download + H.264/AAC normalization for Instagram Reels
+        VideoCutService reelDlSvc = new VideoCutService(
+            tempDir,
+            (cmd, timeout) -> {
+                for (String token : cmd) {
+                    if (token.endsWith("%(ext)s")) {
+                        Files.write(Path.of(token.replace("%(ext)s", "mp4")), new byte[] {0, 0, 0, 24, 'f', 't', 'y', 'p', 'm', 'p', '4', '2'});
+                    }
+                    if (token.endsWith("_reel.mp4")) {
+                        Files.write(Path.of(token), new byte[] {0, 0, 0, 24, 'f', 't', 'y', 'p', 'm', 'p', '4', '2'});
+                    }
+                }
+                return new VideoCutService.CommandResult(0, "ok");
+            },
+            fakeFfmpeg.toString(),
+            fakeYtDlp.toString()
+        );
+        byte[] reelBytes = reelDlSvc.downloadFullYoutubeShortMp4("vidShort123");
+        assertThat(reelBytes.length).isGreaterThan(8);
+
+        VideoCutService reelBotFailSvc = new VideoCutService(
+            tempDir,
+            (cmd, timeout) -> new VideoCutService.CommandResult(1, "Sign in to confirm you're not a bot"),
+            fakeFfmpeg.toString(),
+            fakeYtDlp.toString()
+        );
+        assertThatThrownBy(() -> reelBotFailSvc.downloadFullYoutubeShortMp4("vidShort123"))
+            .isInstanceOf(BadRequestException.class)
+            .hasMessageContaining("viewer verification");
+
+        VideoCutService reel403Svc = new VideoCutService(
+            tempDir,
+            (cmd, timeout) -> new VideoCutService.CommandResult(1, "ERROR: HTTP Error 403 Forbidden"),
+            fakeFfmpeg.toString(),
+            fakeYtDlp.toString()
+        );
+        assertThatThrownBy(() -> reel403Svc.downloadFullYoutubeShortMp4("vidShort123"))
+            .isInstanceOf(BadRequestException.class)
+            .hasMessageContaining("HTTP 403");
+    }
+
+    @Test
+    void buildsAiEditFiltersAssCaptionsAndEnhancesExistingClips() throws Exception {
+        AiEditPlanDto hypePlan = new AiEditPlanDto(
+            "GAMING_ADRENALINE",
+            "INSANE BOSS PARRY",
+            "FULL VIDEO IN CAPTION",
+            "#FF3D71",
+            "HEARTBEAT_PULSE",
+            "NEON_PUNCH",
+            "HYPE_BASS",
+            "ZOOM_FLASH",
+            1.05,
+            true,
+            true,
+            "Neon grade with pulse motion",
+            List.of(
+                new TimedCaptionBeatDto(0.2, 2.8, "Watch the clutch boss parry", "clutch"),
+                new TimedCaptionBeatDto(2.9, 5.5, "Final strike wins the round", "wins")
+            )
+        );
+
+        assertThat(VideoCutService.toAssBgrColor("#00EAFF")).isEqualTo("&H00FFEA00&");
+        assertThat(VideoCutService.toAssBgrColor("bad")).isEqualTo("&H00FFEA00&");
+
+        String ass = VideoCutService.buildAssSubtitleScript(hypePlan, "FALLBACK", 12, false);
+        assertThat(ass).contains("INSANE BOSS PARRY")
+            .contains("{\\c&H00713DFF&}CLUTCH{\\c&H00FFFFFF&}")
+            .contains("FULL VIDEO IN CAPTION");
+
+        String assSuppressed = VideoCutService.buildAssSubtitleScript(hypePlan, "FALLBACK", 12, true);
+        assertThat(assSuppressed).doesNotContain("INSANE BOSS PARRY");
+
+        Path fakeAss = tempDir.resolve("test.ass");
+        assertThat(VideoCutService.buildEnhancedVideoFilter(hypePlan, 12, fakeAss, true, true))
+            .contains("zoompan=")
+            .contains("vibrance=")
+            .contains("ass='")
+            .contains("drawbox=x=0:y=ih-12");
+
+        AiEditPlanDto epicPlan = new AiEditPlanDto(
+            "CINEMATIC_EPIC", "EPIC LORE", "WATCH NOW", "#FFB800",
+            "SLOW_PUSH", "HIGH_CONTRAST_EPIC", "CLEAN_PODCAST", "SMOOTH_DISSOLVE",
+            1.00, false, false, "Epic", List.of()
+        );
+        assertThat(VideoCutService.buildEnhancedVideoFilter(epicPlan, 10, null, true, false))
+            .contains("min(1.10,1.0+0.0008*in)")
+            .doesNotContain("drawbox=");
+        assertThat(VideoCutService.buildEnhancedAudioFilter(epicPlan, true, true, 10))
+            .contains("highpass=f=90")
+            .contains("afade=t=in")
+            .contains("afade=t=out");
+
+        AiEditPlanDto cleanPlan = new AiEditPlanDto(
+            "CRISP_TUTORIAL", "PRO TIP", "", "#34D399",
+            "DYNAMIC_DRIFT", "CRISP_CLEAN", "PUNCHY_VOICE", "WHIP_SLIDE",
+            1.03, true, true, "Clean", List.of()
+        );
+        assertThat(VideoCutService.buildEnhancedVideoFilter(cleanPlan, 10, null, false, false))
+            .contains("scale=1080:1920:flags=lanczos")
+            .contains("setpts=PTS/1.030");
+        assertThat(VideoCutService.buildEnhancedAudioFilter(cleanPlan, false, false, 10))
+            .contains("atempo=1.030");
+
+        assertThat(VideoCutService.buildMixXfadeFilterComplex(List.of(10, 12, 10), "ZOOM_FLASH"))
+            .contains("xfade=transition=fadefast")
+            .contains("acrossfade=");
+        assertThat(VideoCutService.buildMixXfadeFilterComplex(List.of(10, 12), "SMOOTH_DISSOLVE"))
+            .contains("xfade=transition=dissolve");
+
+        // End-to-end mocked AI cut (single + mix) + local enhanceExistingClip
+        UUID aiSingleId = UUID.randomUUID();
+        AtomicInteger assAttempt = new AtomicInteger();
+        VideoCutService aiCutSvc = new VideoCutService(
+            tempDir,
+            (cmd, timeout) -> {
+                String joined = String.join(" ", cmd);
+                if (joined.contains("yt-dlp")) {
+                    for (int i = 0; i < cmd.size() - 1; i++) {
+                        if ("-o".equals(cmd.get(i))) {
+                            Files.write(Path.of(cmd.get(i + 1).replace("%(ext)s", "mp4")), new byte[] {1, 2, 3, 4});
+                            break;
+                        }
+                    }
+                    return new CommandResult(0, "ok");
+                }
+                if (joined.contains("ass=") && assAttempt.incrementAndGet() == 1) {
+                    return new CommandResult(1, "libass disabled in mock");
+                }
+                Files.write(Path.of(cmd.getLast()), new byte[] {7, 8, 9, 10});
+                return new CommandResult(0, "ok");
+            },
+            "/usr/bin/ffmpeg",
+            "/usr/bin/yt-dlp"
+        );
+
+        Path aiSingleOut = aiCutSvc.cutYoutubeClipToShort(
+            aiSingleId, "CoHMn6F2cQk", "00:10 - 00:25", "BOSS TIP", hypePlan
+        );
+        assertThat(aiSingleOut).exists();
+        assertThat(tempDir.resolve(aiSingleId + "_raw.mp4")).exists();
+        assertThat(aiCutSvc.hasLocalClipSource(aiSingleId, aiSingleOut.toString())).isTrue();
+
+        Path aiMixOut = aiCutSvc.cutUploadedSourceToShort(
+            UUID.randomUUID(),
+            new byte[] {1, 2, 3, 4, 5},
+            "00:05 - 00:15, 00:25 - 00:35",
+            "MIX TIP",
+            epicPlan
+        );
+        assertThat(aiMixOut).exists();
+
+        // Re-enhance existing clip locally (both with _raw and legacy without _raw)
+        Optional<Path> reEnhanced = aiCutSvc.enhanceExistingClip(aiSingleId, aiSingleOut, 15, "NEW HOOK", cleanPlan);
+        assertThat(reEnhanced).isPresent();
+
+        UUID legacyId = UUID.randomUUID();
+        Path legacyOut = tempDir.resolve(legacyId + ".mp4");
+        Files.write(legacyOut, new byte[] {5, 6, 7});
+        Optional<Path> legacyEnhanced = aiCutSvc.enhanceExistingClip(legacyId, legacyOut, 20, "UPGRADED", hypePlan);
+        assertThat(legacyEnhanced).isPresent();
+        assertThat(tempDir.resolve(legacyId + "_raw.mp4")).exists();
+
+        aiCutSvc.deleteClipIfExists(legacyOut.toString());
+        assertThat(legacyOut).doesNotExist();
+        assertThat(tempDir.resolve(legacyId + "_raw.mp4")).doesNotExist();
     }
 }

@@ -172,7 +172,8 @@ class YoutubePublishServiceTest {
             if (url.contains("/youtube/v3/commentThreads")) {
                 return new TransportResponse(200, """
                     {"items":[
-                      {"snippet":{"videoId":"LvK_GMColPE","canReply":true,"topLevelComment":{"id":"COMMENT_PUBLIC_01","snippet":{"publishedAt":"2026-12-12T10:00:00Z","authorChannelId":{"value":"UC_VIEWER"},"textOriginal":"Loved this video!"}}}},
+                      {"snippet":{"videoId":"LvK_GMColPE","canReply":true,"topLevelComment":{"id":"COMMENT_PUBLIC_01","snippet":{"publishedAt":"2026-12-12T10:00:00Z","authorDisplayName":"Alex Viewer","authorChannelId":{"value":"UC_VIEWER"},"likeCount":5,"textOriginal":"Loved this video!"}}}},
+                      {"snippet":{"videoId":"LvK_GMColPE","canReply":true,"topLevelComment":{"id":"COMMENT_OWNER_REPLIED_01","snippet":{"publishedAt":"2026-12-12T09:30:00Z","authorDisplayName":"Sam Fan","authorChannelId":{"value":"UC_VIEWER_2"},"textOriginal":"Great guide!"}}},"replies":{"comments":[{"id":"REP_1","snippet":{"authorChannelId":{"value":"UC_TEST_123"}}}]}},
                       {"snippet":{"videoId":"PRIVATE_VID01","canReply":true,"topLevelComment":{"id":"COMMENT_PRIVATE_01","snippet":{"publishedAt":"2026-12-12T09:00:00Z","authorChannelId":{"value":"UC_VIEWER"},"textOriginal":"Private video comment"}}}},
                       {"snippet":{"videoId":"LvK_GMColPE","canReply":true,"topLevelComment":{"id":"COMMENT_SELF_01","snippet":{"publishedAt":"2026-12-12T08:00:00Z","authorChannelId":{"value":"UC_TEST_123"},"textOriginal":"Creator's own comment"}}}},
                       {"snippet":{"videoId":"LvK_GMColPE","canReply":true,"topLevelComment":{"id":"COMMENT_OLD_01","snippet":{"publishedAt":"2026-12-10T08:00:00Z","authorChannelId":{"value":"UC_VIEWER"},"textOriginal":"Old comment"}}}}
@@ -184,13 +185,13 @@ class YoutubePublishServiceTest {
                 return new TransportResponse(200, "{\"id\":\"REPLY_ID_01\"}");
             }
             if (url.contains("youtube/v3/videos") && "GET".equals(method)) {
-                if (url.contains("part=status&id=")) {
+                if (url.contains("part=status") && url.contains("&id=")) {
                     requestedPrivacyCheck.set(url);
                     return new TransportResponse(200, """
                         {"items":[
-                          {"id":"LvK_GMColPE","status":{"privacyStatus":"public"}},
-                          {"id":"SHORT_12345","status":{"privacyStatus":"public"}},
-                          {"id":"SHORT_84SEC","status":{"privacyStatus":"public"}},
+                          {"id":"LvK_GMColPE","snippet":{"title":"Boss Guide 2026"},"status":{"privacyStatus":"public"}},
+                          {"id":"SHORT_12345","snippet":{"title":"Quick Clutch"},"status":{"privacyStatus":"public"}},
+                          {"id":"SHORT_84SEC","snippet":{"title":"Rockbreaker Takedown"},"status":{"privacyStatus":"public"}},
                           {"id":"STALE_PRIV001","status":{"privacyStatus":"private"}},
                           {"id":"STALE_UNLST01","status":{"privacyStatus":"unlisted"}},
                           {"id":"PRIVATE_VID01","status":{"privacyStatus":"private"}}
@@ -201,7 +202,7 @@ class YoutubePublishServiceTest {
                     requestedVideoBatch.set(url);
                     return new TransportResponse(200, """
                         {"items":[
-                          {"id":"LvK_GMColPE","snippet":{"title":"Boss Walkthrough","description":"Full guide","categoryId":"20","publishedAt":"2026-12-01T10:00:00Z"},"statistics":{"viewCount":"2500","likeCount":"120","commentCount":"18"},"contentDetails":{"duration":"PT12M30S","caption":"true"}},
+                          {"id":"LvK_GMColPE","snippet":{"title":"Boss Walkthrough","description":"Full guide","categoryId":"20","publishedAt":"2026-12-01T10:00:00Z","liveBroadcastContent":"none"},"statistics":{"viewCount":"2500","likeCount":"120","commentCount":"18"},"contentDetails":{"duration":"PT12M30S","caption":"true"},"liveStreamingDetails":{"actualStartTime":"2026-12-01T10:00:00Z","actualEndTime":"2026-12-01T11:15:00Z","scheduledStartTime":"2026-12-01T09:55:00Z"}},
                           {"id":"SHORT_12345","snippet":{"title":"Quick Clutch","description":"Short clip","categoryId":"20","publishedAt":"2026-12-02T10:00:00Z"},"statistics":{"viewCount":"1900","likeCount":"95","commentCount":"9"},"contentDetails":{"duration":"PT42S","caption":"false"}},
                           {"id":"SHORT_84SEC","snippet":{"title":"Rockbreaker Takedown","description":"PS5 clip","categoryId":"20","publishedAt":"2026-12-03T10:00:00Z"},"statistics":{"viewCount":"900","likeCount":"45","commentCount":"4"},"contentDetails":{"duration":"PT1M24S","caption":"false"}},
                           {"id":"PRIVATE_VID01","snippet":{"title":"Private Video Must Not Appear"},"statistics":{"viewCount":"9000"},"contentDetails":{"duration":"PT2M"}}
@@ -264,6 +265,14 @@ class YoutubePublishServiceTest {
             .containsExactly("COMMENT_PUBLIC_01");
         assertThat(comments).extracting(YoutubePublishService.YoutubeComment::text)
             .containsExactly("Loved this video!");
+        assertThat(comments).extracting(YoutubePublishService.YoutubeComment::videoTitle)
+            .containsExactly("Boss Guide 2026");
+        List<YoutubePublishService.YoutubeComment> recentComments =
+            service.fetchRecentPublicComments(user.getId(), 10);
+        assertThat(recentComments).extracting(YoutubePublishService.YoutubeComment::id)
+            .containsExactly("COMMENT_PUBLIC_01", "COMMENT_OWNER_REPLIED_01", "COMMENT_OLD_01");
+        assertThat(recentComments.getFirst().likeCount()).isEqualTo(5L);
+        assertThat(recentComments.get(1).alreadyRepliedByOwner()).isTrue();
         service.postYoutubeCommentReply(user.getId(), comments.getFirst().id(), "Thanks for watching!");
         assertThat(postedCommentReply.get()).isNotNull();
         assertThat(postedCommentReply.get().method()).isEqualTo("POST");
@@ -329,6 +338,16 @@ class YoutubePublishServiceTest {
         assertThat(enriched.revenueSynced()).isTrue();
         assertThat(enriched.videos()).extracting(ChannelVideoDto::videoId)
             .containsExactlyInAnyOrder("LvK_GMColPE", "SHORT_12345", "SHORT_84SEC");
+        var enrichedBroadcast = enriched.videos().stream()
+            .filter(v -> "LvK_GMColPE".equals(v.videoId()))
+            .findFirst()
+            .orElseThrow();
+        assertThat(enrichedBroadcast.liveBroadcast()).isTrue();
+        assertThat(enrichedBroadcast.liveBroadcastStatus()).isEqualTo("completed");
+        assertThat(enrichedBroadcast.actualStartTime()).isEqualTo("2026-12-01T10:00:00Z");
+        assertThat(enrichedBroadcast.actualEndTime()).isEqualTo("2026-12-01T11:15:00Z");
+        assertThat(URLDecoder.decode(requestedVideoBatch.get(), StandardCharsets.UTF_8))
+            .contains("liveStreamingDetails");
         assertThat(URLDecoder.decode(requestedPrivacyCheck.get(), StandardCharsets.UTF_8))
             .contains("id=LvK_GMColPE,SHORT_12345,SHORT_84SEC,STALE_PRIV001,STALE_UNLST01")
             .doesNotContain("PRIVATE_VID01");

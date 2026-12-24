@@ -33,8 +33,8 @@ spring:
         enabled: false
   servlet:
     multipart:
-      max-file-size: ${MULTIPART_MAX_FILE_SIZE:8MB}
-      max-request-size: ${MULTIPART_MAX_REQUEST_SIZE:8MB}
+      max-file-size: ${MULTIPART_MAX_FILE_SIZE:100MB}
+      max-request-size: ${MULTIPART_MAX_REQUEST_SIZE:110MB}
   jackson:
     serialization:
       write-dates-as-timestamps: false
@@ -74,15 +74,21 @@ app:
     api-key: ${GEMINI_API_KEY:}
     primary-model: ${GEMINI_PRIMARY_MODEL:${GEMINI_MODEL:gemini-4-hydrogen}}
     fast-model: ${GEMINI_FAST_MODEL:${GEMINI_MODEL:gemini-3.5-flash-lite}}
-    timeout-ms: ${GEMINI_TIMEOUT_MS:90000}
+    timeout-ms: ${GEMINI_TIMEOUT_MS:180000}
     max-input-chars: ${GEMINI_MAX_INPUT_CHARS:60000}
   youtube-oauth:
     client-id: ${YOUTUBE_OAUTH_CLIENT_ID:}
     client-secret: ${YOUTUBE_OAUTH_CLIENT_SECRET:}
     redirect-uri: ${YOUTUBE_OAUTH_REDIRECT_URI:http://localhost:8080/api/youtube/oauth/callback}
     frontend-url: ${FRONTEND_URL:http://localhost:3000}
+  instagram-oauth:
+    app-id: ${INSTAGRAM_APP_ID:}
+    app-secret: ${INSTAGRAM_APP_SECRET:}
+    config-id: ${INSTAGRAM_CONFIG_ID:2255617182006059}
+    redirect-uri: ${INSTAGRAM_REDIRECT_URI:http://localhost:8080/api/instagram/oauth/callback}
+    frontend-url: ${FRONTEND_URL:http://localhost:3000}
   security:
-    swagger-enabled: ${SWAGGER_ENABLED:true}
+    swagger-enabled: ${SWAGGER_ENABLED:false}
     rate-limit-enabled: ${RATE_LIMIT_ENABLED:true}
     user-rate-limit-per-minute: ${USER_RATE_LIMIT_PER_MINUTE:180}
     ai-rate-limit-per-minute: ${AI_RATE_LIMIT_PER_MINUTE:45}

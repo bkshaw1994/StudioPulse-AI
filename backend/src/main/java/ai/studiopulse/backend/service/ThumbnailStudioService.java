@@ -5,15 +5,19 @@ import ai.studiopulse.backend.dto.GenerationDtos.ChannelVideoDto;
 import ai.studiopulse.backend.dto.ProjectDtos.ProjectResponse;
 import ai.studiopulse.backend.dto.ThumbnailStudioDtos.GenerateThumbnailImageRequest;
 import ai.studiopulse.backend.dto.ThumbnailStudioDtos.GeneratedThumbnailImageResponse;
+import ai.studiopulse.backend.dto.ThumbnailStudioDtos.ThumbnailAuditVideoContext;
 import ai.studiopulse.backend.dto.ThumbnailStudioDtos.ThumbnailConceptDto;
 import ai.studiopulse.backend.dto.ThumbnailStudioDtos.ThumbnailRecommendationRequest;
 import ai.studiopulse.backend.dto.ThumbnailStudioDtos.ThumbnailRecommendationResponse;
 import ai.studiopulse.backend.exception.AiServiceException;
 import ai.studiopulse.backend.exception.BadRequestException;
+import ai.studiopulse.backend.security.UploadSecurityValidator;
 import ai.studiopulse.backend.service.SettingsService.ResolvedApiKey;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.genai.Client;
+import com.google.genai.errors.ApiException;
+import com.google.genai.errors.GenAiIOException;
 import com.google.genai.types.Blob;
 import com.google.genai.types.Content;
 import com.google.genai.types.GenerateContentConfig;
@@ -153,6 +157,7 @@ public class ThumbnailStudioService {
         ThumbnailRecommendationRequest request,
         UUID userId
     ) {
+        long startedAt = System.nanoTime();
         String videoId = validateVideoId(request.videoId());
         ProjectResponse channel = projectService.getPrimaryChannelWorkspace(userId);
         String channelUrl = channel != null ? channel.youtubeUrl() : null;
@@ -163,7 +168,9 @@ public class ThumbnailStudioService {
             }
         }
 
-        ChannelVideoDto video = youtubeIngestionService.fetchVideoDetails(videoId, channelUrl);
+        ChannelVideoDto video = request.videoContext() != null
+            ? toChannelVideo(videoId, request.videoContext())
+            : youtubeIngestionService.fetchVideoDetails(videoId, channelUrl);
         Optional<DownloadedThumbnail> downloaded = thumbnailDownloader.download(videoId);
         String currentThumbUrl = downloaded.map(DownloadedThumbnail::sourceUrl)
             .orElse("https://i.ytimg.com/vi/" + videoId + "/hqdefault.jpg");
@@ -182,7 +189,6 @@ public class ThumbnailStudioService {
             tone
         );
 
-        long startedAt = System.nanoTime();
         Optional<String> cached = aiCacheService.getCachedResponse(cacheKey);
         if (cached.isPresent()) {
             RecommendationPayload payload = parsePayload(cached.get());
@@ -234,18 +240,74 @@ public class ThumbnailStudioService {
             .temperature(0.4f)
             .build();
 
-        String jsonText = visionCaller.generateRecommendationJson(
-            resolvedKey.apiKey(),
-            model,
-            Content.fromParts(parts.toArray(Part[]::new)),
-            config
-        );
+        String jsonText;
+        try {
+            jsonText = visionCaller.generateRecommendationJson(
+                resolvedKey.apiKey(),
+                model,
+                Content.fromParts(parts.toArray(Part[]::new)),
+                config
+            );
+        } catch (ApiException ex) {
+            log.warn("Gemini thumbnail audit failed with upstream status {} ({})", ex.code(), ex.status());
+            throw mapGeminiApiException(ex);
+        } catch (GenAiIOException ex) {
+            log.warn("Gemini thumbnail audit request failed before receiving a response", ex);
+            throw new AiServiceException(
+                HttpStatus.BAD_GATEWAY,
+                "Gemini Connection Error",
+                "Could not connect to Gemini for the thumbnail audit. Check the connection and try again.",
+                ex
+            );
+        }
 
         RecommendationPayload payload = parsePayload(jsonText);
         aiCacheService.cacheResponse(cacheKey, writeJson(payload));
         long latencyMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAt);
 
         return toResponse(videoId, video.title(), currentThumbUrl, downloaded.isPresent(), payload, model, latencyMs);
+    }
+
+    private static ChannelVideoDto toChannelVideo(String videoId, ThumbnailAuditVideoContext context) {
+        String title = context.title().trim();
+        return new ChannelVideoDto(
+            videoId,
+            title,
+            "https://www.youtube.com/watch?v=" + videoId,
+            "https://i.ytimg.com/vi/" + videoId + "/hqdefault.jpg",
+            "",
+            context.views(),
+            0.0,
+            0L,
+            context.descriptionSnippet(),
+            context.shortVideo(),
+            title.length()
+        );
+    }
+
+    private static AiServiceException mapGeminiApiException(ApiException ex) {
+        if (ex.code() == 429) {
+            return new AiServiceException(
+                HttpStatus.TOO_MANY_REQUESTS,
+                "Gemini Quota Exceeded",
+                "Gemini's quota for the selected model is exhausted. Check the API key's quota and billing, or retry after the quota resets.",
+                ex
+            );
+        }
+        if (ex.code() >= 500 && ex.code() < 600) {
+            return new AiServiceException(
+                HttpStatus.SERVICE_UNAVAILABLE,
+                "Gemini Temporarily Unavailable",
+                "Gemini is temporarily unavailable or experiencing high demand. Please wait a moment and try again.",
+                ex
+            );
+        }
+        return new AiServiceException(
+            HttpStatus.BAD_GATEWAY,
+            "Gemini Request Failed",
+            "Gemini could not process the thumbnail audit. Check the selected model and API key access, then try again.",
+            ex
+        );
     }
 
     public GeneratedThumbnailImageResponse generateThumbnailImage(
@@ -326,7 +388,6 @@ public class ThumbnailStudioService {
         String badgeText,
         Color accentColor
     ) {
-        System.setProperty("java.awt.headless", "true");
         final int width = 1280;
         final int height = 720;
 
@@ -696,25 +757,36 @@ public class ThumbnailStudioService {
     private static final class YoutubeThumbnailDownloader implements ThumbnailDownloader {
         private final HttpClient httpClient = HttpClient.newBuilder()
             .connectTimeout(Duration.ofSeconds(4))
-            .followRedirects(HttpClient.Redirect.NORMAL)
+            .followRedirects(HttpClient.Redirect.NEVER)
             .build();
 
         @Override
         public Optional<DownloadedThumbnail> download(String videoId) {
+            if (videoId == null || !videoId.matches("^[A-Za-z0-9_-]{6,15}$")) {
+                return Optional.empty();
+            }
             List<String> candidates = List.of(
                 "https://i.ytimg.com/vi/" + videoId + "/maxresdefault.jpg",
                 "https://i.ytimg.com/vi/" + videoId + "/hqdefault.jpg"
             );
             for (String url : candidates) {
                 try {
+                    URI safeUri = UploadSecurityValidator.validateAllowedRemoteUri(url, java.util.Set.of("ytimg.com"), true);
                     HttpRequest req = HttpRequest.newBuilder()
-                        .uri(URI.create(url))
+                        .uri(safeUri)
                         .timeout(Duration.ofSeconds(5))
                         .GET()
                         .build();
                     HttpResponse<byte[]> res = httpClient.send(req, HttpResponse.BodyHandlers.ofByteArray());
-                    if (res.statusCode() == 200 && res.body() != null && res.body().length > 1024) {
-                        return Optional.of(new DownloadedThumbnail(res.body(), "image/jpeg", url));
+                    if (res.statusCode() == 200 && res.body() != null && res.body().length > 1024
+                        && res.body().length <= UploadSecurityValidator.MAX_CRITIQUE_IMAGE_BYTES) {
+                        String mime = UploadSecurityValidator.validateImagePayload(
+                            res.body(),
+                            null,
+                            UploadSecurityValidator.MAX_CRITIQUE_IMAGE_BYTES,
+                            true
+                        );
+                        return Optional.of(new DownloadedThumbnail(res.body(), mime, url));
                     }
                 } catch (Exception ignored) {
                     // Try fallback resolution

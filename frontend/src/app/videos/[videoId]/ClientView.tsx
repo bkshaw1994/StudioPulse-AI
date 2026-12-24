@@ -20,10 +20,11 @@ import {
 } from "lucide-react";
 import { CopyButton } from "@/components/CopyButton";
 import { StudioShell } from "@/components/StudioShell";
-import { StudioLoadingSkeleton } from "@/components/StudioLoadingSkeleton";
+import { StudioLoadingState } from "@/components/LoadingState";
 import { StudioOutputCards } from "@/components/StudioOutputCards";
 import { ThumbnailStudioPanel } from "@/components/ThumbnailStudioPanel";
 import { YoutubePublishBetaPanel } from "@/components/YoutubePublishBetaPanel";
+import { useAutoRefreshRequest } from "@/hooks/useAutoRefreshRequest";
 import { api, getStoredToken } from "@/lib/api";
 import {
   computeFormatMetrics,
@@ -248,6 +249,37 @@ export default function VideoOptimizerPage() {
       .finally(() => setLoading(false));
   }, [router, videoId, runVideoOptimization]);
 
+  const refreshVideoRuns = useCallback(async () => {
+    if (!channel || !video || running) return;
+    try {
+      const runs = await api.listProjectRuns(channel.id);
+      const snapshotRun = runs.find((run) => run.channelSnapshot);
+      if (snapshotRun?.channelSnapshot?.videos?.length) {
+        const sameFormat = snapshotRun.channelSnapshot.videos.filter(
+          (item) => Boolean(item.shortVideo) === Boolean(video.shortVideo)
+        );
+        const metrics = computeFormatMetrics(sameFormat, video.shortVideo ? "short" : "long");
+        if (metrics.count > 0) setFormatAvgViews(metrics.avgViews);
+      }
+      const existing = runs.find(
+        (run) =>
+          run.publishingKit != null &&
+          run.inputPayload &&
+          run.inputPayload.includes(videoId)
+      );
+      if (existing) {
+        setActiveRun(existing);
+        setPipelineStage("DONE");
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to refresh video data");
+    }
+  }, [channel, video, running, videoId]);
+
+  useAutoRefreshRequest(() => {
+    return refreshVideoRuns();
+  });
+
   const handleRegenerateSection = async (section: SectionType, modifier: ModifierType) => {
     if (!activeRun) return;
     setError(null);
@@ -286,7 +318,7 @@ export default function VideoOptimizerPage() {
   };
 
   if (loading) {
-    return <StudioLoadingSkeleton />;
+    return <StudioLoadingState />;
   }
 
   return (

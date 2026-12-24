@@ -5,7 +5,11 @@ import { useRouter } from "next/navigation";
 import { api, getStoredToken } from "@/lib/api";
 import { getLongFormVideos } from "@/lib/shortsQueue";
 import { useAppDispatch, useAppSelector } from "@/store/hooks";
-import { bootstrapWorkspace, refreshChannelSnapshot } from "@/store/workspaceSlice";
+import {
+  bootstrapWorkspace,
+  refreshChannelSnapshot,
+  refreshInstagramWorkspace,
+} from "@/store/workspaceSlice";
 
 const AUTO_QUEUE_KEY = "studiopulse_auto_queue_shorts";
 const SEEN_LONG_IDS_KEY = "studiopulse_seen_long_video_ids";
@@ -112,9 +116,17 @@ export function useStudioWorkspace() {
     ).unwrap();
   }, [dispatch, state.channel]);
 
+  const refreshInstagram = useCallback(
+    async (silent = false) => {
+      await dispatch(refreshInstagramWorkspace({ silent }));
+    },
+    [dispatch]
+  );
+
   return {
     ...state,
     loading: !state.bootstrapped && !state.error,
     forceRefreshSnapshot,
+    refreshInstagram,
   };
 }

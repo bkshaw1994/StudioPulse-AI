@@ -127,6 +127,56 @@ class SecurityHardeningTest {
         assertThat(blockedRes.getHeader("Retry-After")).isNotBlank();
         assertThat(blockedRes.getContentAsString()).contains("Too Many Requests");
 
+        // Spoofed X-Forwarded-For from an untrusted remoteAddr cannot bypass the IP bucket
+        MockHttpServletRequest spoofedReq = new MockHttpServletRequest("POST", "/api/auth/login");
+        spoofedReq.setRemoteAddr("198.51.100.10");
+        spoofedReq.addHeader("X-Forwarded-For", "203.0.113.99");
+        MockHttpServletResponse spoofedRes = new MockHttpServletResponse();
+        strictFilter.doFilter(spoofedReq, spoofedRes, (r, s) -> {});
+        assertThat(spoofedRes.getStatus()).isEqualTo(429);
+
+        // Trusted loopback/private proxy picks rightmost untrusted IP and enforces AI limits
+        props.getSecurity().setAiRateLimitPerMinute(1);
+        MockHttpServletRequest aiReq1 = new MockHttpServletRequest("POST", "/api/thumbnails/recommend");
+        aiReq1.setRemoteAddr("172.16.0.5");
+        aiReq1.addHeader("X-Forwarded-For", "9.9.9.9, 198.51.100.77, 10.0.0.2");
+        MockHttpServletResponse aiRes1 = new MockHttpServletResponse();
+        strictFilter.doFilter(aiReq1, aiRes1, (r, s) -> {});
+        assertThat(aiRes1.getStatus()).isEqualTo(200);
+
+        MockHttpServletRequest aiReq2 = new MockHttpServletRequest("POST", "/api/shorts-queue/from-video");
+        aiReq2.setRemoteAddr("127.0.0.1");
+        aiReq2.addHeader("X-Forwarded-For", "8.8.8.8, 198.51.100.77");
+        MockHttpServletResponse aiRes2 = new MockHttpServletResponse();
+        strictFilter.doFilter(aiReq2, aiRes2, (r, s) -> {});
+        assertThat(aiRes2.getStatus()).isEqualTo(429);
+
+        // Evicts cleanly when bucket map reaches MAX_TRACKED_BUCKETS (10,000)
+        for (int b = 0; b < 10_010; b++) {
+            MockHttpServletRequest fillReq = new MockHttpServletRequest("GET", "/api/projects");
+            fillReq.setRemoteAddr("198.51." + ((b >> 8) & 0xFF) + "." + (b & 0xFF));
+            MockHttpServletResponse fillRes = new MockHttpServletResponse();
+            strictFilter.doFilter(fillReq, fillRes, (r, s) -> {});
+        }
+
+        // Production Environment profile rejects hardcoded dev JWT and AES master key defaults
+        org.springframework.mock.env.MockEnvironment prodEnv = new org.springframework.mock.env.MockEnvironment()
+            .withProperty("spring.profiles.active", "prod");
+        AppProperties prodProps = new AppProperties();
+        prodProps.getJwt().setSecret("studiopulse-dev-secret-key-change-me-in-production-32chars");
+        prodProps.getEncryption().setMasterKey("studiopulse-master-encryption-key-32bytes!");
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> new JwtService(prodProps, prodEnv))
+            .isInstanceOf(IllegalStateException.class);
+        org.assertj.core.api.Assertions.assertThatThrownBy(() ->
+            new ai.studiopulse.backend.service.ApiKeyEncryptionService(prodProps, prodEnv))
+            .isInstanceOf(IllegalStateException.class);
+
+        // GlobalExceptionHandler scrubs sensitive keys, tokens, and filesystem paths
+        String scrubbed = ai.studiopulse.backend.exception.GlobalExceptionHandler.sanitizeDetail(
+            "Failed /Users/dev/secret.txt with AIzaSy1234567890ABCDEFGHIJKLMNO and Bearer tok12345"
+        );
+        assertThat(scrubbed).doesNotContain("/Users/dev").doesNotContain("AIzaSy12345").doesNotContain("tok12345");
+
         // Auto-reply output sanitization blocks prompt injection / links / secrets
         assertThat(AiOrchestratorService.sanitizeAutoReplyOutput("Thanks for watching!"))
             .contains("Thanks for watching!");
@@ -188,7 +238,7 @@ class SecurityHardeningTest {
     }
 
     @Test
-    void waitlistSubscribePersistsIsIdempotentAndRejectsInvalidEmail() throws Exception {
+    void waitlistSubscribePersistsIsIdempotentAndRejectsInvalidEmailOrScheme() throws Exception {
         String email = "Waitlist-" + UUID.randomUUID() + "@example.com";
         MvcResult first = mockMvc.perform(post("/api/public/waitlist")
                 .contentType(MediaType.APPLICATION_JSON)
@@ -198,8 +248,10 @@ class SecurityHardeningTest {
             .andExpect(status().isCreated())
             .andReturn();
         var firstJson = objectMapper.readTree(first.getResponse().getContentAsString());
-        assertThat(firstJson.get("alreadySubscribed").asBoolean()).isFalse();
-        assertThat(firstJson.get("email").asText()).isEqualTo(email.toLowerCase());
+        assertThat(firstJson.has("id")).isFalse();
+        assertThat(firstJson.has("createdAt")).isFalse();
+        assertThat(firstJson.has("alreadySubscribed")).isFalse();
+        assertThat(firstJson.get("message").asText()).contains("You're on the list");
 
         MvcResult dup = mockMvc.perform(post("/api/public/waitlist")
                 .contentType(MediaType.APPLICATION_JSON)
@@ -209,12 +261,19 @@ class SecurityHardeningTest {
             .andExpect(status().isOk())
             .andReturn();
         assertThat(objectMapper.readTree(dup.getResponse().getContentAsString())
-            .get("alreadySubscribed").asBoolean()).isTrue();
+            .get("message").asText()).contains("You're on the list");
 
         mockMvc.perform(post("/api/public/waitlist")
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("""
                     {"email":"not-an-email"}
+                    """))
+            .andExpect(status().isBadRequest());
+
+        mockMvc.perform(post("/api/public/waitlist")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                    {"email":"ok@example.com","youtubeChannelUrl":"javascript:alert(1)"}
                     """))
             .andExpect(status().isBadRequest());
     }

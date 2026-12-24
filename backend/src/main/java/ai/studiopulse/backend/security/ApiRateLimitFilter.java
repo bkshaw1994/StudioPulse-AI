@@ -67,8 +67,17 @@ public class ApiRateLimitFilter extends OncePerRequestFilter {
         String bucketKey = resolveBucketKey(uri, request);
         long now = System.currentTimeMillis();
 
-        if (counters.size() > MAX_TRACKED_BUCKETS) {
+        if (counters.size() >= MAX_TRACKED_BUCKETS) {
             counters.entrySet().removeIf(entry -> now - entry.getValue().windowStartMs >= WINDOW_MS);
+            if (counters.size() >= MAX_TRACKED_BUCKETS) {
+                int toEvict = (counters.size() - MAX_TRACKED_BUCKETS) + 128;
+                var it = counters.entrySet().iterator();
+                while (it.hasNext() && toEvict > 0) {
+                    it.next();
+                    it.remove();
+                    toEvict--;
+                }
+            }
         }
 
         WindowCounter counter = counters.computeIfAbsent(bucketKey, k -> new WindowCounter(now));
@@ -100,17 +109,17 @@ public class ApiRateLimitFilter extends OncePerRequestFilter {
 
     private int resolveLimit(String uri) {
         AppProperties.Security sec = appProperties.getSecurity();
-        if (uri.startsWith("/api/auth/login") || uri.startsWith("/api/auth/register") || uri.startsWith("/api/auth/refresh")) {
+        if (isStrictAuthOrPublicEndpoint(uri)) {
             return Math.max(1, sec.getAuthRateLimitPerMinute());
         }
-        if (uri.startsWith("/api/ai/")) {
+        if (isAiComputeEndpoint(uri)) {
             return Math.max(1, sec.getAiRateLimitPerMinute());
         }
         return Math.max(1, sec.getUserRateLimitPerMinute());
     }
 
     private String resolveBucketKey(String uri, HttpServletRequest request) {
-        String tier = uri.startsWith("/api/auth/") ? "auth" : (uri.startsWith("/api/ai/") ? "ai" : "api");
+        String tier = isStrictAuthOrPublicEndpoint(uri) ? "auth" : (isAiComputeEndpoint(uri) ? "ai" : "api");
         Authentication auth = SecurityContextHolder.getContext().getAuthentication();
         if (auth != null && auth.isAuthenticated() && auth.getPrincipal() instanceof CustomUserDetails principal) {
             return tier + ":user:" + principal.getId();
@@ -118,12 +127,67 @@ public class ApiRateLimitFilter extends OncePerRequestFilter {
         return tier + ":ip:" + extractClientIp(request);
     }
 
+    private static boolean isStrictAuthOrPublicEndpoint(String uri) {
+        return uri.startsWith("/api/auth/login")
+            || uri.startsWith("/api/auth/register")
+            || uri.startsWith("/api/auth/refresh")
+            || uri.startsWith("/api/public/");
+    }
+
+    private static boolean isAiComputeEndpoint(String uri) {
+        return uri.startsWith("/api/ai/")
+            || uri.startsWith("/api/thumbnails/")
+            || uri.startsWith("/api/shorts-queue/from-video")
+            || uri.startsWith("/api/shorts-queue/sync-uploads")
+            || uri.startsWith("/api/shorts-queue/ai-enhance-all")
+            || (uri.startsWith("/api/shorts-queue/") && uri.contains("/ai-enhance"))
+            || uri.startsWith("/api/youtube/auto-reply/preview")
+            || uri.startsWith("/api/youtube/auto-reply/scan");
+    }
+
     private static String extractClientIp(HttpServletRequest request) {
-        String forwarded = request.getHeader("X-Forwarded-For");
-        if (forwarded != null && !forwarded.isBlank()) {
-            return forwarded.split(",")[0].trim();
+        String remoteAddr = request.getRemoteAddr();
+        if (isTrustedProxy(remoteAddr)) {
+            String forwarded = request.getHeader("X-Forwarded-For");
+            if (forwarded != null && !forwarded.isBlank()) {
+                String[] hops = forwarded.split(",");
+                // Walk right-to-left so a spoofed leftmost client header cannot evade IP rate limiting.
+                for (int i = hops.length - 1; i >= 0; i--) {
+                    String candidate = hops[i].trim();
+                    if (!candidate.isEmpty() && !isTrustedProxy(candidate)) {
+                        return candidate;
+                    }
+                }
+                String first = hops[0].trim();
+                if (!first.isEmpty()) {
+                    return first;
+                }
+            }
         }
-        return request.getRemoteAddr() != null ? request.getRemoteAddr() : "unknown";
+        return remoteAddr != null && !remoteAddr.isBlank() ? remoteAddr : "unknown";
+    }
+
+    private static boolean isTrustedProxy(String ip) {
+        if (ip == null || ip.isBlank()) return false;
+        String trimmed = ip.trim();
+        return "127.0.0.1".equals(trimmed)
+            || "::1".equals(trimmed)
+            || "0:0:0:0:0:0:0:1".equals(trimmed)
+            || trimmed.startsWith("10.")
+            || trimmed.startsWith("192.168.")
+            || isRfc1918172(trimmed);
+    }
+
+    private static boolean isRfc1918172(String ip) {
+        if (!ip.startsWith("172.")) return false;
+        int nextDot = ip.indexOf('.', 4);
+        if (nextDot < 0) return false;
+        try {
+            int secondOctet = Integer.parseInt(ip.substring(4, nextDot));
+            return secondOctet >= 16 && secondOctet <= 31;
+        } catch (NumberFormatException ex) {
+            return false;
+        }
     }
 
     private void writeTooManyRequests(

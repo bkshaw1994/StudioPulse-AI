@@ -52,11 +52,7 @@ public class WaitlistController {
     ) {}
 
     public record WaitlistSubscribeResponse(
-        UUID id,
-        String email,
-        boolean alreadySubscribed,
-        String message,
-        Instant createdAt
+        String message
     ) {}
 
     @PostMapping
@@ -66,37 +62,49 @@ public class WaitlistController {
         @Valid @RequestBody WaitlistSubscribeRequest request
     ) {
         String normalizedEmail = request.email().trim().toLowerCase(Locale.ROOT);
+        String sanitizedChannelUrl = sanitizeChannelUrl(request.youtubeChannelUrl());
         Optional<LaunchSubscriber> existing = launchSubscriberRepository.findByEmailIgnoreCase(normalizedEmail);
         if (existing.isPresent()) {
-            LaunchSubscriber sub = existing.get();
             return ResponseEntity.ok(new WaitlistSubscribeResponse(
-                sub.getId(),
-                sub.getEmail(),
-                true,
-                "You're already subscribed! We'll notify you as soon as StudioPulse AI launches.",
-                sub.getCreatedAt()
+                "You're on the list! We'll notify you as soon as StudioPulse AI launches."
             ));
         }
 
         LaunchSubscriber subscriber = LaunchSubscriber.builder()
             .email(normalizedEmail)
             .fullName(trimToNull(request.fullName()))
-            .youtubeChannelUrl(trimToNull(request.youtubeChannelUrl()))
+            .youtubeChannelUrl(sanitizedChannelUrl)
             .source(trimToNull(request.source()) != null ? trimToNull(request.source()) : "marketing-waitlist")
             .build();
 
-        LaunchSubscriber saved = launchSubscriberRepository.save(subscriber);
-        if (supabaseSyncService != null) {
-            supabaseSyncService.syncLaunchSubscriber(saved);
+        try {
+            LaunchSubscriber saved = launchSubscriberRepository.save(subscriber);
+            if (supabaseSyncService != null) {
+                supabaseSyncService.syncLaunchSubscriber(saved);
+            }
+        } catch (org.springframework.dao.DataIntegrityViolationException duplicate) {
+            return ResponseEntity.ok(new WaitlistSubscribeResponse(
+                "You're on the list! We'll notify you as soon as StudioPulse AI launches."
+            ));
         }
 
         return ResponseEntity.status(HttpStatus.CREATED).body(new WaitlistSubscribeResponse(
-            saved.getId(),
-            saved.getEmail(),
-            false,
-            "You're on the list! We'll notify you as soon as StudioPulse AI launches.",
-            saved.getCreatedAt()
+            "You're on the list! We'll notify you as soon as StudioPulse AI launches."
         ));
+    }
+
+    private static String sanitizeChannelUrl(String rawUrl) {
+        String trimmed = trimToNull(rawUrl);
+        if (trimmed == null) return null;
+        if (trimmed.startsWith("@") && trimmed.length() <= 120 && !trimmed.contains(" ")) {
+            return trimmed;
+        }
+        ai.studiopulse.backend.security.UploadSecurityValidator.validateAllowedRemoteUri(
+            trimmed,
+            java.util.Set.of("youtube.com", "youtu.be"),
+            false
+        );
+        return trimmed;
     }
 
     private static String trimToNull(String value) {

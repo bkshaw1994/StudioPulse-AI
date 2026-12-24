@@ -1,9 +1,11 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { AlertCircle, History, Loader2, RefreshCw } from "lucide-react";
+import { AlertCircle, History } from "lucide-react";
 import { StudioShell } from "@/components/StudioShell";
-import { DataLoadingSkeleton } from "@/components/StudioLoadingSkeleton";
+import { DataLoadingState } from "@/components/LoadingState";
+import { HydrationSafeDateTime } from "@/components/HydrationSafeDateTime";
+import { useAutoRefreshRequest } from "@/hooks/useAutoRefreshRequest";
 import { api } from "@/lib/api";
 import { useStudioWorkspace } from "@/store/useStudioWorkspace";
 import type { HistoryEventResponse } from "@/types/api";
@@ -36,27 +38,18 @@ const EVENT_LABELS: Record<string, string> = {
   "YOUTUBE:COMMENT_AUTO_REPLIED": "Automatically replied to a YouTube comment",
 };
 
-function formatEventDate(value: string): string {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return "Unknown date";
-  return new Intl.DateTimeFormat(undefined, {
-    dateStyle: "medium",
-    timeStyle: "short",
-  }).format(date);
-}
-
 function getEventLabel(event: HistoryEventResponse): string {
   return EVENT_LABELS[`${event.category}:${event.action}`] ?? "Completed an application action";
 }
 
 export default function HistoryPage() {
-  const { user, aiStatus } = useStudioWorkspace();
+  const { user, aiStatus, loading: workspaceLoading } = useStudioWorkspace();
   const [events, setEvents] = useState<HistoryEventResponse[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const loadHistory = useCallback(async () => {
-    setLoading(true);
+  const loadHistory = useCallback(async (showLoading = true) => {
+    if (showLoading) setLoading(true);
     setError(null);
     try {
       setEvents(await api.listHistoryEvents());
@@ -68,8 +61,13 @@ export default function HistoryPage() {
   }, []);
 
   useEffect(() => {
+    if (workspaceLoading || !user) return;
     void loadHistory();
-  }, [loadHistory]);
+  }, [workspaceLoading, user, loadHistory]);
+
+  useAutoRefreshRequest((source) => {
+    return loadHistory(source !== "automatic");
+  });
 
   return (
     <StudioShell
@@ -77,17 +75,6 @@ export default function HistoryPage() {
       aiConfigured={aiStatus?.configured}
       pageTitle="History"
       pageSubtitle="A timeline of changes and actions completed in StudioPulse"
-      headerActions={
-        <button
-          type="button"
-          onClick={() => void loadHistory()}
-          disabled={loading}
-          className="inline-flex items-center gap-2 rounded-xl border border-studio-border bg-studio-bg px-3 py-2 text-xs font-medium text-studio-muted transition hover:border-studio-accent/50 hover:text-studio-ink disabled:opacity-50"
-        >
-          {loading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
-          Refresh
-        </button>
-      }
     >
       <main className="mx-auto w-full max-w-5xl flex-1 space-y-5 px-4 py-6 sm:px-6">
         <section className="rounded-2xl border border-studio-border bg-studio-surface p-5 sm:p-6">
@@ -113,7 +100,7 @@ export default function HistoryPage() {
         )}
 
         {loading && events.length === 0 ? (
-          <DataLoadingSkeleton count={5} />
+          <DataLoadingState label="Loading recent activity..." />
         ) : events.length === 0 ? (
           <div className="rounded-2xl border border-dashed border-studio-border bg-studio-surface/60 p-12 text-center">
             <History className="mx-auto h-8 w-8 text-studio-muted/70" />
@@ -138,12 +125,10 @@ export default function HistoryPage() {
                       {getEventLabel(event)}
                     </p>
                   </div>
-                  <time
-                    dateTime={event.createdAt}
+                  <HydrationSafeDateTime
+                    value={event.createdAt}
                     className="shrink-0 text-[11px] text-studio-muted sm:pt-1"
-                  >
-                    {formatEventDate(event.createdAt)}
-                  </time>
+                  />
                 </div>
               </li>
             ))}

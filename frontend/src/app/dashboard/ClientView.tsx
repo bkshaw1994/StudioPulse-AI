@@ -1,12 +1,10 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import {
   ArrowRight,
-  BarChart3,
-  Calendar,
+  ArrowLeftRight,
   CheckCircle2,
   Clock,
   Coins,
@@ -15,30 +13,41 @@ import {
   Film,
   GitCompare,
   History,
-  Image as ImageIcon,
+  Instagram,
   Loader2,
+  MessageCircle,
   Play,
   RefreshCw,
-  Send,
+  Scissors,
   Sparkles,
+  Target,
   Trash2,
   Tv,
   Upload,
   Youtube,
 } from "lucide-react";
+import { MetricSummaryGrid } from "@/components/MetricSummaryGrid";
 import { OnboardingTutorialModal } from "@/components/OnboardingTutorialModal";
 import { PaginationBar } from "@/components/PaginationBar";
+import { SegmentedTabs } from "@/components/SegmentedTabs";
 import { StudioShell } from "@/components/StudioShell";
-import { StudioLoadingSkeleton } from "@/components/StudioLoadingSkeleton";
+import { StudioLoadingState } from "@/components/LoadingState";
 import { StudioOutputCards } from "@/components/StudioOutputCards";
+import { HydrationSafeDateTime } from "@/components/HydrationSafeDateTime";
 import { VersionDiffDrawer } from "@/components/VersionDiffDrawer";
 import { api } from "@/lib/api";
-import { formatDateTime } from "@/lib/dateTime";
 import { computeFormatMetrics } from "@/lib/formatMetrics";
+import { cleanInstagramHandle } from "@/lib/instagramAnalytics";
 import { paginateItems } from "@/lib/pagination";
+import {
+  getBeginnerPipelineStageLabel,
+  STUDIO_TONE_PRESETS,
+} from "@/lib/platformConfig";
+import { safeHttpUrl } from "@/lib/safeUrl";
 import { useAppDispatch } from "@/store/hooks";
 import { useStudioWorkspace } from "@/store/useStudioWorkspace";
 import {
+  bootstrapWorkspace,
   connectChannelThunk,
   deleteRunThunk,
   markOnboardingCompleted,
@@ -59,14 +68,6 @@ Around 01:45 we load into game one on Ascent where our entire team goes down 3-9
 At 04:20 we break down the exact crosshair placement, utility timing, and rotation reads that won us four straight overtime rounds.
 Finally at 07:10 we review the rank-up match stats and drop the full sensitivity & loadout code in the pinned comment.`;
 
-const STUDIO_TONE_PRESETS = [
-  "Hype, Entertaining & Gamer-Native",
-  "Chill Gameplay & Commentary",
-  "Competitive & Meta Breakdown",
-  "Funny Highlights & Banter",
-  "Authoritative & Engaging",
-];
-
 type PipelineStage = "IDLE" | "STAGE:EXTRACTING" | "STAGE:DRAFTING" | "STAGE:SCORING" | "DONE";
 type StudioInputMode = "YOUTUBE_URL" | "TEXT";
 
@@ -78,11 +79,10 @@ export default function ChannelDashboardPage() {
     runs,
     aiStatus,
     snapshot: channelSnapshot,
+    instagramOverview,
     loading,
-    loadingSnapshot,
     connectingChannel: connecting,
     error: workspaceError,
-    forceRefreshSnapshot,
   } = useStudioWorkspace();
 
   const [activeRun, setActiveRun] = useState<GenerationRunResponse | null>(null);
@@ -111,6 +111,14 @@ export default function ChannelDashboardPage() {
   const [tutorialAutoChecked, setTutorialAutoChecked] = useState(false);
   const error = localError ?? workspaceError;
   const setError = setLocalError;
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const requestedMode = new URLSearchParams(window.location.search).get("mode");
+    if (requestedMode === "TEXT") {
+      setMode("TEXT");
+    }
+  }, []);
 
   useEffect(() => {
     if (loading || !user || tutorialAutoChecked) return;
@@ -149,29 +157,23 @@ export default function ChannelDashboardPage() {
     }
   }, [aiStatus, selectedModel]);
 
+  const channelUrlInitRef = useRef<string | null>(null);
+
   useEffect(() => {
     if (channel) {
       setTone(channel.defaultTone);
-      if (channel.youtubeUrl && !connectUrl) {
+      if (channel.youtubeUrl && channelUrlInitRef.current !== channel.youtubeUrl) {
+        channelUrlInitRef.current = channel.youtubeUrl;
         setConnectUrl(channel.youtubeUrl);
       }
     }
-  }, [channel, connectUrl]);
+  }, [channel]);
 
   useEffect(() => {
     if (!activeRun && packagingRuns.length > 0) {
       setActiveRun(packagingRuns[0]);
     }
   }, [activeRun, packagingRuns]);
-
-  const fetchSnapshot = useCallback(async () => {
-    setLocalError(null);
-    try {
-      await forceRefreshSnapshot();
-    } catch (err) {
-      setLocalError(err instanceof Error ? err.message : "Failed to fetch channel summary");
-    }
-  }, [forceRefreshSnapshot]);
 
   const handleConnectChannel = async (e: FormEvent) => {
     e.preventDefault();
@@ -319,7 +321,33 @@ export default function ChannelDashboardPage() {
   };
 
   if (loading) {
-    return <StudioLoadingSkeleton />;
+    return <StudioLoadingState />;
+  }
+
+  if (!channel && workspaceError) {
+    return (
+      <StudioShell
+        user={user}
+        aiConfigured={aiStatus?.configured}
+        pageTitle="Channel Studio"
+        pageSubtitle="Workspace Load Error"
+      >
+        <main className="mx-auto flex w-full max-w-xl flex-1 items-center justify-center p-6">
+          <div className="w-full rounded-2xl border border-studio-rose/40 bg-studio-surface p-6 text-center space-y-4">
+            <h1 className="text-lg font-bold text-studio-ink">Could not load your workspace</h1>
+            <p className="text-xs text-studio-rose">{workspaceError}</p>
+            <button
+              type="button"
+              onClick={() => void dispatch(bootstrapWorkspace())}
+              className="inline-flex items-center gap-2 rounded-xl bg-studio-accent px-4 py-2 text-xs font-semibold text-studio-accent-ink"
+            >
+              <RefreshCw className="h-3.5 w-3.5" />
+              Retry Workspace Load
+            </button>
+          </div>
+        </main>
+      </StudioShell>
+    );
   }
 
   // Onboarding: User hasn't connected their YouTube channel yet
@@ -446,7 +474,7 @@ export default function ChannelDashboardPage() {
               onClick={() => setEditingChannelUrl(true)}
               className="inline-flex items-center gap-1.5 rounded-xl border border-studio-border bg-studio-bg px-3 py-1.5 text-xs font-medium text-studio-muted hover:border-studio-accent hover:text-studio-ink"
             >
-              <RefreshCw className="h-3.5 w-3.5" />
+              <ArrowLeftRight className="h-3.5 w-3.5" />
               Switch Channel
             </button>
           )}
@@ -464,15 +492,15 @@ export default function ChannelDashboardPage() {
       }
     >
       <main className="mx-auto w-full max-w-[1440px] px-3 sm:px-6 py-4 sm:py-6 space-y-6">
-        {/* 1. Compact Connected Channel Overview Card (Summary numbers only — graphs & tables live on dedicated routes) */}
+        {/* 1. Connected Channel & Instagram Momentum Strip */}
         <section className="rounded-2xl border border-studio-border bg-studio-surface p-4 sm:p-5 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-4">
             <div className="flex items-center gap-3 min-w-0">
-              {channelSnapshot?.avatarUrl ? (
+              {safeHttpUrl(channelSnapshot?.avatarUrl) ? (
                 // eslint-disable-next-line @next/next/no-img-element
                 <img
-                  src={channelSnapshot.avatarUrl}
-                  alt={channelSnapshot.channelTitle}
+                  src={safeHttpUrl(channelSnapshot?.avatarUrl)}
+                  alt={channelSnapshot?.channelTitle || channel.title}
                   className="h-11 w-11 shrink-0 rounded-full border border-studio-border object-cover"
                 />
               ) : (
@@ -490,157 +518,204 @@ export default function ChannelDashboardPage() {
                       {channelSnapshot.subscriberText}
                     </span>
                   )}
+                  {instagramOverview?.connected && (
+                    <span className="inline-flex items-center gap-1 rounded-full border border-fuchsia-500/40 bg-fuchsia-500/10 px-2.5 py-0.5 text-[11px] font-semibold text-fuchsia-300">
+                      <Instagram className="h-3 w-3" />
+                      {cleanInstagramHandle(instagramOverview.username)
+                        ? `@${cleanInstagramHandle(instagramOverview.username)}`
+                        : "Instagram Connected"}
+                      {instagramOverview.followersCount != null &&
+                        ` • ${instagramOverview.followersCount.toLocaleString()} followers`}
+                    </span>
+                  )}
                 </div>
                 {channel.youtubeUrl && (
                   <p className="truncate font-mono text-xs text-studio-muted">{channel.youtubeUrl}</p>
                 )}
               </div>
             </div>
+          </div>
+
+          <MetricSummaryGrid
+            columns={4}
+            items={[
+              {
+                label: "YouTube Catalog",
+                value: channelSnapshot
+                  ? `${channelSnapshot.longFormCount} Long / ${channelSnapshot.shortsCount} Shorts`
+                  : "—",
+                sub: channelSnapshot
+                  ? `Long avg ${Math.round(formatSummary.longStats.avgViews).toLocaleString()} • Shorts avg ${Math.round(formatSummary.shortStats.avgViews).toLocaleString()}`
+                  : "Syncing YouTube feed",
+                icon: <Tv className="h-3.5 w-3.5 text-studio-accent" />,
+              },
+              {
+                label: "YouTube Total Views",
+                value: channelSnapshot ? channelSnapshot.totalViews.toLocaleString() : "—",
+                sub: "Across recent uploads",
+                icon: <Youtube className="h-3.5 w-3.5 text-studio-rose" />,
+              },
+              {
+                label: "Instagram Handle",
+                value: instagramOverview?.connected
+                  ? instagramOverview.followersCount != null
+                    ? `${instagramOverview.followersCount.toLocaleString()} followers`
+                    : "Connected"
+                  : "Not linked yet",
+                sub: instagramOverview?.connected
+                  ? `${instagramOverview.totalRecentLikes.toLocaleString()} likes • ${instagramOverview.totalRecentComments.toLocaleString()} comments`
+                  : "Connect once to cross-post Reels & compare stats",
+                icon: <Instagram className="h-3.5 w-3.5 text-fuchsia-400" />,
+              },
+              {
+                label: "Shorts & Reels Ready",
+                value: instagramOverview?.connected
+                  ? `${instagramOverview.totalReelsPublishedFromStudio} Reels shared`
+                  : `${formatSummary.shortStats.count} YouTube Shorts`,
+                sub: "Turn long videos into 9:16 clips",
+                icon: <Scissors className="h-3.5 w-3.5 text-studio-emerald" />,
+              },
+            ]}
+          />
+        </section>
+
+        {/* 2. Beginner 3-Step Engagement Guide (No duplicate full nav cards) */}
+        <section className="rounded-2xl border border-studio-border bg-studio-surface p-4 sm:p-5 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-bold text-studio-ink inline-flex items-center gap-2">
+                <Target className="h-4 w-4 text-studio-amber" />
+                Beginner Engagement Roadmap (YouTube + Instagram)
+              </h2>
+              <p className="text-xs text-studio-muted">
+                Follow these 3 simple habits to get higher clicks, watch time, and repeat followers.
+              </p>
+            </div>
             <button
               type="button"
-              disabled={loadingSnapshot}
-              onClick={() => fetchSnapshot()}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-studio-border bg-studio-bg px-3 py-1.5 text-xs font-medium text-studio-ink hover:border-studio-accent disabled:opacity-50"
+              onClick={() => setTutorialOpen(true)}
+              className="text-xs font-semibold text-studio-accent hover:underline"
             >
-              {loadingSnapshot ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <RefreshCw className="h-3.5 w-3.5" />
-              )}
-              Sync Summary
+              Open Guided Tour &rarr;
             </button>
           </div>
 
-          {/* 4 quick numeric counters (details are in their respective routes) */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
-            <SummaryStat
-              label="Synced Catalog"
-              value={
-                channelSnapshot
-                  ? `${channelSnapshot.longFormCount} Long / ${channelSnapshot.shortsCount} Shorts`
-                  : "—"
-              }
-            />
-            <SummaryStat
-              label="Catalog Views"
-              value={channelSnapshot ? channelSnapshot.totalViews.toLocaleString() : "—"}
-            />
-            <SummaryStat
-              label="Long Video Avg"
-              value={
-                formatSummary.longStats.count > 0
-                  ? `${Math.round(formatSummary.longStats.avgViews).toLocaleString()} views`
-                  : "—"
-              }
-            />
-            <SummaryStat
-              label="Shorts Avg"
-              value={
-                formatSummary.shortStats.count > 0
-                  ? `${Math.round(formatSummary.shortStats.avgViews).toLocaleString()} views`
-                  : "—"
-              }
-            />
+          <div className="grid gap-3 md:grid-cols-3">
+            <div className="rounded-xl border border-studio-border bg-studio-bg p-3.5 flex flex-col justify-between gap-2">
+              <div className="space-y-1">
+                <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-studio-emerald">
+                  <CheckCircle2 className="h-3.5 w-3.5" />
+                  1. Connect Both Platforms
+                </span>
+                <p className="text-xs text-studio-muted leading-relaxed">
+                  {instagramOverview?.connected
+                    ? "YouTube & Instagram are connected. You can switch between both seamlessly in Analytics and Timing."
+                    : "Link Instagram alongside YouTube to unlock unified Reel analytics and direct cross-posting."}
+                </p>
+              </div>
+              <Link
+                href={instagramOverview?.connected ? "/channel-analytics" : "/youtube-publish#instagram-reels"}
+                className="inline-flex items-center gap-1 text-xs font-semibold text-studio-accent hover:underline"
+              >
+                {instagramOverview?.connected ? "View Platform Overview" : "Connect Instagram & Publish"}
+                <ArrowRight className="h-3 w-3" />
+              </Link>
+            </div>
+
+            <div className="rounded-xl border border-studio-border bg-studio-bg p-3.5 flex flex-col justify-between gap-2">
+              <div className="space-y-1">
+                <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-studio-amber">
+                  <Clock className="h-3.5 w-3.5" />
+                  2. Tighten Hooks &amp; Timing
+                </span>
+                <p className="text-xs text-studio-muted leading-relaxed">
+                  Spot truncated titles (&gt;60ch Long / &gt;50ch Shorts or Reels) and pick the highest-view day to post next.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-3">
+                <Link
+                  href="/video-analytics"
+                  className="inline-flex items-center gap-1 text-xs font-semibold text-studio-accent hover:underline"
+                >
+                  Post Performance
+                  <ArrowRight className="h-3 w-3" />
+                </Link>
+                <Link
+                  href="/best-upload-time"
+                  className="inline-flex items-center gap-1 text-xs font-semibold text-studio-amber hover:underline"
+                >
+                  Best Time to Post
+                  <ArrowRight className="h-3 w-3" />
+                </Link>
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-studio-border bg-studio-bg p-3.5 flex flex-col justify-between gap-2">
+              <div className="space-y-1">
+                <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-fuchsia-300">
+                  <MessageCircle className="h-3.5 w-3.5" />
+                  3. Ship 9:16 Clips &amp; Reply Fast
+                </span>
+                <p className="text-xs text-studio-muted leading-relaxed">
+                  Cut crisp 9:16 clips for YouTube Shorts &amp; Reels, then reply quickly to commenters right after upload.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-3">
+                <Link
+                  href="/shorts-queue"
+                  className="inline-flex items-center gap-1 text-xs font-semibold text-fuchsia-300 hover:underline"
+                >
+                  Shorts &amp; Reels Queue
+                  <ArrowRight className="h-3 w-3" />
+                </Link>
+                <Link
+                  href="/comment-auto-reply"
+                  className="inline-flex items-center gap-1 text-xs font-semibold text-studio-emerald hover:underline"
+                >
+                  Auto-Reply
+                  <ArrowRight className="h-3 w-3" />
+                </Link>
+              </div>
+            </div>
           </div>
         </section>
 
-        {/* 2. Dedicated Workspace Routes Directory (No duplicate widgets on Dashboard) */}
-        <section className="space-y-2.5">
-          <div className="flex items-center justify-between">
-            <h2 className="text-xs font-semibold uppercase tracking-wider text-studio-muted">
-              Workspace Modules
-            </h2>
-            <span className="text-[11px] text-studio-muted">
-              Each workflow opens in its own focused page
-            </span>
-          </div>
-          <div className="grid gap-3 grid-cols-1 sm:grid-cols-2 lg:grid-cols-3">
-            <WorkspaceLinkCard
-              href="/channel-analytics"
-              title="Channel Analytics"
-              description="Overview charts, channel health score & AI areas of improvement"
-              icon={<BarChart3 className="h-4 w-4 text-studio-emerald" />}
-            />
-            <WorkspaceLinkCard
-              href="/video-analytics"
-              title="Content Analytics"
-              description="Separate Long Video vs. Shorts metrics & video list"
-              icon={<Film className="h-4 w-4 text-studio-accent" />}
-            />
-            <WorkspaceLinkCard
-              href="/upload-comparison"
-              title="Upload & Top Compare"
-              description="Upload cycle gaps & side-by-side video comparison"
-              icon={<GitCompare className="h-4 w-4 text-studio-pulse" />}
-            />
-            <WorkspaceLinkCard
-              href="/best-upload-time"
-              title="Best Upload Time"
-              description="Suggested next upload day & time slot to maximize views"
-              icon={<Clock className="h-4 w-4 text-studio-amber" />}
-            />
-            <WorkspaceLinkCard
-              href="/day-wise-data"
-              title="Day-Wise Data"
-              description="Calendar date upload log, daily views & CSV export"
-              icon={<Calendar className="h-4 w-4 text-studio-pulse" />}
-            />
-            <WorkspaceLinkCard
-              href="/thumbnail-studio"
-              title="Thumbnail Studio"
-              description="CTR vision critic & AI thumbnail concept generator"
-              icon={<ImageIcon className="h-4 w-4 text-studio-pulse" />}
-            />
-            <WorkspaceLinkCard
-              href="/youtube-publish"
-              title="Direct Publish"
-              badge="BETA"
-              description="Connect YouTube OAuth, push metadata & rollback"
-              icon={<Send className="h-4 w-4 text-studio-amber" />}
-            />
-          </div>
-        </section>
-
-        {/* 3. Video Publishing Kit Studio (Unique to Dashboard: Video URL / Transcript -> Titles, Chapters, Shorts Clips, Social Hooks) */}
+        {/* 3. AI Title, Hook & Caption Studio (For YouTube Videos, Shorts & Instagram Reels) */}
         <section className="grid gap-6 lg:grid-cols-12 items-start">
           {/* Left Column: Inputs + Stepper + Packaging History */}
           <div className="lg:col-span-5 space-y-5">
             <div className="rounded-2xl border border-studio-border bg-studio-surface p-4 sm:p-5 space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
-                  <h2 className="text-sm font-bold text-studio-ink">Video Publishing Kit Generator</h2>
+                  <h2 className="text-sm font-bold text-studio-ink">
+                    AI Title, Hook &amp; Caption Studio
+                  </h2>
                   <p className="text-[11px] text-studio-muted">
-                    Generate ranked titles, 00:00 chapters, Shorts timestamps &amp; hooks
+                    Turn any video or rough notes into YouTube SEO titles, chapters, and Instagram Reel hooks
                   </p>
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-1.5 rounded-xl border border-studio-border bg-studio-bg p-1">
-                <button
-                  type="button"
-                  onClick={() => setMode("YOUTUBE_URL")}
-                  className={`flex items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-semibold transition ${
-                    mode === "YOUTUBE_URL"
-                      ? "bg-studio-accent text-studio-accent-ink"
-                      : "text-studio-muted hover:text-studio-ink"
-                  }`}
-                >
-                  <Youtube className="h-3.5 w-3.5" />
-                  Video URL / Clip
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setMode("TEXT")}
-                  className={`flex items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-semibold transition ${
-                    mode === "TEXT"
-                      ? "bg-studio-accent text-studio-accent-ink"
-                      : "text-studio-muted hover:text-studio-ink"
-                  }`}
-                >
-                  <FileText className="h-3.5 w-3.5" />
-                  Transcript / Notes
-                </button>
-              </div>
+              <SegmentedTabs
+                label="Publishing kit input source"
+                value={mode}
+                onChange={setMode}
+                fullWidthOnMobile
+                items={[
+                  {
+                    id: "YOUTUBE_URL",
+                    label: "Video URL / Clip",
+                    icon: <Youtube className="h-3.5 w-3.5" />,
+                    tone: "accent",
+                  },
+                  {
+                    id: "TEXT",
+                    label: "Notes / Reel Caption",
+                    icon: <FileText className="h-3.5 w-3.5" />,
+                    tone: "fuchsia",
+                  },
+                ]}
+              />
 
               {mode === "TEXT" && (
                 <div className="space-y-2">
@@ -787,11 +862,15 @@ export default function ChannelDashboardPage() {
               </button>
             </div>
 
-            {/* Live Pipeline Stepper */}
             <div className="rounded-2xl border border-studio-border bg-studio-surface p-4 space-y-3">
-              <p className="text-xs font-semibold uppercase tracking-wider text-studio-muted">
-                Live Pipeline Stepper
-              </p>
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-xs font-semibold uppercase tracking-wider text-studio-muted">
+                  Progress
+                </p>
+                <span className="text-[11px] font-medium text-studio-pulse">
+                  {getBeginnerPipelineStageLabel(pipelineStage)}
+                </span>
+              </div>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                 <PipelineStep
                   label="1. Extracting Facts"
@@ -854,7 +933,7 @@ export default function ChannelDashboardPage() {
                             )}
                           </div>
                           <p className="mt-0.5 truncate text-[11px] text-studio-muted">
-                            {formatDateTime(run.createdAt)} &bull; {run.totalTokens} tok
+                            <HydrationSafeDateTime value={run.createdAt} /> &bull; {run.totalTokens} tok
                           </p>
                         </button>
                         <button
@@ -949,53 +1028,6 @@ export default function ChannelDashboardPage() {
         onClose={() => setTutorialOpen(false)}
       />
     </StudioShell>
-  );
-}
-
-function SummaryStat({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="rounded-xl border border-studio-border bg-studio-bg px-3.5 py-2.5">
-      <p className="text-[11px] text-studio-muted">{label}</p>
-      <p className="mt-0.5 font-mono text-sm font-bold text-studio-ink truncate">{value}</p>
-    </div>
-  );
-}
-
-function WorkspaceLinkCard({
-  href,
-  title,
-  description,
-  icon,
-  badge,
-}: {
-  href: string;
-  title: string;
-  description: string;
-  icon: React.ReactNode;
-  badge?: string;
-}) {
-  return (
-    <Link
-      href={href}
-      className="group flex flex-col justify-between rounded-2xl border border-studio-border bg-studio-surface p-4 transition hover:border-studio-accent/60 hover:bg-studio-surface/80"
-    >
-      <div className="space-y-2">
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex h-8 w-8 items-center justify-center rounded-xl border border-studio-border bg-studio-bg">
-            {icon}
-          </div>
-          {badge ? (
-            <span className="rounded border border-studio-amber/40 bg-studio-amber/15 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider text-studio-amber">
-              {badge}
-            </span>
-          ) : (
-            <ArrowRight className="h-3.5 w-3.5 text-studio-muted transition group-hover:translate-x-0.5 group-hover:text-studio-accent" />
-          )}
-        </div>
-        <h3 className="text-xs font-bold text-studio-ink group-hover:text-studio-accent">{title}</h3>
-        <p className="text-[11px] leading-relaxed text-studio-muted">{description}</p>
-      </div>
-    </Link>
   );
 }
 

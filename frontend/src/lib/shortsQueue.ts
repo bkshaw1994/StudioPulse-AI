@@ -1,4 +1,77 @@
-import type { ChannelVideoDto, QueuedShortResponse } from "../types/api";
+import type {
+  AiEditPlanDto,
+  ChannelVideoDto,
+  QueuedShortResponse,
+  ShortEditStyle,
+  TimedCaptionBeatDto,
+} from "../types/api";
+
+export interface ShortEditStyleOption {
+  value: ShortEditStyle;
+  label: string;
+  badge: string;
+  summary: string;
+}
+
+export const SHORT_EDIT_STYLE_OPTIONS: ShortEditStyleOption[] = [
+  {
+    value: "AUTO",
+    label: "Auto AI Match",
+    badge: "Smart Match",
+    summary: "Picks best zoom motion, appetizing color pop & captions per video",
+  },
+  {
+    value: "VIRAL_HYPE",
+    label: "Viral Hype",
+    badge: "Warm Pop",
+    summary: "1.5s punch-zoom, warm appetizing grade, vocal compression & cyan bar",
+  },
+  {
+    value: "GAMING_ADRENALINE",
+    label: "Gaming Adrenaline",
+    badge: "Neon Flash",
+    summary: "Heartbeat zoom pulse, neon contrast, bass boost & flash cuts",
+  },
+  {
+    value: "CINEMATIC_EPIC",
+    label: "Cinematic Epic",
+    badge: "Filmic Gold",
+    summary: "Slow cinematic push-in, rich contrast grade & gold kinetic text",
+  },
+  {
+    value: "CRISP_TUTORIAL",
+    label: "Crisp Tutorial",
+    badge: "Clean Voice",
+    summary: "Dynamic drift framing, bright daylight clarity & podcast voice EQ",
+  },
+];
+
+/** Formats a compact readable recipe summary for an AI Edit Plan. */
+export function formatAiEditBadgeSummary(
+  plan?: AiEditPlanDto | null,
+  editStyle?: string | null
+): string {
+  const style = (plan?.presetName || editStyle || "VIRAL_HYPE").replace(/_/g, " ");
+  if (!plan) {
+    return `${style} • AI Motion & Color`;
+  }
+  const count = plan.captionBeats?.length ?? 0;
+  return `${style} • ${plan.motionCurve.replace(/_/g, " ")} • ${plan.colorMood.replace(/_/g, " ")} • ${count} Captions`;
+}
+
+/** Picks the active timed AI caption beat at the given playback offset in seconds. */
+export function findActiveCaptionBeat(
+  beats?: TimedCaptionBeatDto[] | null,
+  elapsedSeconds = 0
+): TimedCaptionBeatDto | null {
+  if (!beats || beats.length === 0) return null;
+  for (const beat of beats) {
+    if (elapsedSeconds >= beat.startSeconds && elapsedSeconds <= beat.endSeconds) {
+      return beat;
+    }
+  }
+  return beats[0] ?? null;
+}
 
 /** Returns all Long-Form videos ordered newest first. */
 export function getLongFormVideos(videos: ChannelVideoDto[]): ChannelVideoDto[] {
@@ -63,8 +136,9 @@ export function formatQueuedShortCopyBundle(item: QueuedShortResponse): string {
     `Mode: ${item.cutMode === "MIX" ? "Mix Short (Full Video Summary)" : "Single Highlight Cut"}`,
     `Source Long Video: ${item.sourceVideoTitle} (${item.sourceVideoUrl})`,
     `Cut Range: ${item.clipTimeRange} (${item.clipDurationSeconds}s)`,
-    `3s Hook: ${item.hookLine}`,
+    `Hook: ${item.hookLine}`,
     `On-Screen Text: ${item.onScreenText}`,
+    item.editPlan ? `AI Edit Preset: ${formatAiEditBadgeSummary(item.editPlan, item.editStyle)}` : "",
     `9:16 Framing: ${item.verticalCropNotes}`,
     item.scriptBeats ? `Pacing Beats:\n${item.scriptBeats}` : "",
     `Caption:\n${item.shortsCaption}`,

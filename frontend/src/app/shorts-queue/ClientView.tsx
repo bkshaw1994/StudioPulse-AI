@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Calendar,
   CheckCircle2,
@@ -10,6 +10,7 @@ import {
   Eye,
   Film,
   Heart,
+  Instagram,
   Layers,
   Link2,
   Loader2,
@@ -22,36 +23,42 @@ import {
   Share2,
   Sparkles,
   Trash2,
-  Tv,
   Upload,
+  Wand2,
   X,
   Zap,
 } from "lucide-react";
 import { CopyButton } from "@/components/CopyButton";
 import { PaginationBar } from "@/components/PaginationBar";
+import { PlatformConnectPrompt } from "@/components/PlatformConnectPrompt";
+import { SegmentedTabs } from "@/components/SegmentedTabs";
 import { StudioShell } from "@/components/StudioShell";
+import { useAutoRefreshRequest } from "@/hooks/useAutoRefreshRequest";
 import {
-  DataLoadingSkeleton,
-  StudioLoadingSkeleton,
-} from "@/components/StudioLoadingSkeleton";
+  DataLoadingState,
+  StudioLoadingState,
+} from "@/components/LoadingState";
 import { api } from "@/lib/api";
 import { formatVideoDuration } from "@/lib/formatMetrics";
 import { paginateItems } from "@/lib/pagination";
 import {
   buildShortCutPreviewUrl,
   computeNextFutureShortSlotIso,
+  findActiveCaptionBeat,
   findUnqueuedLongVideos,
+  formatAiEditBadgeSummary,
   formatQueuedShortCopyBundle,
   getLongFormVideos,
   isShortPublishedToYoutube,
   parseClipSegments,
+  SHORT_EDIT_STYLE_OPTIONS,
   toDatetimeLocalValue,
 } from "@/lib/shortsQueue";
+import { safeHttpUrl, safeOauthAuthorizeUrl } from "@/lib/safeUrl";
 import { useStudioWorkspace } from "@/store/useStudioWorkspace";
-import { ChannelVideoDto, QueuedShortResponse, QueuedShortStatus, ShortCutMode, YoutubeConnectionStatusResponse } from "@/types/api";
+import { ChannelVideoDto, InstagramConnectionStatusResponse, QueuedShortResponse, QueuedShortStatus, ShortCutMode, ShortEditStyle, YoutubeConnectionStatusResponse } from "@/types/api";
 
 const AUTO_QUEUE_KEY = "studiopulse_auto_queue_shorts";
-const SEEN_LONG_IDS_KEY = "studiopulse_seen_long_video_ids";
 
 interface PostProgressState {
   mode: "file" | "autocut";
@@ -66,19 +73,21 @@ export default function ShortsQueuePage() {
     snapshot,
     aiStatus,
     loading,
-    loadingSnapshot,
     error: workspaceError,
-    forceRefreshSnapshot,
   } = useStudioWorkspace();
 
   const [queuedShorts, setQueuedShorts] = useState<QueuedShortResponse[]>([]);
   const [loadingQueue, setLoadingQueue] = useState(true);
   const [autoQueueEnabled, setAutoQueueEnabled] = useState(true);
   const [batchCutMode, setBatchCutMode] = useState<ShortCutMode>("SINGLE");
+  const [selectedEditStyle, setSelectedEditStyle] = useState<ShortEditStyle>("AUTO");
+  const [enhancingId, setEnhancingId] = useState<string | null>(null);
+  const [enhancingAll, setEnhancingAll] = useState(false);
+  const [enhanceDirection, setEnhanceDirection] = useState("");
+  const [previewElapsedSec, setPreviewElapsedSec] = useState(0);
   const [creatingVideoKey, setCreatingVideoKey] = useState<string | null>(null);
   const [syncingBatch, setSyncingBatch] = useState(false);
   const [updatingId, setUpdatingId] = useState<string | null>(null);
-  const [postDrawerId, setPostDrawerId] = useState<string | null>(null);
   const [postPrivacy, setPostPrivacy] = useState<"public" | "unlisted" | "private">("public");
   const [postFile, setPostFile] = useState<File | null>(null);
   const [postingId, setPostingId] = useState<string | null>(null);
@@ -94,13 +103,14 @@ export default function ShortsQueuePage() {
   const [loadingClipBlob, setLoadingClipBlob] = useState(false);
   const [youtubeStatus, setYoutubeStatus] = useState<YoutubeConnectionStatusResponse | null>(null);
   const [connectingYoutube, setConnectingYoutube] = useState(false);
+  const [instagramStatus, setInstagramStatus] = useState<InstagramConnectionStatusResponse | null>(null);
+  const [postingInstagramId, setPostingInstagramId] = useState<string | null>(null);
   const [statusFilter, setStatusFilter] = useState<"ALL" | QueuedShortStatus>("ALL");
   const [longSearch, setLongSearch] = useState("");
   const [longPage, setLongPage] = useState(1);
   const [longPageSize, setLongPageSize] = useState(6);
   const [notice, setNotice] = useState<string | null>(null);
   const [localError, setLocalError] = useState<string | null>(null);
-  const autoSyncedRef = useRef(false);
 
   const error = localError ?? workspaceError;
 
@@ -174,16 +184,20 @@ export default function ShortsQueuePage() {
     }
   }, [user]);
 
-  const loadQueue = useCallback(async () => {
-    setLoadingQueue(true);
+  const loadQueue = useCallback(async (silent = false) => {
+    if (!silent) setLoadingQueue(true);
     try {
-      const [items, ytStatus] = await Promise.all([
+      const [items, ytStatus, igStatus] = await Promise.all([
         api.listQueuedShorts(),
         api.getYoutubePublishStatus().catch(() => null),
+        api.getInstagramStatus().catch(() => null),
       ]);
       setQueuedShorts(items);
       if (ytStatus) {
         setYoutubeStatus(ytStatus);
+      }
+      if (igStatus) {
+        setInstagramStatus(igStatus);
       }
     } catch (err) {
       setLocalError(err instanceof Error ? err.message : "Failed to load Shorts Queue");
@@ -192,15 +206,71 @@ export default function ShortsQueuePage() {
     }
   }, []);
 
+  useAutoRefreshRequest((source) => {
+    return loadQueue(source === "automatic");
+  });
+
   const handleConnectYoutubeOauth = async () => {
     setLocalError(null);
     setConnectingYoutube(true);
     try {
       const res = await api.getYoutubeOauthAuthorizeUrl();
-      window.location.href = res.authorizeUrl;
+      const safeUrl = safeOauthAuthorizeUrl(res.authorizeUrl);
+      if (!safeUrl) {
+        throw new Error("Blocked unexpected OAuth authorize redirect host.");
+      }
+      window.location.href = safeUrl;
     } catch (err) {
       setLocalError(err instanceof Error ? err.message : "Failed to start YouTube OAuth flow");
       setConnectingYoutube(false);
+    }
+  };
+
+  const handlePostToInstagram = async (
+    item: QueuedShortResponse,
+    mode: "file" | "autocut"
+  ) => {
+    setLocalError(null);
+    if (mode === "file" && !postFile) {
+      setLocalError("Choose your rendered MP4/MOV clip first to upload to Instagram Reels.");
+      return;
+    }
+    setPostingInstagramId(item.id);
+    setNotice(null);
+    setPostProgress(
+      mode === "file"
+        ? { mode: "file", phase: "uploading", percent: 0 }
+        : { mode: "autocut", phase: "publishing", percent: null }
+    );
+    try {
+      const updated = await api.postQueuedShortToInstagram(item.id, {
+        videoFile: mode === "file" ? postFile : null,
+        useAutoCut: mode === "autocut",
+        onUploadProgress:
+          mode === "file"
+            ? (loaded, total) => {
+                const percent = total > 0 ? Math.min(100, Math.round((loaded / total) * 100)) : 0;
+                setPostProgress(
+                  percent >= 100
+                    ? { mode: "file", phase: "publishing", percent: null }
+                    : { mode: "file", phase: "uploading", percent }
+                );
+              }
+            : undefined,
+      });
+      setQueuedShorts((prev) => prev.map((s) => (s.id === item.id ? updated : s)));
+      setPreviewShort((cur) => (cur?.id === item.id ? updated : cur));
+      setPostFile(null);
+      setNotice(
+        updated.publishedInstagramUrl
+          ? `Published Reel live to Instagram: ${updated.publishedInstagramUrl}`
+          : `Published "${updated.shortTitle}" to Instagram Reels!`
+      );
+    } catch (err) {
+      setLocalError(err instanceof Error ? err.message : "Failed to publish Short to Instagram Reels");
+    } finally {
+      setPostingInstagramId(null);
+      setPostProgress(null);
     }
   };
 
@@ -219,64 +289,6 @@ export default function ShortsQueuePage() {
     () => findUnqueuedLongVideos(snapshot?.videos ?? [], queuedShorts),
     [snapshot?.videos, queuedShorts]
   );
-
-  // Auto-create a crisp future Short when a brand-new long video upload appears
-  useEffect(() => {
-    if (!user || !autoQueueEnabled || loadingQueue || !channel || longVideos.length === 0 || autoSyncedRef.current) {
-      return;
-    }
-    autoSyncedRef.current = true;
-
-    let knownIds: string[] = [];
-    try {
-      const raw = window.localStorage.getItem(`${SEEN_LONG_IDS_KEY}:${user.id}`);
-      if (raw) knownIds = JSON.parse(raw) as string[];
-    } catch {
-      knownIds = [];
-    }
-
-    const knownSet = new Set(knownIds);
-    const queuedSet = new Set(queuedShorts.map((q) => q.sourceVideoId));
-    const newlyUploaded =
-      knownSet.size === 0
-        ? unqueuedLongVideos.slice(0, 1) // First sync: queue newest long upload automatically
-        : longVideos.filter((v) => !knownSet.has(v.videoId) && !queuedSet.has(v.videoId));
-
-    try {
-      window.localStorage.setItem(
-        `${SEEN_LONG_IDS_KEY}:${user.id}`,
-        JSON.stringify(longVideos.map((v) => v.videoId))
-      );
-    } catch {
-      // ignore
-    }
-
-    if (newlyUploaded.length === 0) return;
-
-    const slotIso = computeNextFutureShortSlotIso(queuedShorts);
-    void api
-      .syncNewLongUploads({
-        videos: newlyUploaded.map((v) => ({
-          videoId: v.videoId,
-          title: v.title,
-          thumbnailUrl: v.thumbnailUrl,
-          durationSeconds: v.durationSeconds ?? 0,
-        })),
-        tone: channel.defaultTone,
-        scheduledForIso: slotIso,
-      })
-      .then((res) => {
-        if (res.createdCount > 0) {
-          setQueuedShorts((prev) => [...res.createdShorts, ...prev]);
-          setNotice(
-            `Auto-created ${res.createdCount} crisp future Short${res.createdCount > 1 ? "s" : ""} from new long upload${res.createdCount > 1 ? "s" : ""}.`
-          );
-        }
-      })
-      .catch(() => {
-        // Non-blocking background sync
-      });
-  }, [user, autoQueueEnabled, loadingQueue, channel, longVideos, queuedShorts, unqueuedLongVideos]);
 
   const toggleAutoQueue = () => {
     if (!user) return;
@@ -309,6 +321,7 @@ export default function ShortsQueuePage() {
         autoCreated: false,
         regenerate,
         cutMode,
+        editStyle: selectedEditStyle,
       });
       setQueuedShorts((prev) => {
         const filtered = prev.filter((item) => item.id !== created.id);
@@ -405,6 +418,73 @@ export default function ShortsQueuePage() {
     }
   };
 
+  useEffect(() => {
+    setPreviewElapsedSec(0);
+    if (!previewShort || autoCutBlobUrl || localVideoUrl) {
+      return;
+    }
+    const maxDur = Math.max(8, previewShort.clipDurationSeconds || 30);
+    const timer = window.setInterval(() => {
+      setPreviewElapsedSec((prev) => (prev + 0.5 >= maxDur ? 0 : prev + 0.5));
+    }, 500);
+    return () => window.clearInterval(timer);
+  }, [previewShort, previewReplayKey, autoCutBlobUrl, localVideoUrl]);
+
+  const handleEnhanceShort = async (
+    item: QueuedShortResponse,
+    styleOverride?: ShortEditStyle,
+    customDirection?: string
+  ) => {
+    setLocalError(null);
+    setNotice(null);
+    setEnhancingId(item.id);
+    try {
+      const enhanced = await api.enhanceQueuedShort(item.id, {
+        editStyle: styleOverride ?? selectedEditStyle,
+        regenerateWithAi: true,
+        customDirection: customDirection?.trim() || undefined,
+      });
+      setQueuedShorts((prev) => prev.map((s) => (s.id === item.id ? enhanced : s)));
+      if (previewShort?.id === item.id) {
+        setPreviewShort(enhanced);
+        setPreviewReplayKey((k) => k + 1);
+      }
+      setNotice(
+        `AI enhanced "${enhanced.shortTitle}" (${formatAiEditBadgeSummary(enhanced.editPlan, enhanced.editStyle)})${
+          enhanced.cutClipReady ? " and updated the 9:16 MP4!" : "."
+        }`
+      );
+    } catch (err) {
+      setLocalError(err instanceof Error ? err.message : "Failed to AI-enhance Short");
+    } finally {
+      setEnhancingId(null);
+    }
+  };
+
+  const handleEnhanceAllShorts = async () => {
+    if (queuedShorts.length === 0) return;
+    setLocalError(null);
+    setNotice(null);
+    setEnhancingAll(true);
+    try {
+      const res = await api.enhanceAllQueuedShorts({
+        editStyle: selectedEditStyle,
+        regenerateWithAi: true,
+      });
+      if (res.shorts && res.shorts.length > 0) {
+        setQueuedShorts(res.shorts);
+        setPreviewShort((cur) => (cur ? res.shorts.find((s) => s.id === cur.id) ?? cur : null));
+      }
+      setNotice(
+        `Upgraded ${res.enhancedPlanCount} Shorts with engaging AI edits (${res.reRenderedClipCount} local MP4 clips re-rendered; ${res.pendingVideoCutCount} queued awaiting initial video cut).`
+      );
+    } catch (err) {
+      setLocalError(err instanceof Error ? err.message : "Batch AI enhancement failed");
+    } finally {
+      setEnhancingAll(false);
+    }
+  };
+
   const handlePostNow = async (
     item: QueuedShortResponse,
     mode: "mark" | "file" | "autocut"
@@ -471,7 +551,6 @@ export default function ShortsQueuePage() {
             : undefined,
       });
       setQueuedShorts((prev) => prev.map((s) => (s.id === item.id ? updated : s)));
-      setPostDrawerId(null);
       setPostFile(null);
       if (mode === "mark") {
         try {
@@ -495,12 +574,6 @@ export default function ShortsQueuePage() {
       setPostingId(null);
       setPostProgress(null);
     }
-  };
-
-  const handleRefreshAll = async () => {
-    setLocalError(null);
-    autoSyncedRef.current = false;
-    await Promise.all([forceRefreshSnapshot(), loadQueue()]);
   };
 
   const filteredQueue = useMemo(() => {
@@ -544,7 +617,7 @@ export default function ShortsQueuePage() {
   );
 
   if (loading) {
-    return <StudioLoadingSkeleton />;
+    return <StudioLoadingState />;
   }
 
   return (
@@ -571,15 +644,6 @@ export default function ShortsQueuePage() {
             >
               <Zap className="h-3.5 w-3.5" />
               Auto-Create on Upload: {autoQueueEnabled ? "ON" : "OFF"}
-            </button>
-            <button
-              type="button"
-              disabled={loadingSnapshot}
-              onClick={handleRefreshAll}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-studio-border bg-studio-bg px-3 py-1.5 text-xs font-medium text-studio-ink hover:border-studio-accent disabled:opacity-50"
-            >
-              <RefreshCw className={`h-3.5 w-3.5 ${loadingSnapshot ? "animate-spin" : ""}`} />
-              Sync Channel
             </button>
             {youtubeStatus?.connected ? (
               <Link
@@ -692,54 +756,80 @@ export default function ShortsQueuePage() {
         )}
 
         {!channel ? (
-          <div className="rounded-2xl border border-dashed border-studio-border bg-studio-surface p-10 text-center space-y-3">
-            <Tv className="h-8 w-8 text-studio-accent mx-auto" />
-            <h2 className="text-base font-bold text-studio-ink">Connect Your Channel First</h2>
-            <p className="text-xs text-studio-muted">
-              Connect your YouTube channel so StudioPulse can turn new and existing long videos into crisp future Shorts.
-            </p>
-            <Link
-              href="/dashboard"
-              className="inline-flex items-center rounded-xl bg-studio-accent px-4 py-2 text-xs font-semibold text-studio-accent-ink"
-            >
-              Go to Channel Studio
-            </Link>
-          </div>
+          <PlatformConnectPrompt
+            platform="youtube"
+            featureName="turning long uploads into ready-to-post 9:16 YouTube Shorts and Instagram Reels"
+          />
         ) : (
           <>
             {/* Section 1: Future Shorts Ready to Post */}
             <section className="rounded-2xl border border-studio-border bg-studio-surface p-5 space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
-                  <h2 className="text-base font-bold text-studio-ink inline-flex items-center gap-2">
-                    <Scissors className="h-4 w-4 text-studio-rose" />
-                    Ready-to-Post Future Shorts ({filteredQueue.length})
-                  </h2>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h2 className="text-base font-bold text-studio-ink inline-flex items-center gap-2">
+                      <Scissors className="h-4 w-4 text-studio-rose" />
+                      Ready-to-Post Future Shorts ({filteredQueue.length})
+                    </h2>
+                    {instagramStatus?.connected &&
+                      instagramStatus.connectedUsername &&
+                      instagramStatus.connectedUsername !== "instagram_creator" && (
+                        <span className="inline-flex items-center gap-1 rounded-full border border-fuchsia-500/40 bg-fuchsia-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-fuchsia-200">
+                          <Instagram className="h-3 w-3" />
+                          @{instagramStatus.connectedUsername.replace(/^@/, "")}
+                        </span>
+                      )}
+                  </div>
                   <p className="text-xs text-studio-muted">
-                    Crisp 15–45s vertical cuts built from your long videos with 3-second hooks, 9:16 crop cues, and #shorts captions.
+                    Crisp 15–45s vertical cuts built from your long videos with AI zoom motion, appetizing color pop, kinetic captions &amp; #shorts metadata.
                   </p>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-1.5">
-                  {(["ALL", "SCHEDULED", "READY", "POSTED"] as const).map((tab) => (
+                <div className="flex flex-wrap items-center gap-2">
+                  <select
+                    aria-label="AI Edit Style Preset"
+                    value={selectedEditStyle}
+                    onChange={(e) => setSelectedEditStyle(e.target.value as ShortEditStyle)}
+                    className="rounded-lg border border-studio-border bg-studio-bg px-2.5 py-1.5 text-xs font-medium text-studio-ink"
+                  >
+                    {SHORT_EDIT_STYLE_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        AI Style: {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                  {queuedShorts.length > 0 && (
                     <button
-                      key={tab}
                       type="button"
-                      onClick={() => setStatusFilter(tab)}
-                      className={`rounded-lg border px-2.5 py-1 text-xs font-medium transition ${
-                        statusFilter === tab
-                          ? "border-studio-accent bg-studio-accent/15 text-studio-ink"
-                          : "border-studio-border bg-studio-bg text-studio-muted hover:text-studio-ink"
-                      }`}
+                      disabled={enhancingAll}
+                      onClick={() => void handleEnhanceAllShorts()}
+                      title="Upgrade all queued Shorts with AI motion zoom, appetizing color grade, kinetic captions & mastered audio"
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-gradient-to-r from-studio-accent to-studio-pulse px-3 py-1.5 text-xs font-semibold text-white shadow-sm hover:opacity-90 disabled:opacity-50"
                     >
-                      {tab === "ALL" ? "All" : tab.charAt(0) + tab.slice(1).toLowerCase()}
+                      {enhancingAll ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Wand2 className="h-3.5 w-3.5" />
+                      )}
+                      AI Enhance All ({queuedShorts.length})
                     </button>
-                  ))}
+                  )}
+                  <SegmentedTabs
+                    label="Queued shorts status filter"
+                    value={statusFilter}
+                    onChange={setStatusFilter}
+                    items={[
+                      { id: "ALL", label: "All", tone: "accent" },
+                      { id: "SCHEDULED", label: "Scheduled", tone: "amber" },
+                      { id: "READY", label: "Ready", tone: "pulse" },
+                      { id: "POSTED", label: "Posted", tone: "emerald" },
+                    ]}
+                  />
                 </div>
               </div>
 
               {loadingQueue ? (
-                <DataLoadingSkeleton count={3} />
+                <DataLoadingState label="Loading your Shorts queue..." />
               ) : filteredQueue.length === 0 ? (
                 <div className="rounded-xl border border-dashed border-studio-border bg-studio-bg p-8 text-center text-xs text-studio-muted">
                   No Shorts in this filter yet. Pick any Long Video below to generate a crisp future Short!
@@ -800,6 +890,15 @@ export default function ShortsQueuePage() {
                               <p className="font-mono text-[10px] text-white/90 text-center">
                                 {item.clipTimeRange}
                               </p>
+                            </div>
+                            <div
+                              className="absolute inset-x-0 bottom-0 h-1 bg-black/40"
+                              aria-hidden="true"
+                            >
+                              <div
+                                className="h-full w-2/3"
+                                style={{ backgroundColor: item.editPlan?.accentColorHex || "#00EAFF" }}
+                              />
                             </div>
                           </button>
                         </div>
@@ -892,6 +991,13 @@ export default function ShortsQueuePage() {
                               <strong>9:16 Crop:</strong> {item.verticalCropNotes}
                             </p>
 
+                            <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-studio-accent/25 bg-studio-accent/5 px-2.5 py-1.5 text-[11px]">
+                              <Wand2 className="h-3.5 w-3.5 shrink-0 text-studio-accent" />
+                              <span className="font-semibold text-studio-ink">
+                                {formatAiEditBadgeSummary(item.editPlan, item.editStyle)}
+                              </span>
+                            </div>
+
                             {item.scriptBeats && (
                               <pre className="rounded-lg border border-studio-border bg-studio-surface p-2 text-[11px] font-mono text-studio-muted whitespace-pre-wrap leading-relaxed">
                                 {item.scriptBeats}
@@ -963,6 +1069,20 @@ export default function ShortsQueuePage() {
                               </button>
                               <button
                                 type="button"
+                                disabled={busy || enhancingId === item.id || enhancingAll || cuttingId === item.id}
+                                onClick={() => void handleEnhanceShort(item)}
+                                title="Upgrade this Short with Gemini AI captions, appetizing color pop, zoom motion & broadcast audio"
+                                className="inline-flex items-center gap-1 rounded-lg border border-studio-accent/50 bg-studio-accent/15 px-2.5 py-1 text-[11px] font-semibold text-studio-accent hover:bg-studio-accent/25 disabled:opacity-50"
+                              >
+                                {enhancingId === item.id ? (
+                                  <Loader2 className="h-3 w-3 animate-spin" />
+                                ) : (
+                                  <Wand2 className="h-3 w-3" />
+                                )}
+                                AI Enhance Edit
+                              </button>
+                              <button
+                                type="button"
                                 disabled={busy || cuttingId === item.id || postingId === item.id}
                                 onClick={() => void handleCutClipNow(item)}
                                 className="inline-flex items-center gap-1 rounded-lg border border-studio-border bg-studio-surface px-2.5 py-1 text-[11px] font-medium text-studio-ink hover:border-studio-accent disabled:opacity-50"
@@ -1004,22 +1124,35 @@ export default function ShortsQueuePage() {
                                   Live Short
                                 </a>
                               )}
-                              {!isShortPublishedToYoutube(item) && (
+                              {item.publishedInstagramUrl && (
+                                <a
+                                  href={item.publishedInstagramUrl}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="inline-flex items-center gap-1 rounded-lg border border-fuchsia-500/45 bg-fuchsia-500/15 px-2.5 py-1 text-[11px] font-semibold text-fuchsia-300 hover:bg-fuchsia-500/25"
+                                >
+                                  <Instagram className="h-3 w-3" />
+                                  Live Reel
+                                </a>
+                              )}
+                              {(!isShortPublishedToYoutube(item) || !item.publishedInstagramUrl) && (
                                 <button
                                   type="button"
-                                  disabled={busy || postingId === item.id}
+                                  disabled={busy || postingId === item.id || postingInstagramId === item.id}
                                   onClick={() => {
                                     setPostFile(null);
-                                    setPostDrawerId((cur) => (cur === item.id ? null : item.id));
+                                    setPreviewShort(item);
+                                    setActiveMixPart(0);
+                                    setPreviewReplayKey((k) => k + 1);
                                   }}
                                   className="inline-flex items-center gap-1 rounded-lg bg-studio-emerald px-2.5 py-1 text-[11px] font-semibold text-studio-accent-ink hover:opacity-90 disabled:opacity-50"
                                 >
-                                  {postingId === item.id ? (
+                                  {postingId === item.id || postingInstagramId === item.id ? (
                                     <Loader2 className="h-3 w-3 animate-spin" />
                                   ) : (
                                     <Send className="h-3 w-3" />
                                   )}
-                                  Post Options
+                                  Publish &amp; Options
                                 </button>
                               )}
                               {sourceVideo && (
@@ -1044,120 +1177,6 @@ export default function ShortsQueuePage() {
                               </button>
                             </div>
                           </div>
-
-                          {postDrawerId === item.id && (
-                            <div className="rounded-xl border border-studio-emerald/35 bg-studio-surface p-3 space-y-2.5">
-                              <div className="flex flex-wrap items-center justify-between gap-2">
-                                <span className="text-xs font-bold text-studio-ink">
-                                  Publish this Short or prepare it for manual upload
-                                </span>
-                                <div className="flex flex-wrap items-center gap-2">
-                                  {youtubeStatus && !youtubeStatus.connected && (
-                                    youtubeStatus.oauthConfigured ? (
-                                      <button
-                                        type="button"
-                                        disabled={connectingYoutube}
-                                        onClick={() => void handleConnectYoutubeOauth()}
-                                        className="inline-flex items-center gap-1 rounded-lg border border-studio-accent/45 bg-studio-accent/15 px-2 py-0.5 text-[11px] font-semibold text-studio-accent hover:bg-studio-accent/25"
-                                      >
-                                        <Link2 className="h-3 w-3" />
-                                        Connect YouTube OAuth
-                                      </button>
-                                    ) : (
-                                      <Link
-                                        href="/youtube-publish"
-                                        className="inline-flex items-center gap-1 rounded-lg border border-studio-amber/40 bg-studio-amber/15 px-2 py-0.5 text-[11px] font-semibold text-studio-amber hover:bg-studio-amber/25"
-                                      >
-                                        <Link2 className="h-3 w-3" />
-                                        Setup YouTube OAuth (Beta)
-                                      </Link>
-                                    )
-                                  )}
-                                  <a
-                                    href="https://studio.youtube.com"
-                                    target="_blank"
-                                    rel="noreferrer"
-                                    className="inline-flex items-center gap-1 text-[11px] font-medium text-studio-accent hover:underline"
-                                  >
-                                    YouTube Studio <ExternalLink className="h-3 w-3" />
-                                  </a>
-                                </div>
-                              </div>
-
-                              <div className="flex flex-wrap items-center gap-2">
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setPreviewShort(item);
-                                    setPreviewReplayKey((k) => k + 1);
-                                  }}
-                                  className="inline-flex items-center gap-1.5 rounded-lg border border-studio-pulse/45 bg-studio-pulse/10 px-3 py-1.5 text-[11px] font-semibold text-studio-pulse hover:bg-studio-pulse/20"
-                                >
-                                  <Eye className="h-3 w-3" />
-                                  Preview Short First
-                                </button>
-                                {item.cutClipReady && (
-                                  <button
-                                    type="button"
-                                    disabled={postingId === item.id || !youtubeStatus?.connected}
-                                    onClick={() => void handlePostNow(item, "autocut")}
-                                    className="inline-flex items-center gap-1.5 rounded-lg bg-studio-emerald px-3 py-1.5 text-[11px] font-semibold text-studio-accent-ink hover:opacity-90 disabled:opacity-50"
-                                  >
-                                    <Upload className="h-3 w-3" />
-                                    Publish Auto-Cut 9:16 MP4 to YouTube
-                                  </button>
-                                )}
-                                <button
-                                  type="button"
-                                  disabled={postingId === item.id}
-                                  onClick={() => void handlePostNow(item, "mark")}
-                                  className="inline-flex items-center gap-1.5 rounded-lg bg-studio-accent px-3 py-1.5 text-[11px] font-semibold text-studio-accent-ink hover:opacity-90 disabled:opacity-50"
-                                >
-                                  <Send className="h-3 w-3" />
-                                  Copy Kit &amp; Mark as Posted (No YouTube Upload)
-                                </button>
-                              </div>
-
-                              <div className="border-t border-studio-border pt-2 space-y-2">
-                                <p className="text-[11px] text-studio-muted">
-                                  Or attach your own clip (MP4/MOV) to upload directly to YouTube (requires YouTube OAuth):
-                                </p>
-                                <div className="flex flex-wrap items-center gap-2">
-                                  <input
-                                    type="file"
-                                    accept="video/mp4,video/quicktime,video/webm,video/*"
-                                    onChange={(e) => setPostFile(e.target.files?.[0] ?? null)}
-                                    className="text-[11px] text-studio-muted file:mr-2 file:rounded-lg file:border file:border-studio-border file:bg-studio-bg file:px-2.5 file:py-1 file:text-[11px] file:font-medium file:text-studio-ink"
-                                  />
-                                  <select
-                                    aria-label="YouTube upload privacy"
-                                    value={postPrivacy}
-                                    onChange={(e) =>
-                                      setPostPrivacy(e.target.value as "public" | "unlisted" | "private")
-                                    }
-                                    className="rounded-lg border border-studio-border bg-studio-bg px-2 py-1 text-[11px] text-studio-ink"
-                                  >
-                                    <option value="public">Public</option>
-                                    <option value="unlisted">Unlisted</option>
-                                    <option value="private">Private</option>
-                                  </select>
-                                  <button
-                                    type="button"
-                                    disabled={!postFile || postingId === item.id || !youtubeStatus?.connected}
-                                    onClick={() => void handlePostNow(item, "file")}
-                                    className="inline-flex items-center gap-1.5 rounded-lg bg-studio-emerald px-3 py-1.5 text-[11px] font-semibold text-studio-accent-ink hover:opacity-90 disabled:opacity-50"
-                                  >
-                                    {postingId === item.id ? (
-                                      <Loader2 className="h-3 w-3 animate-spin" />
-                                    ) : (
-                                      <Upload className="h-3 w-3" />
-                                    )}
-                                    Upload &amp; Publish to YouTube
-                                  </button>
-                                </div>
-                              </div>
-                            </div>
-                          )}
                         </div>
                       </article>
                     );
@@ -1202,7 +1221,7 @@ export default function ShortsQueuePage() {
                       }`}
                     >
                       <Layers className="h-3 w-3" />
-                      Mix Short (Summary)
+                      Mix Highlights (1–1.5m)
                     </button>
                   </div>
 
@@ -1323,7 +1342,7 @@ export default function ShortsQueuePage() {
                             type="button"
                             disabled={creatingSingle || creatingMix}
                             onClick={() => void handleCreateForVideo(video, Boolean(existingMix), "MIX")}
-                            title="Summarize the full video by stitching 3-4 small parts into one clear Mix Short"
+                            title="Cut and stitch only the top highlight areas (1 to 1.5 mins total, skipping intro/filler) into one Mix Short"
                             className="inline-flex items-center gap-1.5 rounded-lg border border-studio-pulse/45 bg-studio-pulse/15 px-3 py-1.5 text-xs font-semibold text-studio-pulse hover:bg-studio-pulse/25 disabled:opacity-50"
                           >
                             {creatingMix ? (
@@ -1331,7 +1350,7 @@ export default function ShortsQueuePage() {
                             ) : (
                               <Layers className="h-3.5 w-3.5" />
                             )}
-                            {existingMix ? "Regenerate Mix Short" : "Mix Short (Summary)"}
+                            {existingMix ? "Regenerate Mix Short" : "Mix Highlights (1–1.5m)"}
                           </button>
                         </div>
                       </div>
@@ -1360,7 +1379,12 @@ export default function ShortsQueuePage() {
 
         {/* Pre-Post 9:16 Vertical Short Preview Modal */}
         {previewShort && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={`Short preview: ${previewShort.shortTitle}`}
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+          >
             <div className="w-full max-w-4xl max-h-[92vh] overflow-y-auto rounded-2xl border border-studio-border bg-studio-surface p-5 sm:p-6 shadow-2xl space-y-5">
               <div className="flex items-start justify-between gap-3 border-b border-studio-border pb-3">
                 <div>
@@ -1419,13 +1443,35 @@ export default function ShortsQueuePage() {
                       />
                     )}
 
-                    {/* Top On-Screen Text Overlay Preview (hidden if already burned into auto-cut MP4) */}
+                    {/* Top On-Screen Text & Live Kinetic Caption Overlay Preview (hidden if already burned into auto-cut MP4) */}
                     {showOverlayText && !autoCutBlobUrl && (
-                      <div className="pointer-events-none absolute inset-x-4 top-8 text-center">
-                        <span className="inline-block rounded-lg bg-white/95 px-2.5 py-1 text-xs font-extrabold uppercase tracking-wide text-black shadow">
-                          {previewShort.onScreenText}
-                        </span>
-                      </div>
+                      <>
+                        <div className="pointer-events-none absolute inset-x-4 top-8 text-center">
+                          <span
+                            className="inline-block rounded-lg bg-black/80 px-3 py-1 text-xs font-extrabold uppercase tracking-wide shadow border"
+                            style={{
+                              color: previewShort.editPlan?.accentColorHex || "#00EAFF",
+                              borderColor: `${previewShort.editPlan?.accentColorHex || "#00EAFF"}66`,
+                            }}
+                          >
+                            {previewShort.editPlan?.hookBannerText || previewShort.onScreenText}
+                          </span>
+                        </div>
+                        {(() => {
+                          const liveBeat = findActiveCaptionBeat(
+                            previewShort.editPlan?.captionBeats,
+                            previewElapsedSec
+                          );
+                          if (!liveBeat) return null;
+                          return (
+                            <div className="pointer-events-none absolute inset-x-4 bottom-24 text-center">
+                              <span className="inline-block rounded-lg bg-black/75 px-3 py-1.5 text-sm font-black uppercase tracking-tight text-white shadow-lg">
+                                {liveBeat.text}
+                              </span>
+                            </div>
+                          );
+                        })()}
+                      </>
                     )}
 
                     {/* YouTube Shorts Player Safe-Zone Overlay */}
@@ -1532,6 +1578,98 @@ export default function ShortsQueuePage() {
                     </div>
                   </div>
 
+                  {/* Interactive AI Video Edit Studio Controls */}
+                  <div className="rounded-xl border border-studio-accent/35 bg-studio-bg p-4 space-y-3 text-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-bold text-studio-ink inline-flex items-center gap-1.5">
+                        <Wand2 className="h-3.5 w-3.5 text-studio-accent" />
+                        AI Video Edit Studio &bull; {formatAiEditBadgeSummary(previewShort.editPlan, previewShort.editStyle)}
+                      </span>
+                      <span className="font-mono text-[10px] text-studio-muted">
+                        Pace {previewShort.editPlan?.pacingMultiplier?.toFixed(2) ?? "1.04"}x &bull;{" "}
+                        {previewShort.editPlan?.audioProfile ?? "PUNCHY_VOICE"}
+                      </span>
+                    </div>
+                    {previewShort.aiEditNotes && (
+                      <p className="text-[11px] text-studio-muted leading-relaxed">
+                        {previewShort.aiEditNotes}
+                      </p>
+                    )}
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {SHORT_EDIT_STYLE_OPTIONS.map((opt) => {
+                        const active =
+                          (previewShort.editPlan?.presetName || previewShort.editStyle) === opt.value ||
+                          (opt.value === "AUTO" && selectedEditStyle === "AUTO");
+                        return (
+                          <button
+                            key={`modal-style-${opt.value}`}
+                            type="button"
+                            disabled={enhancingId === previewShort.id}
+                            onClick={() => void handleEnhanceShort(previewShort, opt.value, enhanceDirection)}
+                            title={opt.summary}
+                            className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition ${
+                              active
+                                ? "border-studio-accent bg-studio-accent text-studio-accent-ink"
+                                : "border-studio-border bg-studio-surface text-studio-ink hover:border-studio-accent"
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <div className="flex flex-col sm:flex-row gap-2">
+                      <input
+                        type="text"
+                        value={enhanceDirection}
+                        onChange={(e) => setEnhanceDirection(e.target.value)}
+                        placeholder="Optional AI direction (e.g. faster zoom punch + punchier boss captions)"
+                        className="flex-1 rounded-lg border border-studio-border bg-studio-surface px-2.5 py-1.5 text-[11px] text-studio-ink focus:border-studio-accent focus:outline-none"
+                      />
+                      <button
+                        type="button"
+                        disabled={enhancingId === previewShort.id}
+                        onClick={() =>
+                          void handleEnhanceShort(
+                            previewShort,
+                            (previewShort.editPlan?.presetName as ShortEditStyle) || selectedEditStyle,
+                            enhanceDirection
+                          )
+                        }
+                        className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-studio-accent px-3 py-1.5 text-[11px] font-semibold text-studio-accent-ink hover:opacity-90 disabled:opacity-50"
+                      >
+                        {enhancingId === previewShort.id ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <Sparkles className="h-3.5 w-3.5" />
+                        )}
+                        AI Re-Edit &amp; Render
+                      </button>
+                    </div>
+                    {previewShort.editPlan?.captionBeats && previewShort.editPlan.captionBeats.length > 0 && (
+                      <div className="space-y-1">
+                        <p className="text-[10px] font-bold uppercase tracking-wider text-studio-muted">
+                          Synced Kinetic Caption Beats ({previewShort.editPlan.captionBeats.length})
+                        </p>
+                        <div className="max-h-24 overflow-y-auto rounded-lg border border-studio-border bg-studio-surface p-2 space-y-1 font-mono text-[10px]">
+                          {previewShort.editPlan.captionBeats.map((b, idx) => (
+                            <div key={`beat-${idx}`} className="flex items-center justify-between gap-2 text-studio-ink">
+                              <span>
+                                <span className="text-studio-accent">{b.startSeconds.toFixed(1)}s–{b.endSeconds.toFixed(1)}s</span>{" "}
+                                {b.text}
+                              </span>
+                              {b.highlightWord && (
+                                <span className="rounded bg-studio-accent/15 px-1.5 py-0.5 text-[9px] font-bold text-studio-accent">
+                                  POP: {b.highlightWord}
+                                </span>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
                   <div className="rounded-xl border border-studio-emerald/35 bg-studio-bg p-4 space-y-3">
                     <p className="text-xs font-bold text-studio-ink">
                       Ready to Post This Short?
@@ -1559,6 +1697,33 @@ export default function ShortsQueuePage() {
                             Setup OAuth <ExternalLink className="h-3 w-3" />
                           </Link>
                         )}
+                      </div>
+                    )}
+                    {instagramStatus?.connected &&
+                      instagramStatus.connectedUsername &&
+                      instagramStatus.connectedUsername !== "instagram_creator" && (
+                        <div className="flex items-center gap-1.5 rounded-lg border border-fuchsia-500/35 bg-fuchsia-500/10 px-3 py-1.5 text-[11px] text-fuchsia-200">
+                          <Instagram className="h-3.5 w-3.5 shrink-0 text-fuchsia-400" />
+                          <span>
+                            Instagram Reels target:{" "}
+                            <strong className="font-mono">
+                              @{instagramStatus.connectedUsername.replace(/^@/, "")}
+                            </strong>
+                          </span>
+                        </div>
+                      )}
+                    {instagramStatus && !instagramStatus.connected && (
+                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-fuchsia-500/35 bg-fuchsia-500/10 px-3 py-2 text-[11px] text-fuchsia-200">
+                        <span>
+                          Direct upload to Instagram Reels requires connecting Instagram in Direct Publish.
+                        </span>
+                        <Link
+                          href="/youtube-publish#instagram-reels"
+                          className="inline-flex items-center gap-1 rounded-lg border border-fuchsia-500/45 bg-studio-surface px-2.5 py-1 text-[11px] font-semibold text-studio-ink hover:border-fuchsia-400"
+                        >
+                          <Instagram className="h-3 w-3 text-fuchsia-400" />
+                          Setup Instagram Reels <ExternalLink className="h-3 w-3" />
+                        </Link>
                       </div>
                     )}
                     <p className="text-[11px] text-studio-muted">
@@ -1647,6 +1812,38 @@ export default function ShortsQueuePage() {
                             >
                               <Upload className="h-3.5 w-3.5" />
                               Upload Selected File
+                            </button>
+                          )}
+                        </>
+                      )}
+                      {!previewShort.publishedInstagramUrl && (
+                        <>
+                          {previewShort.cutClipReady && (
+                            <button
+                              type="button"
+                              disabled={postingInstagramId === previewShort.id || !instagramStatus?.connected}
+                              onClick={async () => {
+                                await handlePostToInstagram(previewShort, "autocut");
+                                setPreviewShort(null);
+                              }}
+                              className="inline-flex items-center gap-1.5 rounded-lg bg-fuchsia-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-fuchsia-500 disabled:opacity-50"
+                            >
+                              <Instagram className="h-3.5 w-3.5" />
+                              Post Auto-Cut to Instagram Reels
+                            </button>
+                          )}
+                          {postFile && (
+                            <button
+                              type="button"
+                              disabled={postingInstagramId === previewShort.id || !instagramStatus?.connected}
+                              onClick={async () => {
+                                await handlePostToInstagram(previewShort, "file");
+                                setPreviewShort(null);
+                              }}
+                              className="inline-flex items-center gap-1.5 rounded-lg bg-fuchsia-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-fuchsia-500 disabled:opacity-50"
+                            >
+                              <Instagram className="h-3.5 w-3.5" />
+                              Upload File to Instagram Reels
                             </button>
                           )}
                         </>

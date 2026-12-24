@@ -2,9 +2,14 @@ package ai.studiopulse.backend.security;
 
 import ai.studiopulse.backend.exception.BadRequestException;
 
+import java.io.IOException;
+import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.Locale;
+import java.util.Set;
 
 /**
  * Validates uploaded media/image payloads using size limits and magic-byte inspection,
@@ -92,11 +97,60 @@ public final class UploadSecurityValidator {
             throw new BadRequestException("Invalid file path");
         }
         Path normalizedBase = baseDirectory.toAbsolutePath().normalize();
+        if (Files.isSymbolicLink(normalizedBase)) {
+            throw new BadRequestException("Storage directory symlink is not permitted");
+        }
         Path resolved = normalizedBase.resolve(candidatePath).normalize();
-        if (!resolved.startsWith(normalizedBase)) {
+        if (!resolved.startsWith(normalizedBase) || Files.isSymbolicLink(resolved)) {
             throw new BadRequestException("File path escapes allowed storage directory");
         }
+        if (Files.exists(normalizedBase, LinkOption.NOFOLLOW_LINKS) && Files.exists(resolved, LinkOption.NOFOLLOW_LINKS)) {
+            try {
+                Path realBase = normalizedBase.toRealPath();
+                Path realResolved = resolved.toRealPath();
+                if (!realResolved.startsWith(realBase)) {
+                    throw new BadRequestException("File path escapes allowed storage directory");
+                }
+            } catch (IOException ex) {
+                throw new BadRequestException("Unable to verify storage path safety");
+            }
+        }
         return resolved;
+    }
+
+    /**
+     * Validates an external HTTP/HTTPS URL against scheme and allowed host suffix constraints to prevent SSRF.
+     */
+    public static URI validateAllowedRemoteUri(String rawUrl, Set<String> allowedHostSuffixes, boolean requireHttps) {
+        if (rawUrl == null || rawUrl.isBlank()) {
+            throw new BadRequestException("URL must not be blank");
+        }
+        URI parsed;
+        try {
+            parsed = URI.create(rawUrl.trim());
+        } catch (IllegalArgumentException ex) {
+            throw new BadRequestException("Invalid URL format");
+        }
+        String scheme = parsed.getScheme() != null ? parsed.getScheme().toLowerCase(Locale.ROOT) : "";
+        boolean validScheme = requireHttps ? "https".equals(scheme) : ("https".equals(scheme) || "http".equals(scheme));
+        String host = parsed.getHost() != null ? parsed.getHost().toLowerCase(Locale.ROOT) : "";
+        if (!validScheme || host.isBlank() || parsed.getUserInfo() != null) {
+            throw new BadRequestException("Unsupported URL scheme or host");
+        }
+        if (allowedHostSuffixes != null && !allowedHostSuffixes.isEmpty()) {
+            boolean allowed = false;
+            for (String suffix : allowedHostSuffixes) {
+                String cleanSuffix = suffix.toLowerCase(Locale.ROOT);
+                if (host.equals(cleanSuffix) || host.endsWith("." + cleanSuffix)) {
+                    allowed = true;
+                    break;
+                }
+            }
+            if (!allowed) {
+                throw new BadRequestException("URL host is not in the permitted domain allowlist");
+            }
+        }
+        return parsed;
     }
 
     private static String normalizeImageMime(String mimeType) {

@@ -329,13 +329,11 @@ public class SupabaseSyncService {
         m.put("id", u.getId());
         m.put("email", u.getEmail());
         m.put("full_name", u.getFullName());
-        m.put("password_hash", u.getPasswordHash());
-        m.put("encrypted_gemini_key", u.getEncryptedGeminiKey());
-        m.put("key_iv", u.getKeyIv());
+        // Never mirror password hashes or encrypted API/OAuth credentials out-of-band.
+        m.put("password_hash", "[REDACTED]");
         m.put("key_last4", u.getKeyLast4());
-        m.put("encrypted_youtube_oauth", u.getEncryptedYoutubeOauth());
-        m.put("youtube_oauth_iv", u.getYoutubeOauthIv());
         m.put("youtube_oauth_channel_title", u.getYoutubeOauthChannelTitle());
+        m.put("instagram_account_username", u.getInstagramAccountUsername());
         m.put("youtube_channel_url", u.getYoutubeChannelUrl());
         m.put("onboarding_completed", Boolean.TRUE.equals(u.getOnboardingCompleted()));
         m.put("daily_free_runs_used", u.getDailyFreeRunsUsed());
@@ -414,9 +412,14 @@ public class SupabaseSyncService {
         m.put("auto_created", q.getAutoCreated());
         m.put("published_youtube_video_id", q.getPublishedYoutubeVideoId());
         m.put("published_youtube_url", q.getPublishedYoutubeUrl());
+        m.put("published_instagram_media_id", q.getPublishedInstagramMediaId());
+        m.put("published_instagram_url", q.getPublishedInstagramUrl());
         m.put("cut_clip_status", q.getCutClipStatus());
         m.put("cut_clip_path", q.getCutClipPath());
         m.put("cut_clip_error", q.getCutClipError());
+        m.put("edit_style", q.getEditStyle() != null ? q.getEditStyle() : "VIRAL_HYPE");
+        m.put("ai_edit_notes", q.getAiEditNotes());
+        m.put("edit_plan_json", q.getEditPlanJson());
         m.put("created_at", q.getCreatedAt() != null ? q.getCreatedAt().toString() : null);
         m.put("updated_at", q.getUpdatedAt() != null ? q.getUpdatedAt().toString() : null);
         return m;
@@ -481,7 +484,7 @@ public class SupabaseSyncService {
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("id", rt.getId());
         m.put("user_id", rt.getUser().getId());
-        m.put("token_hash", rt.getTokenHash());
+        m.put("token_hash", "[REDACTED]");
         m.put("expires_at", rt.getExpiresAt() != null ? rt.getExpiresAt().toString() : null);
         m.put("revoked_at", rt.getRevokedAt() != null ? rt.getRevokedAt().toString() : null);
         m.put("created_at", rt.getCreatedAt() != null ? rt.getCreatedAt().toString() : null);

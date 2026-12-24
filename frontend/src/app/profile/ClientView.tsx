@@ -9,16 +9,20 @@ import {
   Eye,
   ExternalLink,
   Film,
+  Instagram,
   Lock,
+  Play,
+  Scissors,
   Send,
-  RefreshCw,
   Stamp,
   Sparkles,
+  ThumbsUp,
   Tv,
   Users,
 } from "lucide-react";
+import { PlatformTabs } from "@/components/PlatformTabs";
 import { StudioShell } from "@/components/StudioShell";
-import { StudioLoadingSkeleton } from "@/components/StudioLoadingSkeleton";
+import { StudioLoadingState } from "@/components/LoadingState";
 import {
   computeCreatorRankSummary,
   type MilestoneStamp,
@@ -30,7 +34,9 @@ import {
   getShareableMilestones,
 } from "@/lib/milestoneCelebrations";
 import { formatLiveCount, formatSubscriberDisplay } from "@/lib/liveStats";
+import type { CreatorPlatform } from "@/lib/platformConfig";
 import { useStudioWorkspace } from "@/store/useStudioWorkspace";
+import type { InstagramOverviewResponse } from "@/types/api";
 
 const TONE_STYLES: Record<
   StampTierTone,
@@ -88,10 +94,45 @@ const CATEGORY_META: Record<
     subtitle: "Channel view milestones unlocked from your live YouTube views.",
     icon: Eye,
   },
+  likes: {
+    title: "Channel Like Milestone Stamps",
+    subtitle: "Total appreciation milestones unlocked from viewer likes across your channel.",
+    icon: ThumbsUp,
+  },
+  video_likes: {
+    title: "Video Like Milestone Stamps",
+    subtitle: "Milestones unlocked when any single long-form video reaches a like target.",
+    icon: Film,
+  },
+  short_likes: {
+    title: "Shorts Like Milestone Stamps",
+    subtitle: "Milestones unlocked when any single YouTube Short reaches a like target.",
+    icon: Scissors,
+  },
   uploads: {
     title: "Upload Consistency Stamps",
     subtitle: "Publishing milestone stamps earned by shipping videos consistently.",
     icon: Film,
+  },
+  ig_followers: {
+    title: "Instagram Follower Stamps",
+    subtitle: "Instagram creator milestones unlocked from your live follower count.",
+    icon: Instagram,
+  },
+  ig_reels: {
+    title: "Instagram Reels Published Stamps",
+    subtitle: "Milestones unlocked by publishing Reels and posts to your Instagram profile.",
+    icon: Film,
+  },
+  ig_likes: {
+    title: "Instagram Likes Milestones",
+    subtitle: "Cumulative appreciation stamps earned from likes across your recent Instagram Reels.",
+    icon: ThumbsUp,
+  },
+  ig_plays: {
+    title: "Instagram Reels Plays Milestones",
+    subtitle: "Reach milestone stamps unlocked from video plays on your connected Instagram account.",
+    icon: Play,
   },
 };
 
@@ -108,37 +149,54 @@ export default function ProfilePage() {
     user,
     channel,
     snapshot,
+    instagramOverview,
     aiStatus,
     loading,
-    loadingSnapshot: refreshing,
     error: workspaceError,
-    forceRefreshSnapshot,
   } = useStudioWorkspace();
 
-  const [localError, setLocalError] = useState<string | null>(null);
+  const [stampPlatform, setStampPlatform] = useState<CreatorPlatform>("youtube");
   const [selectedMilestoneId, setSelectedMilestoneId] = useState("");
   const [celebrationPost, setCelebrationPost] = useState("");
   const [copyStatus, setCopyStatus] = useState<string | null>(null);
   const [copyError, setCopyError] = useState<string | null>(null);
-  const error = localError ?? workspaceError;
+  const error = workspaceError;
 
-  const handleRefresh = async () => {
-    setLocalError(null);
-    try {
-      await forceRefreshSnapshot();
-    } catch (err) {
-      setLocalError(err instanceof Error ? err.message : "Failed to refresh channel milestones");
-    }
-  };
+  const effectiveInstagramOverview: InstagramOverviewResponse = useMemo(
+    () =>
+      instagramOverview ?? {
+        connected: false,
+        igUserId: null,
+        username: null,
+        profileName: null,
+        profilePictureUrl: null,
+        followersCount: null,
+        followsCount: null,
+        mediaCount: null,
+        totalReelsPublishedFromStudio: 0,
+        totalRecentLikes: 0,
+        totalRecentComments: 0,
+        totalRecentPlays: 0,
+        recentMedia: [],
+        note: null,
+      },
+    [instagramOverview]
+  );
 
-  const rankSummary = useMemo(() => computeCreatorRankSummary(snapshot), [snapshot]);
-  const shareableMilestones = useMemo(() => getShareableMilestones(snapshot), [snapshot]);
+  const rankSummary = useMemo(
+    () => computeCreatorRankSummary(snapshot, effectiveInstagramOverview),
+    [snapshot, effectiveInstagramOverview]
+  );
+  const shareableMilestones = useMemo(
+    () => getShareableMilestones(snapshot, effectiveInstagramOverview),
+    [snapshot, effectiveInstagramOverview]
+  );
   const selectedMilestone = shareableMilestones.find(
     (milestone) => milestone.id === selectedMilestoneId
   ) ?? shareableMilestones[0] ?? null;
 
   useEffect(() => {
-    if (!snapshot || shareableMilestones.length === 0) {
+    if (shareableMilestones.length === 0) {
       setSelectedMilestoneId("");
       setCelebrationPost("");
       setCopyStatus(null);
@@ -150,16 +208,23 @@ export default function ProfilePage() {
       shareableMilestones.find((item) => item.id === selectedMilestoneId) ??
       shareableMilestones[0];
     setSelectedMilestoneId(milestone.id);
-    setCelebrationPost(buildCelebrationPost(snapshot, milestone));
+    setCelebrationPost(buildCelebrationPost(snapshot, milestone, effectiveInstagramOverview));
     setCopyStatus(null);
     setCopyError(null);
-  }, [snapshot, shareableMilestones, selectedMilestoneId]);
+  }, [snapshot, effectiveInstagramOverview, shareableMilestones, selectedMilestoneId]);
 
   const groupedStamps = useMemo(() => {
     const groups: Record<StampCategory, MilestoneStamp[]> = {
       subscribers: [],
       views: [],
+      likes: [],
+      video_likes: [],
+      short_likes: [],
       uploads: [],
+      ig_followers: [],
+      ig_reels: [],
+      ig_likes: [],
+      ig_plays: [],
     };
     for (const stamp of rankSummary.stamps) {
       groups[stamp.category].push(stamp);
@@ -168,13 +233,22 @@ export default function ProfilePage() {
   }, [rankSummary.stamps]);
 
   if (loading) {
-    return <StudioLoadingSkeleton />;
+    return <StudioLoadingState />;
   }
 
   const activeTone = TONE_STYLES[rankSummary.currentRank?.tone ?? "muted"];
   const subsText = formatSubscriberDisplay(snapshot?.subscriberText);
   const viewsText = formatLiveCount(rankSummary.views);
+  const likesText = formatLiveCount(rankSummary.likes);
+  const topVideoLikesText = formatLiveCount(rankSummary.topLongVideoLikes);
+  const topShortLikesText = formatLiveCount(rankSummary.topShortLikes);
   const uploadsText = rankSummary.uploads != null ? formatLiveCount(rankSummary.uploads) : "—";
+  const igFollowersText = formatLiveCount(rankSummary.instagramFollowers);
+  const igReelsText = formatLiveCount(rankSummary.instagramReelsCount);
+  const igLikesText = formatLiveCount(rankSummary.instagramLikes);
+  const instagramUrl = effectiveInstagramOverview.username
+    ? `https://www.instagram.com/${encodeURIComponent(effectiveInstagramOverview.username.replace(/^@/, ""))}/`
+    : "https://www.instagram.com/";
   const communityUrl = snapshot?.channelId
     ? `https://www.youtube.com/channel/${encodeURIComponent(snapshot.channelId)}/community`
     : snapshot?.channelUrl || "https://www.youtube.com";
@@ -184,8 +258,8 @@ export default function ProfilePage() {
     setCopyStatus(null);
     setCopyError(null);
     const milestone = shareableMilestones.find((item) => item.id === milestoneId);
-    if (snapshot && milestone) {
-      setCelebrationPost(buildCelebrationPost(snapshot, milestone));
+    if (milestone) {
+      setCelebrationPost(buildCelebrationPost(snapshot, milestone, effectiveInstagramOverview));
     }
   };
 
@@ -206,19 +280,6 @@ export default function ProfilePage() {
       aiConfigured={aiStatus?.configured}
       pageTitle="Creator Profile & Milestone Ranks"
       pageSubtitle={channel?.youtubeUrl || user?.email || undefined}
-      headerActions={
-        channel ? (
-          <button
-            type="button"
-            onClick={handleRefresh}
-            disabled={refreshing}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-studio-border bg-studio-bg px-3 py-1.5 text-xs font-medium text-studio-ink hover:border-studio-accent disabled:opacity-60"
-          >
-            <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? "animate-spin" : ""}`} />
-            Sync Rank
-          </button>
-        ) : undefined
-      }
     >
       <main className="mx-auto w-full max-w-6xl px-4 sm:px-6 py-8 space-y-6">
         {error && (
@@ -263,8 +324,42 @@ export default function ProfilePage() {
                     Views: {viewsText}
                   </span>
                   <span className="rounded-lg border border-studio-border bg-studio-bg px-2.5 py-1 font-mono text-studio-ink tabular-nums">
+                    Likes: {likesText}
+                  </span>
+                  <span className="rounded-lg border border-studio-border bg-studio-bg px-2.5 py-1 font-mono text-studio-ink tabular-nums">
+                    Top Video Likes: {topVideoLikesText}
+                  </span>
+                  <span className="rounded-lg border border-studio-border bg-studio-bg px-2.5 py-1 font-mono text-studio-ink tabular-nums">
+                    Top Short Likes: {topShortLikesText}
+                  </span>
+                  <span className="rounded-lg border border-studio-border bg-studio-bg px-2.5 py-1 font-mono text-studio-ink tabular-nums">
                     Videos: {uploadsText}
                   </span>
+                  {effectiveInstagramOverview.connected ? (
+                    <>
+                      <span className="inline-flex items-center gap-1 rounded-lg border border-fuchsia-500/40 bg-fuchsia-500/10 px-2.5 py-1 font-medium text-fuchsia-300">
+                        <Instagram className="h-3 w-3" />
+                        @{effectiveInstagramOverview.username || "instagram"}
+                      </span>
+                      <span className="rounded-lg border border-studio-border bg-studio-bg px-2.5 py-1 font-mono text-studio-ink tabular-nums">
+                        IG Followers: {igFollowersText}
+                      </span>
+                      <span className="rounded-lg border border-studio-border bg-studio-bg px-2.5 py-1 font-mono text-studio-ink tabular-nums">
+                        IG Reels: {igReelsText}
+                      </span>
+                      <span className="rounded-lg border border-studio-border bg-studio-bg px-2.5 py-1 font-mono text-studio-ink tabular-nums">
+                        IG Likes: {igLikesText}
+                      </span>
+                    </>
+                  ) : (
+                    <Link
+                      href="/youtube-publish#instagram-reels"
+                      className="inline-flex items-center gap-1 rounded-lg border border-fuchsia-500/35 bg-fuchsia-500/10 px-2.5 py-1 text-fuchsia-200 hover:bg-fuchsia-500/20"
+                    >
+                      <Instagram className="h-3 w-3" />
+                      Connect Instagram for IG Stamps
+                    </Link>
+                  )}
                 </div>
               </div>
             </div>
@@ -360,26 +455,15 @@ export default function ProfilePage() {
                 </p>
               </div>
             </div>
-            {channel && (
-              <button
-                type="button"
-                onClick={handleRefresh}
-                disabled={refreshing}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-studio-border bg-studio-bg px-3 py-1.5 text-xs font-medium text-studio-ink hover:border-studio-accent disabled:opacity-60"
-              >
-                <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? "animate-spin" : ""}`} />
-                Refresh milestones
-              </button>
-            )}
           </div>
 
-          {!channel ? (
+          {!channel && !effectiveInstagramOverview.connected ? (
             <div className="rounded-xl border border-dashed border-studio-border bg-studio-bg p-4 text-xs text-studio-muted">
-              Connect a YouTube channel to detect subscriber, view, and like milestones.
+              Connect a YouTube channel or Instagram Reels account to detect follower, view, and like milestones.
             </div>
           ) : shareableMilestones.length === 0 ? (
             <div className="rounded-xl border border-dashed border-studio-border bg-studio-bg p-4 text-xs text-studio-muted">
-              No shareable view, like, or subscriber milestones were found in the current snapshot. Refresh after YouTube metrics update.
+              No shareable view, like, or subscriber milestones were found in the current snapshot. Use the Refresh button in the header after YouTube metrics update.
             </div>
           ) : (
             <div className="grid gap-4 lg:grid-cols-[minmax(0,0.8fr)_minmax(0,1.2fr)]">
@@ -444,6 +528,21 @@ export default function ProfilePage() {
                     Open YouTube Community
                     <ExternalLink className="h-3 w-3" />
                   </a>
+                  {effectiveInstagramOverview.connected && (
+                    <a
+                      href={instagramUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-fuchsia-500/40 bg-fuchsia-500/15 px-3.5 py-2 text-xs font-semibold text-fuchsia-200 hover:bg-fuchsia-500/25"
+                    >
+                      <Instagram className="h-3.5 w-3.5" />
+                      {effectiveInstagramOverview.username &&
+                      effectiveInstagramOverview.username !== "instagram_creator"
+                        ? `Open @${effectiveInstagramOverview.username.replace(/^@/, "")}`
+                        : "Open Instagram Profile"}
+                      <ExternalLink className="h-3 w-3" />
+                    </a>
+                  )}
                 </div>
                 {copyStatus && (
                   <p role="status" className="text-xs text-studio-emerald">{copyStatus}</p>
@@ -459,8 +558,37 @@ export default function ProfilePage() {
           )}
         </section>
 
-        {/* Stamp Vault Categories */}
-        {(["subscribers", "views", "uploads"] as StampCategory[]).map((category) => {
+        {/* Stamp Vault Categories (YouTube / Instagram Platform Switcher) */}
+        <PlatformTabs
+          platform={stampPlatform}
+          onChange={setStampPlatform}
+          youtubeBadge={`${
+            (["subscribers", "views", "likes", "video_likes", "short_likes", "uploads"] as StampCategory[]).reduce(
+              (acc, c) => acc + groupedStamps[c].filter((s) => s.unlocked).length,
+              0
+            )
+          } unlocked`}
+          instagramBadge={
+            effectiveInstagramOverview.connected
+              ? `${
+                  (["ig_followers", "ig_reels", "ig_likes", "ig_plays"] as StampCategory[]).reduce(
+                    (acc, c) => acc + groupedStamps[c].filter((s) => s.unlocked).length,
+                    0
+                  )
+                } unlocked`
+              : null
+          }
+          youtubePanel={renderStampCategories(["subscribers", "views", "likes", "video_likes", "short_likes", "uploads"])}
+          instagramPanel={renderStampCategories(["ig_followers", "ig_reels", "ig_likes", "ig_plays"])}
+        />
+      </main>
+    </StudioShell>
+  );
+
+  function renderStampCategories(categories: StampCategory[]) {
+    return (
+      <div className="space-y-5">
+        {categories.map((category) => {
           const meta = CATEGORY_META[category];
           const Icon = meta.icon;
           const items = groupedStamps[category];
@@ -514,7 +642,6 @@ export default function ProfilePage() {
                         )}
                       </div>
 
-                      {/* Visual Stamp Seal */}
                       <div className="flex items-center justify-center py-1">
                         <div
                           className={`inline-flex flex-col items-center justify-center rounded-xl border-2 border-dashed px-3 py-2 text-center ${
@@ -551,7 +678,7 @@ export default function ProfilePage() {
             </section>
           );
         })}
-      </main>
-    </StudioShell>
-  );
+      </div>
+    );
+  }
 }

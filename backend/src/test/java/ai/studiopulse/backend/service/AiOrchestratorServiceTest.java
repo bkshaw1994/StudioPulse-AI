@@ -95,6 +95,13 @@ class AiOrchestratorServiceTest {
             "Friendly and concise."
         )).contains("Thanks for watching!");
 
+        assertThat(service.generateYoutubeCommentReply(
+            userId,
+            "Loved the pacing!",
+            "Friendly and concise.",
+            "Studio Lighting Tour"
+        )).contains("Thanks for watching!");
+
         AiOrchestratorService skipService = new AiOrchestratorService(
             appProperties, projectService, settingsService, aiCacheService,
             youtubeIngestionService, chapterValidator, generationRunRepository,

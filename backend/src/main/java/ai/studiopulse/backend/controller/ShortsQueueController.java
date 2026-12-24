@@ -1,11 +1,14 @@
 package ai.studiopulse.backend.controller;
 
+import ai.studiopulse.backend.dto.ShortsQueueDtos.BatchEnhanceShortsResponse;
 import ai.studiopulse.backend.dto.ShortsQueueDtos.CreateQueuedShortRequest;
+import ai.studiopulse.backend.dto.ShortsQueueDtos.EnhanceShortRequest;
 import ai.studiopulse.backend.dto.ShortsQueueDtos.QueuedShortResponse;
 import ai.studiopulse.backend.dto.ShortsQueueDtos.PostProgressResponse;
 import ai.studiopulse.backend.dto.ShortsQueueDtos.SyncNewLongUploadsRequest;
 import ai.studiopulse.backend.dto.ShortsQueueDtos.SyncNewLongUploadsResponse;
 import ai.studiopulse.backend.dto.ShortsQueueDtos.UpdateQueuedShortRequest;
+import ai.studiopulse.backend.exception.GlobalExceptionHandler;
 import ai.studiopulse.backend.security.CustomUserDetails;
 import ai.studiopulse.backend.service.HistoryService;
 import ai.studiopulse.backend.service.ShortsQueueService;
@@ -167,6 +170,56 @@ public class ShortsQueueController {
         return ResponseEntity.ok(result);
     }
 
+    @PostMapping(value = "/{shortId}/post-instagram", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    @Operation(summary = "Publish a queued Short directly to Instagram Reels")
+    public ResponseEntity<QueuedShortResponse> postQueuedShortToInstagramMultipart(
+        @PathVariable UUID shortId,
+        @RequestPart(value = "videoFile", required = false) MultipartFile videoFile,
+        @RequestParam(value = "useAutoCut", required = false, defaultValue = "false") boolean useAutoCut,
+        @AuthenticationPrincipal CustomUserDetails principal
+    ) {
+        QueuedShortResponse result =
+            shortsQueueService.postToInstagramReel(shortId, videoFile, useAutoCut, principal.getId());
+        historyService.record(principal.getId(), "SHORTS", "INSTAGRAM_REEL_POSTED");
+        return ResponseEntity.ok(result);
+    }
+
+    @PostMapping("/{shortId}/post-instagram")
+    @Operation(summary = "Publish an auto-cut queued Short directly to Instagram Reels")
+    public ResponseEntity<QueuedShortResponse> postQueuedShortToInstagramAutoCut(
+        @PathVariable UUID shortId,
+        @RequestParam(value = "useAutoCut", required = false, defaultValue = "false") boolean useAutoCut,
+        @AuthenticationPrincipal CustomUserDetails principal
+    ) {
+        QueuedShortResponse result =
+            shortsQueueService.postToInstagramReel(shortId, null, useAutoCut, principal.getId());
+        historyService.record(principal.getId(), "SHORTS", "INSTAGRAM_REEL_POSTED");
+        return ResponseEntity.ok(result);
+    }
+
+    @PostMapping("/{shortId}/ai-enhance")
+    @Operation(summary = "Upgrade a queued Short with AI captions, dynamic motion, color grade, and mastered audio")
+    public ResponseEntity<QueuedShortResponse> enhanceQueuedShort(
+        @PathVariable UUID shortId,
+        @RequestBody(required = false) @Valid EnhanceShortRequest request,
+        @AuthenticationPrincipal CustomUserDetails principal
+    ) {
+        QueuedShortResponse enhanced = shortsQueueService.enhanceShortWithAi(shortId, request, principal.getId());
+        historyService.record(principal.getId(), "SHORTS", "AI_ENHANCED");
+        return ResponseEntity.ok(enhanced);
+    }
+
+    @PostMapping("/ai-enhance-all")
+    @Operation(summary = "Upgrade all queued Shorts with engaging AI edits, synced captions, color pop, and mastered audio")
+    public ResponseEntity<BatchEnhanceShortsResponse> enhanceAllQueuedShorts(
+        @RequestBody(required = false) @Valid EnhanceShortRequest request,
+        @AuthenticationPrincipal CustomUserDetails principal
+    ) {
+        BatchEnhanceShortsResponse res = shortsQueueService.enhanceAllShortsWithAi(request, principal.getId());
+        historyService.record(principal.getId(), "SHORTS", "AI_ENHANCED_ALL");
+        return ResponseEntity.ok(res);
+    }
+
     @DeleteMapping("/{shortId}")
     @Operation(summary = "Delete a queued Short")
     public ResponseEntity<Void> deleteQueuedShort(
@@ -185,9 +238,10 @@ public class ShortsQueueController {
 
     @ExceptionHandler(IllegalStateException.class)
     public ProblemDetail handleCutExecutionFailure(IllegalStateException ex, HttpServletRequest request) {
-        String detail = ex.getMessage() != null && !ex.getMessage().isBlank()
+        String raw = ex.getMessage() != null && !ex.getMessage().isBlank()
             ? ex.getMessage()
             : "Automatic video cutting failed";
+        String detail = GlobalExceptionHandler.sanitizeDetail(raw);
         ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.UNPROCESSABLE_ENTITY, detail);
         problem.setTitle("Video Cut Unsuccessful");
         problem.setType(java.net.URI.create("https://studiopulse.ai/errors/422"));

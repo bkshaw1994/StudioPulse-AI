@@ -356,6 +356,31 @@ test("api client exercises all workspace, AI, thumbnail, YouTube Publish, and SS
     await api.saveYoutubeOauthCredentials({ clientId: "cid", clientSecret: "csec" });
     await api.getYoutubeOauthAuthorizeUrl();
     await api.disconnectYoutubeOauth();
+    await api.getInstagramStatus();
+    await api.getInstagramOverview();
+    await api.saveInstagramCredentials({
+      appId: "1234567890",
+      appSecret: "meta-secret",
+      configId: "2255617182006059",
+    });
+    await api.getInstagramAuthorizeUrl();
+    await api.connectInstagramWithToken({ accessToken: "IGQVJ-token-sample-value", igUserId: "178414" });
+    await api.disconnectInstagram();
+    await api.publishYoutubeShortToInstagram({
+      videoId: "abc123Short",
+      title: "Clutch Finish",
+      youtubeUrl: "https://www.youtube.com/shorts/abc123Short",
+      caption: "Clutch Finish #reels",
+    });
+    await api.publishYoutubeShortToInstagram({
+      videoId: "abc123Short",
+      title: "Clutch Finish",
+      videoFile: new Blob(["mp4"], { type: "video/mp4" }) as File,
+    });
+    await api.postQueuedShortToInstagram("short-1", { useAutoCut: true });
+    await api.postQueuedShortToInstagram("short-1", {
+      videoFile: new Blob(["mp4"], { type: "video/mp4" }) as File,
+    });
     await api.getLiveYoutubeVideo("4OB80xxHKO0");
     await api.updateYoutubeVideo("4OB80xxHKO0", { title: "T", description: "D", tags: ["ps5"] });
     await api.uploadYoutubeThumbnail("4OB80xxHKO0", "data:image/png;base64,AA==");
@@ -366,6 +391,12 @@ test("api client exercises all workspace, AI, thumbnail, YouTube Publish, and SS
     await api.getAsyncJobStatus("job-1");
     await api.recommendThumbnails({ videoId: "4OB80xxHKO0", customFocus: "boss" });
     await api.generateThumbnailImage({ videoId: "4OB80xxHKO0", prompt: "glowing eye" });
+    await api.getYoutubeAutoReplySettings();
+    await api.saveYoutubeAutoReplySettings({ enabled: true, instructions: "Friendly" });
+    await api.listYoutubeAutoReplyComments();
+    await api.scanYoutubeAutoReplyNow();
+    await api.previewYoutubeAutoReply({ commentText: "Nice guide", videoTitle: "Boss Guide" });
+    await api.postYoutubeAutoReplyManual({ commentId: "c1", replyText: "Thanks!" });
 
     assert.ok(calledUrls.length >= 30);
   } finally {

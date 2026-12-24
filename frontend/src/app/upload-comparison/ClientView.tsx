@@ -13,18 +13,28 @@ import {
   Flame,
   GitCompare,
   Image as ImageIcon,
-  Loader2,
-  RefreshCw,
   Timer,
   TrendingDown,
   TrendingUp,
-  Tv,
   Wand2,
 } from "lucide-react";
+import { GraphRangeButtons } from "@/components/GraphRangeButtons";
+import { MetricSummaryGrid } from "@/components/MetricSummaryGrid";
 import { PaginationBar } from "@/components/PaginationBar";
+import { PlatformConnectPrompt } from "@/components/PlatformConnectPrompt";
+import { PlatformTabs } from "@/components/PlatformTabs";
+import { SegmentedTabs } from "@/components/SegmentedTabs";
 import { StudioShell } from "@/components/StudioShell";
-import { StudioLoadingSkeleton } from "@/components/StudioLoadingSkeleton";
+import { StudioLoadingState } from "@/components/LoadingState";
+import {
+  filterVideosByDateRange,
+  getGraphDateRangeLabel,
+  type GraphDateRange,
+} from "@/lib/graphDateRange";
+import { buildInstagramChannelSnapshot, cleanInstagramHandle } from "@/lib/instagramAnalytics";
 import { paginateItems } from "@/lib/pagination";
+import { getPlatformUiMeta, type CreatorPlatform } from "@/lib/platformConfig";
+import { safeHttpUrl } from "@/lib/safeUrl";
 import {
   buildUploadGaps,
   compareTwoVideos,
@@ -44,46 +54,55 @@ export default function UploadComparisonPage() {
     user,
     channel,
     snapshot,
+    instagramOverview,
     aiStatus,
     loading,
     loadingSnapshot: refreshing,
     error: workspaceError,
-    forceRefreshSnapshot,
   } = useStudioWorkspace();
-  const [localError, setLocalError] = useState<string | null>(null);
-  const error = localError ?? workspaceError;
+  const error = workspaceError;
 
+  const [platform, setPlatform] = useState<CreatorPlatform>("youtube");
   const [gapPage, setGapPage] = useState(1);
   const [topPreset, setTopPreset] = useState<TopComparisonPreset>("top_pair");
   const [customLeftId, setCustomLeftId] = useState<string>("");
   const [customRightId, setCustomRightId] = useState<string>("");
 
-  const refreshLiveCatalog = async () => {
-    setLocalError(null);
-    try {
-      await forceRefreshSnapshot();
-    } catch (err) {
-      setLocalError(err instanceof Error ? err.message : "Failed to load channel videos");
-    }
-  };
+  const igSnapshot = useMemo(
+    () =>
+      instagramOverview?.connected
+        ? buildInstagramChannelSnapshot(instagramOverview)
+        : null,
+    [instagramOverview]
+  );
+  const igHandle = cleanInstagramHandle(instagramOverview?.username);
+  const isIg = platform === "instagram";
+  const meta = getPlatformUiMeta(platform);
 
-  const videos = useMemo(() => snapshot?.videos ?? [], [snapshot]);
+  const activeSnapshot = isIg ? igSnapshot : snapshot;
+  const videos = useMemo(() => activeSnapshot?.videos ?? [], [activeSnapshot]);
+  const [graphRange, setGraphRange] = useState<GraphDateRange>("all");
+  const graphVideos = useMemo(
+    () => filterVideosByDateRange(videos, graphRange),
+    [videos, graphRange]
+  );
   const chronological = useMemo(() => sortVideosChronological(videos), [videos]);
   const rankedByViews = useMemo(() => sortVideosByViews(videos), [videos]);
+  const graphRankedByViews = useMemo(() => sortVideosByViews(graphVideos), [graphVideos]);
 
   useEffect(() => {
-    if (rankedByViews.length > 0 && !customLeftId) {
-      setCustomLeftId(rankedByViews[0].videoId);
-    }
-    if (rankedByViews.length > 1 && !customRightId) {
-      setCustomRightId(rankedByViews[1].videoId);
-    }
-  }, [rankedByViews, customLeftId, customRightId]);
+    setGapPage(1);
+    setCustomLeftId(rankedByViews[0]?.videoId ?? "");
+    setCustomRightId(rankedByViews[1]?.videoId ?? "");
+  }, [platform, rankedByViews]);
 
   const uploadGaps = useMemo(
-    () => buildUploadGaps(videos, snapshot?.averageDaysBetweenUploads ?? 0),
-    [videos, snapshot?.averageDaysBetweenUploads]
+    () => buildUploadGaps(graphVideos, activeSnapshot?.averageDaysBetweenUploads ?? 0),
+    [graphVideos, activeSnapshot?.averageDaysBetweenUploads]
   );
+  useEffect(() => {
+    setGapPage(1);
+  }, [graphRange]);
   const pagedGaps = paginateItems(uploadGaps, gapPage, 6);
   const maxGapHours = useMemo(
     () => Math.max(1, ...uploadGaps.map((g) => g.gapHours)),
@@ -133,36 +152,31 @@ export default function UploadComparisonPage() {
   const lastTwoViewsMetric = lastTwoComparison?.metrics.find((m) => m.label === "Total Views") ?? null;
 
   if (loading) {
-    return <StudioLoadingSkeleton />;
+    return <StudioLoadingState />;
   }
 
   return (
     <StudioShell
       user={user}
       aiConfigured={aiStatus?.configured}
-      pageTitle="Upload Cycle & Top Content Comparison"
-      pageSubtitle={channel ? `${snapshot?.channelTitle || channel.title}` : "Connect a channel"}
+      pageTitle="Upload Cycle & Top Comparison"
+      pageSubtitle={
+        isIg
+          ? igHandle
+            ? `Instagram @${igHandle}`
+            : "Instagram Post Comparison"
+          : channel
+          ? `${snapshot?.channelTitle || channel.title}`
+          : "Compare Top Content & Cadence"
+      }
       headerActions={
-        <>
-          <Link
-            href="/video-analytics"
-            className="inline-flex items-center gap-1.5 rounded-xl border border-studio-border bg-studio-bg px-3 py-1.5 text-xs font-medium text-studio-ink hover:border-studio-accent"
-          >
-            <Film className="h-3.5 w-3.5 text-studio-accent" />
-            Content Analytics
-          </Link>
-          {channel && (
-            <button
-              type="button"
-              disabled={refreshing}
-              onClick={() => refreshLiveCatalog()}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-studio-border bg-studio-elevated px-3 py-1.5 text-xs font-semibold text-studio-ink hover:border-studio-accent disabled:opacity-50"
-            >
-              {refreshing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
-              Refresh Data
-            </button>
-          )}
-        </>
+        <Link
+          href={isIg ? "/video-analytics#instagram" : "/video-analytics"}
+          className="inline-flex items-center gap-1.5 rounded-xl border border-studio-border bg-studio-bg px-3 py-1.5 text-xs font-medium text-studio-ink hover:border-studio-accent"
+        >
+          <Film className="h-3.5 w-3.5 text-studio-accent" />
+          Content Analytics
+        </Link>
       }
     >
       <main className="mx-auto w-full max-w-[1600px] px-4 sm:px-6 py-6 space-y-6">
@@ -172,77 +186,101 @@ export default function UploadComparisonPage() {
           </div>
         )}
 
-        {!channel ? (
-          <div className="rounded-2xl border border-dashed border-studio-border bg-studio-surface p-10 text-center space-y-3">
-            <Tv className="h-9 w-9 text-studio-accent mx-auto" />
-            <h2 className="text-lg font-semibold text-studio-ink">No YouTube Channel Connected</h2>
-            <p className="text-sm text-studio-muted">
-              Connect your YouTube channel on Channel Studio to compare upload cycle gaps and top content performance.
-            </p>
-            <Link
-              href="/dashboard"
-              className="inline-flex items-center gap-2 rounded-xl bg-studio-accent px-4 py-2 text-xs font-semibold text-studio-accent-ink"
-            >
-              Connect Channel <ArrowRight className="h-3.5 w-3.5" />
-            </Link>
-          </div>
-        ) : videos.length < 2 ? (
-          <div className="rounded-2xl border border-dashed border-studio-border bg-studio-surface p-10 text-center space-y-2">
-            <Timer className="h-8 w-8 text-studio-accent mx-auto" />
-            <h2 className="text-base font-semibold text-studio-ink">Need at Least 2 Uploads to Compare</h2>
-            <p className="text-xs text-studio-muted">
-              {refreshing
-                ? "Fetching your latest YouTube videos and upload timestamps..."
-                : "Refresh your catalog after publishing at least two videos to inspect upload cycle gaps and top content comparisons."}
-            </p>
-          </div>
-        ) : (
-          <>
-            {/* KPI Summary Row */}
-            <section className="grid grid-cols-1 min-[420px]:grid-cols-2 lg:grid-cols-4 gap-3">
-              <SummaryKpi
-                label="Last Two Upload Gap"
-                value={latestGap ? latestGap.formattedGap : "—"}
-                sub={
-                  latestGap
-                    ? latestGap.cadenceStatus === "faster"
-                      ? `Faster than ${snapshot?.averageDaysBetweenUploads ?? 0}d channel avg`
-                      : latestGap.cadenceStatus === "slower"
-                        ? `Slower than ${snapshot?.averageDaysBetweenUploads ?? 0}d channel avg`
-                        : `On pace with ${snapshot?.averageDaysBetweenUploads ?? 0}d avg`
-                    : "Need timestamps"
-                }
-                icon={<Timer className="h-4 w-4 text-studio-accent" />}
+        <PlatformTabs
+          platform={platform}
+          onChange={setPlatform}
+          youtubeBadge={channel ? `${snapshot?.videoCount ?? 0} videos` : null}
+          instagramBadge={
+            instagramOverview?.connected ? (igHandle ? `@${igHandle}` : "Connected") : null
+          }
+          youtubePanel={
+            !channel ? (
+              <PlatformConnectPrompt
+                platform="youtube"
+                featureName="upload spacing gaps and head-to-head top video comparisons"
               />
-              <SummaryKpi
-                label="Avg Channel Cadence"
-                value={`${snapshot?.averageDaysBetweenUploads ?? 0} days`}
-                sub={`Across ${videos.length} fetched uploads`}
-                icon={<CalendarClock className="h-4 w-4 text-studio-pulse" />}
+            ) : (
+              renderComparisonWorkspace(false)
+            )
+          }
+          instagramPanel={
+            !instagramOverview?.connected || !igSnapshot ? (
+              <PlatformConnectPrompt
+                platform="instagram"
+                featureName="posting cadence gaps and head-to-head top Reel comparisons"
               />
-              <SummaryKpi
-                label="Latest vs Previous Views"
-                value={
-                  lastTwoViewsMetric?.deltaPct !== null && lastTwoViewsMetric?.deltaPct !== undefined
-                    ? `${lastTwoViewsMetric.deltaPct >= 0 ? "+" : ""}${lastTwoViewsMetric.deltaPct}%`
-                    : "—"
-                }
-                sub={`${chronological[0].views.toLocaleString()} vs ${chronological[1].views.toLocaleString()} views`}
-                icon={
-                  (lastTwoViewsMetric?.deltaPct ?? 0) >= 0 ? (
-                    <TrendingUp className="h-4 w-4 text-studio-emerald" />
-                  ) : (
-                    <TrendingDown className="h-4 w-4 text-studio-rose" />
-                  )
-                }
-              />
-              <SummaryKpi
-                label="Top Content Peak"
-                value={rankedByViews[0] ? `${rankedByViews[0].views.toLocaleString()} views` : "—"}
-                sub={rankedByViews[0]?.title || "No top video"}
-                icon={<Crown className="h-4 w-4 text-studio-amber" />}
-              />
-            </section>
+            ) : (
+              renderComparisonWorkspace(true)
+            )
+          }
+        />
+      </main>
+    </StudioShell>
+  );
+
+  function renderComparisonWorkspace(instagramMode: boolean) {
+    if (videos.length < 2) {
+      return (
+        <div className="rounded-2xl border border-dashed border-studio-border bg-studio-surface p-10 text-center space-y-2">
+          <Timer className="h-8 w-8 text-studio-accent mx-auto" />
+          <h2 className="text-base font-semibold text-studio-ink">Need at Least 2 Posts to Compare</h2>
+          <p className="text-xs text-studio-muted">
+            {refreshing
+              ? "Fetching your latest uploads and timestamps..."
+              : "Publish at least two posts and click Refresh in the header to unlock side-by-side comparisons."}
+          </p>
+        </div>
+      );
+    }
+
+    return (
+      <>
+        <MetricSummaryGrid
+          columns={4}
+          items={[
+            {
+              label: "Last Two Post Gap",
+              value: latestGap ? latestGap.formattedGap : "—",
+              sub: latestGap
+                ? latestGap.cadenceStatus === "faster"
+                  ? `Faster than ${activeSnapshot?.averageDaysBetweenUploads ?? 0}d avg`
+                  : latestGap.cadenceStatus === "slower"
+                  ? `Slower than ${activeSnapshot?.averageDaysBetweenUploads ?? 0}d avg`
+                  : `On pace with ${activeSnapshot?.averageDaysBetweenUploads ?? 0}d avg`
+                : "Need timestamps",
+              icon: <Timer className="h-4 w-4 text-studio-accent" />,
+            },
+            {
+              label: "Avg Posting Cadence",
+              value: `${activeSnapshot?.averageDaysBetweenUploads ?? 0} days`,
+              sub: `Across ${videos.length} fetched posts`,
+              icon: <CalendarClock className="h-4 w-4 text-studio-pulse" />,
+            },
+            {
+              label: `Latest vs Previous ${meta.metricTitle}`,
+              value:
+                lastTwoViewsMetric?.deltaPct !== null &&
+                lastTwoViewsMetric?.deltaPct !== undefined
+                  ? `${lastTwoViewsMetric.deltaPct >= 0 ? "+" : ""}${lastTwoViewsMetric.deltaPct}%`
+                  : "—",
+              sub: `${chronological[0].views.toLocaleString()} vs ${chronological[1].views.toLocaleString()} ${meta.metricWord}`,
+              icon:
+                (lastTwoViewsMetric?.deltaPct ?? 0) >= 0 ? (
+                  <TrendingUp className="h-4 w-4 text-studio-emerald" />
+                ) : (
+                  <TrendingDown className="h-4 w-4 text-studio-rose" />
+                ),
+            },
+            {
+              label: "Top Content Peak",
+              value: rankedByViews[0]
+                ? `${rankedByViews[0].views.toLocaleString()} ${meta.metricWord}`
+                : "—",
+              sub: rankedByViews[0]?.title || "No top post",
+              icon: <Crown className="h-4 w-4 text-studio-amber" />,
+            },
+          ]}
+        />
 
             {/* Section 1: Last Two Uploads Analytics Comparison & Gap Callout */}
             {lastTwoComparison && (
@@ -280,6 +318,7 @@ export default function UploadComparisonPage() {
                   comparison={lastTwoComparison}
                   leftBadge="LATEST (#1)"
                   rightBadge="PREVIOUS (#2)"
+                  instagramMode={instagramMode}
                 />
               </section>
             )}
@@ -290,15 +329,18 @@ export default function UploadComparisonPage() {
                 <div>
                   <h2 className="inline-flex items-center gap-2 text-base font-bold text-studio-ink">
                     <CalendarClock className="h-4 w-4 text-studio-pulse" />
-                    Upload Cycle Gaps History ({uploadGaps.length} Intervals)
+                    Upload Cycle Gaps History ({uploadGaps.length} Intervals &bull; {getGraphDateRangeLabel(graphRange)})
                   </h2>
                   <p className="text-xs text-studio-muted mt-0.5">
                     Time gap between consecutive uploads compared against your {snapshot?.averageDaysBetweenUploads ?? 0}-day channel average.
                   </p>
                 </div>
-                <span className="rounded-lg border border-studio-border bg-studio-bg px-2.5 py-1 font-mono text-[11px] text-studio-muted">
-                  Channel Avg: <strong className="text-studio-ink">{snapshot?.averageDaysBetweenUploads ?? 0}d</strong>
-                </span>
+                <div className="flex flex-wrap items-center gap-2">
+                  <GraphRangeButtons value={graphRange} onChange={setGraphRange} />
+                  <span className="rounded-lg border border-studio-border bg-studio-bg px-2.5 py-1 font-mono text-[11px] text-studio-muted">
+                    Channel Avg: <strong className="text-studio-ink">{snapshot?.averageDaysBetweenUploads ?? 0}d</strong>
+                  </span>
+                </div>
               </div>
 
               <div className="space-y-2.5">
@@ -394,29 +436,21 @@ export default function UploadComparisonPage() {
                   </p>
                 </div>
 
-                <div className="inline-flex flex-wrap rounded-xl border border-studio-border bg-studio-bg p-1 gap-1">
-                  {(
-                    [
-                      { id: "top_pair", label: "Top #1 vs #2" },
-                      { id: "format_leaders", label: "Top Long vs Top Short" },
-                      { id: "top_vs_latest", label: "Top #1 vs Latest" },
-                      { id: "custom", label: "Custom Pick" },
-                    ] as Array<{ id: TopComparisonPreset; label: string }>
-                  ).map((tab) => (
-                    <button
-                      key={tab.id}
-                      type="button"
-                      onClick={() => setTopPreset(tab.id)}
-                      className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
-                        topPreset === tab.id
-                          ? "bg-studio-accent text-studio-accent-ink"
-                          : "text-studio-muted hover:text-studio-ink"
-                      }`}
-                    >
-                      {tab.label}
-                    </button>
-                  ))}
-                </div>
+                <SegmentedTabs
+                  label="Comparison preset"
+                  value={topPreset}
+                  onChange={setTopPreset}
+                  items={[
+                    { id: "top_pair", label: "Top #1 vs #2", tone: instagramMode ? "fuchsia" : "accent" },
+                    {
+                      id: "format_leaders",
+                      label: `Top ${meta.longSingular} vs ${meta.shortSingular}`,
+                      tone: instagramMode ? "fuchsia" : "accent",
+                    },
+                    { id: "top_vs_latest", label: "Top #1 vs Latest", tone: instagramMode ? "fuchsia" : "accent" },
+                    { id: "custom", label: "Custom Pick", tone: "amber" },
+                  ]}
+                />
               </div>
 
               {topPreset === "custom" && (
@@ -461,24 +495,33 @@ export default function UploadComparisonPage() {
                   comparison={topComparison}
                   leftBadge={topSelection.leftLabel}
                   rightBadge={topSelection.rightLabel}
+                  instagramMode={instagramMode}
                 />
               )}
 
               {/* Top 5 Content Leaderboard */}
               <div className="rounded-xl border border-studio-border bg-studio-bg p-4 space-y-3">
-                <div className="flex items-center justify-between">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <h3 className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-studio-muted">
                     <Flame className="h-3.5 w-3.5 text-studio-amber" />
-                    Top 5 Content Comparison Leaderboard
+                    Top 5 Content Comparison Leaderboard ({getGraphDateRangeLabel(graphRange)})
                   </h3>
-                  <span className="font-mono text-[11px] text-studio-muted">
-                    Scaled vs #1 ({rankedByViews[0]?.views.toLocaleString() ?? 0} views)
-                  </span>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <GraphRangeButtons value={graphRange} onChange={setGraphRange} />
+                    <span className="font-mono text-[11px] text-studio-muted">
+                      Scaled vs #1 ({graphRankedByViews[0]?.views.toLocaleString() ?? 0} views)
+                    </span>
+                  </div>
                 </div>
 
+                {graphRankedByViews.length === 0 ? (
+                  <div className="rounded-lg border border-dashed border-studio-border bg-studio-surface/60 p-6 text-center text-xs text-studio-muted">
+                    No uploads published in {getGraphDateRangeLabel(graphRange)}. Switch to 28 Days or All.
+                  </div>
+                ) : (
                 <div className="space-y-2.5">
-                  {rankedByViews.slice(0, 5).map((v, idx) => {
-                    const topViews = Math.max(1, rankedByViews[0]?.views ?? 1);
+                  {graphRankedByViews.slice(0, 5).map((v, idx) => {
+                    const topViews = Math.max(1, graphRankedByViews[0]?.views ?? 1);
                     const pctOfTop = Math.max(4, Math.round((v.views / topViews) * 100));
                     const engRate = v.views > 0 ? ((v.ratingCount / v.views) * 100).toFixed(2) : "0.00";
                     return (
@@ -496,14 +539,25 @@ export default function UploadComparisonPage() {
                                   : "bg-studio-accent/15 text-studio-accent"
                               }`}
                             >
-                              {v.shortVideo ? "SHORT" : "LONG"}
+                              {v.shortVideo ? meta.shortBadge : meta.longBadge}
                             </span>
-                            <Link
-                              href={`/videos/${v.videoId}`}
-                              className="font-semibold text-studio-ink hover:text-studio-accent truncate"
-                            >
-                              {v.title}
-                            </Link>
+                            {instagramMode ? (
+                              <a
+                                href={safeHttpUrl(v.url) ?? "#"}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="font-semibold text-studio-ink hover:text-fuchsia-300 truncate"
+                              >
+                                {v.title}
+                              </a>
+                            ) : (
+                              <Link
+                                href={`/videos/${v.videoId}`}
+                                className="font-semibold text-studio-ink hover:text-studio-accent truncate"
+                              >
+                                {v.title}
+                              </Link>
+                            )}
                           </div>
                           <div className="h-1.5 w-full rounded-full bg-studio-border/60 overflow-hidden">
                             <div
@@ -514,43 +568,70 @@ export default function UploadComparisonPage() {
                         </div>
 
                         <div className="flex items-center gap-3 shrink-0 font-mono text-xs text-studio-muted">
-                          <span className="text-studio-ink font-semibold">{v.views.toLocaleString()} views</span>
+                          <span className="text-studio-ink font-semibold">
+                            {v.views.toLocaleString()} {meta.metricWord}
+                          </span>
                           <span>{engRate}% eng</span>
-                          <Link
-                            href={`/videos/${v.videoId}`}
-                            className="inline-flex items-center gap-1 rounded-lg border border-studio-border bg-studio-bg px-2.5 py-1 text-[11px] font-semibold text-studio-ink hover:border-studio-accent"
-                          >
-                            <Wand2 className="h-3 w-3 text-studio-accent" />
-                            Inspect
-                          </Link>
+                          {instagramMode ? (
+                            safeHttpUrl(v.url) && (
+                              <a
+                                href={safeHttpUrl(v.url)}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 rounded-lg border border-studio-border bg-studio-bg px-2.5 py-1 text-[11px] font-semibold text-studio-ink hover:border-fuchsia-400"
+                              >
+                                <ExternalLink className="h-3 w-3 text-fuchsia-400" />
+                                Open
+                              </a>
+                            )
+                          ) : (
+                            <Link
+                              href={`/videos/${v.videoId}`}
+                              className="inline-flex items-center gap-1 rounded-lg border border-studio-border bg-studio-bg px-2.5 py-1 text-[11px] font-semibold text-studio-ink hover:border-studio-accent"
+                            >
+                              <Wand2 className="h-3 w-3 text-studio-accent" />
+                              Inspect
+                            </Link>
+                          )}
                         </div>
                       </div>
                     );
                   })}
                 </div>
+                )}
               </div>
             </section>
           </>
-        )}
-      </main>
-    </StudioShell>
-  );
+    );
+  }
 }
 
 function ComparisonGrid({
   comparison,
   leftBadge,
   rightBadge,
+  instagramMode = false,
 }: {
   comparison: HeadToHeadComparison;
   leftBadge: string;
   rightBadge: string;
+  instagramMode?: boolean;
 }) {
   return (
     <div className="space-y-4">
       <div className="grid gap-4 lg:grid-cols-2">
-        <VideoSummaryCard summary={comparison.left} badge={leftBadge} accent="accent" />
-        <VideoSummaryCard summary={comparison.right} badge={rightBadge} accent="pulse" />
+        <VideoSummaryCard
+          summary={comparison.left}
+          badge={leftBadge}
+          accent="accent"
+          instagramMode={instagramMode}
+        />
+        <VideoSummaryCard
+          summary={comparison.right}
+          badge={rightBadge}
+          accent="pulse"
+          instagramMode={instagramMode}
+        />
       </div>
 
       {/* Head-to-Head Metric Bars */}
@@ -629,24 +710,43 @@ function VideoSummaryCard({
   summary,
   badge,
   accent,
+  instagramMode = false,
 }: {
   summary: HeadToHeadComparison["left"];
   badge: string;
   accent: "accent" | "pulse";
+  instagramMode?: boolean;
 }) {
   const v: ChannelVideoDto = summary.video;
+  const safeUrl = safeHttpUrl(v.url);
   return (
     <div className="rounded-xl border border-studio-border bg-studio-bg p-4 flex flex-col justify-between gap-3">
       <div className="flex items-start gap-3">
         {v.thumbnailUrl && (
-          <Link href={`/videos/${v.videoId}`} className="shrink-0">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img
-              src={v.thumbnailUrl}
-              alt={v.title}
-              className="h-20 w-32 rounded-lg border border-studio-border object-cover"
-            />
-          </Link>
+          instagramMode ? (
+            <a
+              href={safeUrl ?? "#"}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="shrink-0"
+            >
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={v.thumbnailUrl}
+                alt={v.title}
+                className="h-20 w-32 rounded-lg border border-studio-border object-cover"
+              />
+            </a>
+          ) : (
+            <Link href={`/videos/${v.videoId}`} className="shrink-0">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={v.thumbnailUrl}
+                alt={v.title}
+                className="h-20 w-32 rounded-lg border border-studio-border object-cover"
+              />
+            </Link>
+          )
         )}
         <div className="min-w-0 space-y-1.5">
           <div className="flex flex-wrap items-center gap-1.5">
@@ -664,82 +764,84 @@ function VideoSummaryCard({
                 v.shortVideo ? "bg-studio-rose/15 text-studio-rose" : "bg-studio-elevated text-studio-ink"
               }`}
             >
-              {v.shortVideo ? "SHORT" : "LONG VIDEO"}
+              {v.shortVideo ? (instagramMode ? "REEL" : "SHORT") : instagramMode ? "FEED" : "LONG VIDEO"}
             </span>
             <span className="font-mono text-[11px] text-studio-muted">
               {v.publishedAt ? v.publishedAt.slice(0, 10) : "—"}
             </span>
           </div>
 
-          <Link
-            href={`/videos/${v.videoId}`}
-            className="block text-sm font-semibold text-studio-ink hover:text-studio-accent line-clamp-2"
-          >
-            {v.title}
-          </Link>
+          {instagramMode ? (
+            <a
+              href={safeUrl ?? "#"}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="block text-sm font-semibold text-studio-ink hover:text-fuchsia-300 line-clamp-2"
+            >
+              {v.title}
+            </a>
+          ) : (
+            <Link
+              href={`/videos/${v.videoId}`}
+              className="block text-sm font-semibold text-studio-ink hover:text-studio-accent line-clamp-2"
+            >
+              {v.title}
+            </Link>
+          )}
 
           <div className="flex flex-wrap items-center gap-3 font-mono text-[11px] text-studio-muted">
             <span className="inline-flex items-center gap-1 text-studio-ink">
               <Eye className="h-3.5 w-3.5 text-studio-pulse" />
               {summary.views.toLocaleString()}
             </span>
-            <span>{summary.viewsPerDay.toLocaleString()} views/d</span>
+            <span>{summary.viewsPerDay.toLocaleString()}/d</span>
             <span>{summary.engagementRatePct.toFixed(2)}% eng</span>
             <span className={summary.isTitleCrisp ? "text-studio-emerald" : "text-studio-amber"}>
-              {summary.titleLength}ch title
+              {summary.titleLength}ch hook
             </span>
           </div>
         </div>
       </div>
 
       <div className="flex flex-wrap items-center justify-end gap-2 border-t border-studio-border/70 pt-2.5">
-        <a
-          href={v.url}
-          target="_blank"
-          rel="noreferrer"
-          className="inline-flex items-center gap-1 rounded-lg border border-studio-border bg-studio-surface px-2.5 py-1 text-[11px] text-studio-muted hover:text-studio-ink"
-        >
-          <ExternalLink className="h-3 w-3" />
-          Watch
-        </a>
-        <Link
-          href={`/thumbnail-studio?videoId=${v.videoId}`}
-          className="inline-flex items-center gap-1 rounded-lg border border-studio-pulse/40 bg-studio-pulse/10 px-2.5 py-1 text-[11px] font-medium text-studio-pulse hover:bg-studio-pulse/20"
-        >
-          <ImageIcon className="h-3 w-3" />
-          Thumbnails
-        </Link>
-        <Link
-          href={`/videos/${v.videoId}`}
-          className="inline-flex items-center gap-1 rounded-lg bg-studio-accent px-2.5 py-1 text-[11px] font-semibold text-studio-accent-ink hover:opacity-90"
-        >
-          <Wand2 className="h-3 w-3" />
-          Optimize
-        </Link>
+        {safeUrl && (
+          <a
+            href={safeUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-1 rounded-lg border border-studio-border bg-studio-surface px-2.5 py-1 text-[11px] text-studio-muted hover:text-studio-ink"
+          >
+            <ExternalLink className="h-3 w-3" />
+            Open
+          </a>
+        )}
+        {instagramMode ? (
+          <Link
+            href="/dashboard?mode=TEXT"
+            className="inline-flex items-center gap-1 rounded-lg bg-fuchsia-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-fuchsia-500"
+          >
+            <Wand2 className="h-3 w-3" />
+            Rewrite Hook
+          </Link>
+        ) : (
+          <>
+            <Link
+              href={`/thumbnail-studio?videoId=${v.videoId}`}
+              className="inline-flex items-center gap-1 rounded-lg border border-studio-pulse/40 bg-studio-pulse/10 px-2.5 py-1 text-[11px] font-medium text-studio-pulse hover:bg-studio-pulse/20"
+            >
+              <ImageIcon className="h-3 w-3" />
+              Thumbnails
+            </Link>
+            <Link
+              href={`/videos/${v.videoId}`}
+              className="inline-flex items-center gap-1 rounded-lg bg-studio-accent px-2.5 py-1 text-[11px] font-semibold text-studio-accent-ink hover:opacity-90"
+            >
+              <Wand2 className="h-3 w-3" />
+              Optimize
+            </Link>
+          </>
+        )}
       </div>
-    </div>
-  );
-}
-
-function SummaryKpi({
-  label,
-  value,
-  sub,
-  icon,
-}: {
-  label: string;
-  value: string;
-  sub: string;
-  icon: React.ReactNode;
-}) {
-  return (
-    <div className="rounded-2xl border border-studio-border bg-studio-surface p-3.5">
-      <div className="flex items-center justify-between text-[11px] text-studio-muted">
-        <span>{label}</span>
-        {icon}
-      </div>
-      <p className="mt-1.5 font-mono text-lg sm:text-xl font-bold text-studio-ink truncate">{value}</p>
-      <p className="mt-0.5 text-[10px] text-studio-muted truncate">{sub}</p>
     </div>
   );
 }
