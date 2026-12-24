@@ -76,36 +76,15 @@ public class SettingsService {
             return new ResolvedApiKey(decrypted, true);
         }
 
-        String serverKey = resolveServerFallbackKey();
-        if (!hasText(serverKey)) {
-            throw new AiServiceException(
-                HttpStatus.SERVICE_UNAVAILABLE,
-                "Gemini API Key Not Configured",
-                "No personal BYOK key is saved and no server GEMINI_API_KEY fallback is configured. Add your key in Settings."
-            );
-        }
-
-        LocalDate today = LocalDate.now(ZoneOffset.UTC);
-        if (user.getQuotaResetDate() == null || user.getQuotaResetDate().isBefore(today)) {
-            user.setDailyFreeRunsUsed(0);
-            user.setQuotaResetDate(today);
-        }
-
-        int used = user.getDailyFreeRunsUsed() != null ? user.getDailyFreeRunsUsed() : 0;
-
-        if (consumeFreeQuota) {
-            user.setDailyFreeRunsUsed(used + 1);
-            User savedQuota = userRepository.save(user);
-            if (supabaseSyncService != null) {
-                supabaseSyncService.syncUser(savedQuota);
-            }
-        }
-
-        return new ResolvedApiKey(serverKey, false);
+        throw new AiServiceException(
+            HttpStatus.BAD_REQUEST,
+            "Personal Gemini API Key Required",
+            "Please add your own unique Gemini API key in Settings to use AI features."
+        );
     }
 
     public boolean isServerFallbackAvailable() {
-        return hasText(resolveServerFallbackKey());
+        return false;
     }
 
     private ApiKeyStatusResponse buildStatus(User user) {
