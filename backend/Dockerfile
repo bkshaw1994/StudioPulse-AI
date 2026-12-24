@@ -2,12 +2,12 @@ FROM eclipse-temurin:25-jdk-jammy AS builder
 WORKDIR /workspace
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends curl \
+    && apt-get install -y --no-install-recommends curl unzip \
     && rm -rf /var/lib/apt/lists/*
 
 COPY .mvn .mvn
 COPY mvnw pom.xml lombok.config ./
-RUN ./mvnw dependency:resolve dependency:resolve-plugins -B
+RUN chmod +x mvnw && ./mvnw dependency:resolve dependency:resolve-plugins -B
 
 COPY src src
 RUN ./mvnw package -DskipTests -B
