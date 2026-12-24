@@ -278,6 +278,73 @@ export function sortDayWiseEntries(days: DayWiseEntry[], sortBy: DaySortKey): Da
   });
 }
 
+function groupDayWiseEntriesByPeriod(
+  days: DayWiseEntry[],
+  period: "month" | "year"
+): DayWiseEntry[] {
+  const grouped = new Map<string, DayWiseEntry>();
+
+  for (const day of days) {
+    const periodKey = period === "month" ? day.dateKey.slice(0, 7) : day.dateKey.slice(0, 4);
+    let bucket = grouped.get(periodKey);
+    if (!bucket) {
+      const [year, monthNumber = 1] = periodKey.split("-").map(Number);
+      const label = new Intl.DateTimeFormat("en-US", {
+        ...(period === "month" ? { month: "short" as const } : {}),
+        year: "numeric",
+        timeZone: "UTC",
+      }).format(new Date(Date.UTC(year, monthNumber - 1, 1)));
+      bucket = {
+        dateKey: periodKey,
+        displayDate: label,
+        shortDateLabel: label,
+        weekday: period === "month" ? "Month" : "Year",
+        totalUploads: 0,
+        longCount: 0,
+        shortCount: 0,
+        totalViews: 0,
+        longViews: 0,
+        shortViews: 0,
+        totalRatings: 0,
+        engagementPct: 0,
+        totalWatchTimeMinutes: 0,
+        totalComments: 0,
+        totalSubscribersGained: 0,
+        videos: [],
+      };
+      grouped.set(periodKey, bucket);
+    }
+
+    bucket.totalUploads += day.totalUploads;
+    bucket.longCount += day.longCount;
+    bucket.shortCount += day.shortCount;
+    bucket.totalViews += day.totalViews;
+    bucket.longViews += day.longViews;
+    bucket.shortViews += day.shortViews;
+    bucket.totalRatings += day.totalRatings;
+    bucket.totalWatchTimeMinutes += day.totalWatchTimeMinutes;
+    bucket.totalComments += day.totalComments;
+    bucket.totalSubscribersGained += day.totalSubscribersGained;
+    bucket.videos.push(...day.videos);
+  }
+
+  return [...grouped.values()].map((bucket) => ({
+    ...bucket,
+    engagementPct:
+      bucket.totalViews > 0
+        ? Math.round((bucket.totalRatings / bucket.totalViews) * 10000) / 100
+        : 0,
+  }));
+}
+
+export function groupDayWiseEntriesByMonth(days: DayWiseEntry[]): DayWiseEntry[] {
+  return groupDayWiseEntriesByPeriod(days, "month");
+}
+
+export function groupDayWiseEntriesByYear(days: DayWiseEntry[]): DayWiseEntry[] {
+  return groupDayWiseEntriesByPeriod(days, "year");
+}
+
 function escapeCsvCell(value: string): string {
   if (/[",\n\r]/.test(value)) {
     return `"${value.replace(/"/g, '""')}"`;
