@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { CopyButton } from "@/components/CopyButton";
 import { api } from "@/lib/api";
+import { extractYoutubeVideoId } from "@/lib/platformConfig";
 import {
   ChannelVideoDto,
   GeneratedThumbnailImageResponse,
@@ -61,7 +62,7 @@ export function ThumbnailStudioPanel({
   const appliedInitialVideoIdRef = useRef<string | null>(null);
   const recommendationRequestIdRef = useRef(0);
 
-  const activeVideoId = useMemo(() => extractVideoId(videoInput), [videoInput]);
+  const activeVideoId = useMemo(() => extractYoutubeVideoId(videoInput), [videoInput]);
   const selectedVideoMeta = useMemo(
     () =>
       initialVideo && initialVideo.videoId === activeVideoId
@@ -81,7 +82,7 @@ export function ThumbnailStudioPanel({
 
   const handleVideoChange = useCallback(
     (nextVideoInput: string) => {
-      if (extractVideoId(nextVideoInput) !== activeVideoId) {
+      if (extractYoutubeVideoId(nextVideoInput) !== activeVideoId) {
         resetVideoResults();
       }
       setVideoInput(nextVideoInput);
@@ -705,16 +706,4 @@ function ScoreTile({ label, score }: { label: string; score: number }) {
       <p className="mt-0.5 font-mono text-sm font-bold text-studio-ink">{score}/100</p>
     </div>
   );
-}
-
-function extractVideoId(raw: string): string {
-  const trimmed = raw.trim();
-  if (!trimmed) return "";
-  if (/^[A-Za-z0-9_-]{6,15}$/.test(trimmed)) {
-    return trimmed;
-  }
-  const match = trimmed.match(
-    /(?:youtube\.com\/(?:watch\?v=|shorts\/|embed\/|live\/)|youtu\.be\/)([A-Za-z0-9_-]{6,15})/
-  );
-  return match?.[1] ?? "";
 }

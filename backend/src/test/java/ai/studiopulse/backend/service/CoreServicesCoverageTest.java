@@ -127,6 +127,15 @@ class CoreServicesCoverageTest {
             .isInstanceOf(ResourceNotFoundException.class);
         assertThatThrownBy(() -> service.getOwnedJob("missing-job", ownerId))
             .isInstanceOf(ResourceNotFoundException.class);
+
+        // Local store caps memory growth cleanly past MAX_LOCAL_JOBS
+        AiJobService localOnly = new AiJobService(null, objectMapper);
+        for (int i = 0; i < 510; i++) {
+            localOnly.save(new AiJobStatusResponse(
+                "cap-" + i, ownerId, projectId, "DONE", "DONE", null, null, Instant.now()
+            ));
+        }
+        assertThat(localOnly.getOwnedJob("cap-509", ownerId).jobId()).isEqualTo("cap-509");
     }
 
     @Test
@@ -163,6 +172,13 @@ class CoreServicesCoverageTest {
         assertThat(resolvedFallback.apiKey()).isEqualTo("server-fallback-key");
         assertThat(resolvedFallback.usingByok()).isFalse();
         assertThat(user.getDailyFreeRunsUsed()).isEqualTo(1);
+
+        // Exhausting daily free quota blocks further fallback AI calls until BYOK key is saved
+        user.setDailyFreeRunsUsed(10);
+        assertThatThrownBy(() -> settings.resolveKeyForExecution(userId, true))
+            .isInstanceOf(AiServiceException.class)
+            .hasMessageContaining("Daily free AI quota");
+        user.setDailyFreeRunsUsed(1);
 
         // Save BYOK and resolve it instead of fallback
         ApiKeyStatusResponse savedStatus = settings.saveApiKey(userId, new SaveApiKeyRequest("AIzaUserPersonalKey9988"));

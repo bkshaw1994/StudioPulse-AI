@@ -24,14 +24,17 @@ export default function YoutubePublishBetaPage() {
     }
     const errParam = params.get("oauthError");
     if (errParam) {
-      setOauthError(errParam);
+      setOauthError(errParam.replace(/[\u0000-\u001F\u007F<>]/g, "").slice(0, 220));
     }
     const igOauth = params.get("ig_oauth");
     if (igOauth === "connected") {
       setOauthNotice("Instagram Reels connected successfully via Meta Business Login! You can now publish 9:16 Reels directly from Shorts Queue.");
       setInitialPlatform("instagram");
     } else if (igOauth === "error") {
-      setOauthError(params.get("ig_message") || "Instagram OAuth failed. Check Meta App ID, Secret, and Redirect URI.");
+      const safeIgMsg = (params.get("ig_message") || "")
+        .replace(/[\u0000-\u001F\u007F<>]/g, "")
+        .slice(0, 220);
+      setOauthError(safeIgMsg || "Instagram OAuth failed. Check Meta App ID, Secret, and Redirect URI.");
       setInitialPlatform("instagram");
     } else if (window.location.hash === "#instagram-reels") {
       setInitialPlatform("instagram");
@@ -67,13 +70,13 @@ export default function YoutubePublishBetaPage() {
     <StudioShell
       user={user}
       aiConfigured={aiStatus?.configured}
-      pageTitle="Direct Publish (YouTube & Instagram)"
-      pageSubtitle={channel ? `Channel: ${channel.title}` : "YouTube Data API v3 & Meta Instagram OAuth"}
+      pageTitle="Connections & Direct Publish"
+      pageSubtitle={channel ? `Channel: ${channel.title}` : "Connect YouTube & Instagram"}
       backHref="/dashboard"
-      backLabel="Channel Studio"
+      backLabel="Creator Home"
       headerActions={
         <span className="rounded-full bg-studio-amber/20 border border-studio-amber/40 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-studio-amber">
-          BETA
+          YT &amp; IG
         </span>
       }
     >

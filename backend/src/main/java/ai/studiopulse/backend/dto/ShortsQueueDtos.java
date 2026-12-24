@@ -1,5 +1,6 @@
 package ai.studiopulse.backend.dto;
 
+import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
 
@@ -118,7 +119,7 @@ public final class ShortsQueueDtos {
     ) {}
 
     public record SyncNewLongUploadsRequest(
-        List<LongVideoSeed> videos,
+        @Valid @Size(max = 50) List<LongVideoSeed> videos,
         @Size(max = 120) String tone,
         String scheduledForIso,
         @Size(max = 16) String cutMode

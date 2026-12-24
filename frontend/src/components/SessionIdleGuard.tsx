@@ -4,6 +4,8 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Clock, Loader2, LogOut, ShieldAlert } from "lucide-react";
 import { api, clearAuthSession, getStoredToken } from "@/lib/api";
+import { useAppDispatch } from "@/store/hooks";
+import { clearWorkspaceState } from "@/store/workspaceSlice";
 
 const DEFAULT_IDLE_WARNING_MS = 10 * 60 * 1000; // 10 minutes
 const DEFAULT_LOGOUT_GRACE_MS = 60 * 1000; // 60 seconds
@@ -27,6 +29,7 @@ const LOGOUT_GRACE_MS = parsePositiveMs(
 
 export function SessionIdleGuard() {
   const router = useRouter();
+  const dispatch = useAppDispatch();
   const [warningOpen, setWarningOpen] = useState(false);
   const [secondsLeft, setSecondsLeft] = useState(Math.ceil(LOGOUT_GRACE_MS / 1000));
   const [extending, setExtending] = useState(false);
@@ -44,9 +47,10 @@ export function SessionIdleGuard() {
       warningOpenRef.current = false;
       setWarningOpen(false);
       await api.logout();
+      dispatch(clearWorkspaceState());
       router.replace(reason === "idle" ? "/login?reason=idle" : "/login");
     },
-    [router]
+    [dispatch, router]
   );
 
   const recordActivity = useCallback((now = Date.now(), force = false) => {
@@ -68,7 +72,7 @@ export function SessionIdleGuard() {
     setExtending(true);
     try {
       const refreshed = await api.refreshSession();
-      if (!refreshed && !getStoredToken()) {
+      if (!refreshed) {
         await performAutoLogout("idle");
         return;
       }
@@ -109,11 +113,17 @@ export function SessionIdleGuard() {
     const onStorage = (e: StorageEvent) => {
       if (e.key === LOGOUT_SYNC_KEY || (e.key === "studiopulse_jwt_token" && !e.newValue)) {
         clearAuthSession(false);
+        dispatch(clearWorkspaceState());
         router.replace("/login");
-      } else if (e.key === LAST_ACTIVITY_KEY && e.newValue && !warningOpenRef.current) {
+      } else if (e.key === LAST_ACTIVITY_KEY && e.newValue) {
         const ts = Number(e.newValue);
         if (Number.isFinite(ts) && ts > lastActivityRef.current) {
           lastActivityRef.current = ts;
+          if (warningOpenRef.current) {
+            warningDeadlineRef.current = null;
+            warningOpenRef.current = false;
+            setWarningOpen(false);
+          }
         }
       }
     };

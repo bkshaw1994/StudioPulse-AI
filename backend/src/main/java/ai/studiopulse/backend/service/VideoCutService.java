@@ -198,11 +198,14 @@ public class VideoCutService {
             Files.move(stagedOutput, outputClip, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
             return outputClip;
         } catch (BadRequestException bre) {
+            deleteQuietly(rawClip);
             throw bre;
         } catch (Exception ex) {
+            deleteQuietly(rawClip);
             throw new IllegalStateException("Automatic Short video cut failed: " + ex.getMessage(), ex);
         } finally {
             tempFiles.forEach(VideoCutService::deleteQuietly);
+            cleanupRunTokenFiles(runToken);
         }
     }
 
@@ -230,8 +233,6 @@ public class VideoCutService {
             resolveNodeExecutable().ifPresent(nodeBin -> {
                 cmd.add("--js-runtimes");
                 cmd.add("node:" + nodeBin);
-                cmd.add("--remote-components");
-                cmd.add("ejs:github");
             });
             cmd.add("-f");
             cmd.add("bv*[vcodec^=avc][height<=1080][ext=mp4]+ba[acodec^=mp4a]/b[height<=1080][ext=mp4]/b[ext=mp4]/b");
@@ -389,11 +390,14 @@ public class VideoCutService {
             Files.move(stagedOutput, outputClip, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
             return outputClip;
         } catch (BadRequestException bre) {
+            deleteQuietly(rawClip);
             throw bre;
         } catch (Exception ex) {
+            deleteQuietly(rawClip);
             throw new IllegalStateException("Local video trim failed: " + ex.getMessage(), ex);
         } finally {
             tempFiles.forEach(VideoCutService::deleteQuietly);
+            cleanupRunTokenFiles(runToken);
         }
     }
 
@@ -507,8 +511,6 @@ public class VideoCutService {
         resolveNodeExecutable().ifPresent(nodeBin -> {
             dlCmd.add("--js-runtimes");
             dlCmd.add("node:" + nodeBin);
-            dlCmd.add("--remote-components");
-            dlCmd.add("ejs:github");
         });
         dlCmd.add("--download-sections");
         dlCmd.add("*" + window.startMmSs() + "-" + window.endMmSs());
@@ -535,8 +537,6 @@ public class VideoCutService {
             resolveNodeExecutable().ifPresent(nodeBin -> {
                 retryCommand.add("--js-runtimes");
                 retryCommand.add("node:" + nodeBin);
-                retryCommand.add("--remote-components");
-                retryCommand.add("ejs:github");
             });
             retryCommand.add("-f");
             retryCommand.add("b[height<=720][ext=mp4]/bv*[height<=720][ext=mp4]+ba[ext=m4a]/b[ext=mp4]/b");
@@ -590,20 +590,35 @@ public class VideoCutService {
         boolean fadeIn,
         boolean fadeOut
     ) throws IOException, InterruptedException {
-        List<String> withTextCmd = buildFfmpegTrimAndCropCommand(
-            ffmpeg, input, output, startSeconds, maxDurationSec, onScreenText, true, fadeIn, fadeOut
-        );
-        CommandResult res = commandRunner.run(withTextCmd, Duration.ofSeconds(120));
-        if (res.exitCode() == 0 && Files.exists(output)) {
-            return;
-        }
-        // Fallback cleanly without drawtext if font rendering is unavailable on host
-        List<String> cleanCmd = buildFfmpegTrimAndCropCommand(
-            ffmpeg, input, output, startSeconds, maxDurationSec, onScreenText, false, fadeIn, fadeOut
-        );
-        CommandResult fallbackRes = commandRunner.run(cleanCmd, Duration.ofSeconds(120));
-        if (fallbackRes.exitCode() != 0 || !Files.exists(output)) {
-            throw new IllegalStateException("FFmpeg vertical encode failed: " + tailOutput(fallbackRes.output()));
+        Path overlayTextFile = null;
+        try {
+            Optional<Path> fontPath = resolveOverlayFont();
+            if (fontPath.isPresent() && onScreenText != null && !onScreenText.isBlank()) {
+                overlayTextFile = Files.createTempFile(clipsDirectory, "sp_overlay_", ".txt");
+                String cleanedOverlay = onScreenText.trim()
+                    .replace('\r', ' ')
+                    .replace('\n', ' ')
+                    .replaceAll("\\s+", " ")
+                    .toUpperCase(Locale.ROOT);
+                Files.writeString(overlayTextFile, cleanedOverlay, StandardCharsets.UTF_8);
+            }
+            List<String> withTextCmd = buildFfmpegTrimAndCropCommand(
+                ffmpeg, input, output, startSeconds, maxDurationSec, overlayTextFile, fontPath.orElse(null), fadeIn, fadeOut
+            );
+            CommandResult res = commandRunner.run(withTextCmd, Duration.ofSeconds(120));
+            if (res.exitCode() == 0 && Files.exists(output)) {
+                return;
+            }
+            // Fallback cleanly without drawtext if font rendering is unavailable on host
+            List<String> cleanCmd = buildFfmpegTrimAndCropCommand(
+                ffmpeg, input, output, startSeconds, maxDurationSec, null, null, fadeIn, fadeOut
+            );
+            CommandResult fallbackRes = commandRunner.run(cleanCmd, Duration.ofSeconds(120));
+            if (fallbackRes.exitCode() != 0 || !Files.exists(output)) {
+                throw new IllegalStateException("FFmpeg vertical encode failed: " + tailOutput(fallbackRes.output()));
+            }
+        } finally {
+            deleteQuietly(overlayTextFile);
         }
     }
 
@@ -648,22 +663,20 @@ public class VideoCutService {
         Path output,
         int startSeconds,
         int durationSeconds,
-        String onScreenText,
-        boolean includeOverlayText,
+        Path overlayTextFile,
+        Path fontPath,
         boolean fadeIn,
         boolean fadeOut
     ) {
         StringBuilder filter = new StringBuilder(
-            "crop=ih*9/16:ih:(iw-ih*9/16)/2:0,scale=1080:1920:flags=lanczos,setsar=1,fps=30,unsharp=5:5:0.45:5:5:0.0"
+            "crop='min(iw,ih*9/16)':'min(ih,iw*16/9)':'(iw-ow)/2':'(ih-oh)/2',scale=1080:1920:flags=lanczos,setsar=1,fps=30,unsharp=5:5:0.45:5:5:0.0"
         );
-        Optional<Path> fontPath = includeOverlayText ? resolveOverlayFont() : Optional.empty();
-        if (fontPath.isPresent() && onScreenText != null && !onScreenText.isBlank()) {
-            String escapedText = escapeDrawtext(onScreenText.trim().toUpperCase(Locale.ROOT));
+        if (fontPath != null && overlayTextFile != null) {
             filter.append(",drawtext=fontfile='")
-                .append(escapeFilterPath(fontPath.get().toString()))
-                .append("':text='")
-                .append(escapedText)
-                .append("':fontcolor=white:fontsize=48:box=1:boxcolor=black@0.62:boxborderw=22")
+                .append(escapeFilterPath(fontPath.toString()))
+                .append("':textfile='")
+                .append(escapeFilterPath(overlayTextFile.toString()))
+                .append("':reload=0:fontcolor=white:fontsize=48:box=1:boxcolor=black@0.62:boxborderw=22")
                 .append(":borderw=2:bordercolor=white@0.9:shadowcolor=black@0.8:shadowy=4")
                 .append(":x=(w-text_w)/2:y=220:fix_bounds=1");
         }
@@ -1320,30 +1333,54 @@ public class VideoCutService {
         }
     }
 
+    private static final int MAX_PROCESS_OUTPUT_BYTES = 2 * 1024 * 1024;
+
     static CommandResult executeProcess(List<String> command, Duration timeout)
         throws IOException, InterruptedException {
         ProcessBuilder pb = new ProcessBuilder(command);
         pb.redirectErrorStream(true);
         Process process = pb.start();
-        byte[] outputBytes = process.getInputStream().readAllBytes();
+        java.io.ByteArrayOutputStream buffer = new java.io.ByteArrayOutputStream();
+        Thread reader = Thread.ofVirtual().start(() -> {
+            byte[] chunk = new byte[8192];
+            int total = 0;
+            try (var in = process.getInputStream()) {
+                int read;
+                while ((read = in.read(chunk)) != -1) {
+                    if (total < MAX_PROCESS_OUTPUT_BYTES) {
+                        int writable = Math.min(read, MAX_PROCESS_OUTPUT_BYTES - total);
+                        buffer.write(chunk, 0, writable);
+                        total += writable;
+                    }
+                }
+            } catch (IOException ignored) {
+                // Process stream closed on termination
+            }
+        });
         boolean finished = process.waitFor(timeout.toSeconds(), TimeUnit.SECONDS);
         if (!finished) {
             process.destroyForcibly();
+            reader.join(1000);
             return new CommandResult(-1, "Command timed out after " + timeout.toSeconds() + "s");
         }
-        return new CommandResult(process.exitValue(), new String(outputBytes, StandardCharsets.UTF_8));
+        reader.join(2000);
+        return new CommandResult(process.exitValue(), buffer.toString(StandardCharsets.UTF_8));
     }
 
-    private static String escapeDrawtext(String text) {
-        return text
-            .replace("\\", "\\\\")
-            .replace(":", "\\:")
-            .replace("'", "")
-            .replace("%", "\\%");
+    private void cleanupRunTokenFiles(String runToken) {
+        if (runToken == null || runToken.isBlank() || !Files.isDirectory(clipsDirectory)) {
+            return;
+        }
+        try (Stream<Path> files = Files.list(clipsDirectory)) {
+            files.filter(p -> p.getFileName() != null && p.getFileName().toString().startsWith(runToken))
+                .forEach(VideoCutService::deleteQuietly);
+        } catch (IOException ignored) {
+            // Best-effort cleanup of temp prefixes
+        }
     }
 
     private static String escapeFilterPath(String path) {
-        return path.replace("\\", "\\\\").replace(":", "\\:");
+        return path.replace("\\", "\\\\").replace(":", "\\:").replace("'", "\\'");
     }
 
     private static String tailOutput(String output) {
@@ -1369,6 +1406,7 @@ public class VideoCutService {
     }
 
     private static void deleteQuietly(Path p) {
+        if (p == null) return;
         try {
             Files.deleteIfExists(p);
         } catch (IOException ignored) {

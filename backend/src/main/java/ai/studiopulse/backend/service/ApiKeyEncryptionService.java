@@ -1,6 +1,9 @@
 package ai.studiopulse.backend.service;
 
 import ai.studiopulse.backend.config.AppProperties;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.core.env.Environment;
+import org.springframework.core.env.Profiles;
 import org.springframework.stereotype.Service;
 
 import javax.crypto.Cipher;
@@ -19,6 +22,7 @@ public class ApiKeyEncryptionService {
     private static final String ALGORITHM = "AES/GCM/NoPadding";
     private static final int IV_LENGTH_BYTES = 12;
     private static final int TAG_LENGTH_BITS = 128;
+    private static final String KNOWN_DEV_DEFAULT = "studiopulse-master-encryption-key-32bytes!";
 
     private final SecretKey masterKey;
     private final SecureRandom secureRandom = new SecureRandom();
@@ -26,9 +30,18 @@ public class ApiKeyEncryptionService {
     public record EncryptedPayload(String cipherText, String iv, String last4) {}
 
     public ApiKeyEncryptionService(AppProperties appProperties) {
+        this(appProperties, null);
+    }
+
+    @Autowired
+    public ApiKeyEncryptionService(AppProperties appProperties, Environment env) {
         String rawMasterKey = appProperties.getEncryption().getMasterKey();
         if (rawMasterKey == null || rawMasterKey.isBlank()) {
             throw new IllegalStateException("app.encryption.master-key must be configured");
+        }
+        if (env != null && !env.acceptsProfiles(Profiles.of("dev", "test"))
+            && (KNOWN_DEV_DEFAULT.equals(rawMasterKey.trim()) || rawMasterKey.trim().length() < 32)) {
+            throw new IllegalStateException("ENCRYPTION_MASTER_KEY must be at least 32 characters and not the development default in production");
         }
         this.masterKey = deriveAes256Key(rawMasterKey.trim());
     }

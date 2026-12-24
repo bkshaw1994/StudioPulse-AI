@@ -43,7 +43,7 @@ function getEventLabel(event: HistoryEventResponse): string {
 }
 
 export default function HistoryPage() {
-  const { user, aiStatus } = useStudioWorkspace();
+  const { user, aiStatus, loading: workspaceLoading } = useStudioWorkspace();
   const [events, setEvents] = useState<HistoryEventResponse[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -61,8 +61,9 @@ export default function HistoryPage() {
   }, []);
 
   useEffect(() => {
+    if (workspaceLoading || !user) return;
     void loadHistory();
-  }, [loadHistory]);
+  }, [workspaceLoading, user, loadHistory]);
 
   useAutoRefreshRequest((source) => {
     return loadHistory(source !== "automatic");

@@ -142,7 +142,7 @@ public class YoutubeIngestionService {
             objectMapper,
             HttpClient.newBuilder()
                 .connectTimeout(Duration.ofSeconds(5))
-                .followRedirects(HttpClient.Redirect.NORMAL)
+                .followRedirects(HttpClient.Redirect.NEVER)
                 .build()
         );
     }
@@ -1507,9 +1507,14 @@ public class YoutubeIngestionService {
             if (chosenUrl == null || chosenUrl.isBlank()) {
                 return Optional.empty();
             }
+            URI safeTimedTextUri = ai.studiopulse.backend.security.UploadSecurityValidator.validateAllowedRemoteUri(
+                chosenUrl,
+                Set.of("youtube.com", "googlevideo.com"),
+                true
+            );
 
             HttpRequest req = HttpRequest.newBuilder()
-                .uri(URI.create(chosenUrl))
+                .uri(safeTimedTextUri)
                 .header("User-Agent", "Mozilla/5.0")
                 .timeout(Duration.ofSeconds(5))
                 .GET()

@@ -603,18 +603,22 @@ public class InstagramPublishService {
     @Transactional
     public String handleOauthCallback(String code, String state, String error) {
         String frontendBase = getFrontendBaseUrl();
-        if (hasText(error)) {
-            return frontendBase + "/youtube-publish?ig_oauth=error&ig_message=" + urlEncode(error);
-        }
-        if (!hasText(code) || !hasText(state)) {
+        if (!hasText(state)) {
             return frontendBase + "/youtube-publish?ig_oauth=error&ig_message="
                 + urlEncode("Missing authorization code or state parameter.");
         }
-
         UUID userId = consumeOauthState(state);
         if (userId == null) {
             return frontendBase + "/youtube-publish?ig_oauth=error&ig_message="
                 + urlEncode("OAuth state expired or invalid. Start Instagram Connect again.");
+        }
+        if (hasText(error)) {
+            return frontendBase + "/youtube-publish?ig_oauth=error&ig_message="
+                + urlEncode("Meta OAuth authorization was declined or failed.");
+        }
+        if (!hasText(code)) {
+            return frontendBase + "/youtube-publish?ig_oauth=error&ig_message="
+                + urlEncode("Missing authorization code parameter.");
         }
 
         try {
@@ -922,11 +926,16 @@ public class InstagramPublishService {
         if (!hasText(uploadUri)) {
             uploadUri = META_RUPLOAD_BASE + "/" + urlEncode(containerId);
         }
+        URI validatedUploadUri = UploadSecurityValidator.validateAllowedRemoteUri(
+            uploadUri,
+            Set.of("facebook.com", "instagram.com"),
+            true
+        );
 
         if (progressListener != null) progressListener.accept(35);
 
         HttpRequest binaryReq = HttpRequest.newBuilder()
-            .uri(URI.create(uploadUri))
+            .uri(validatedUploadUri)
             .header("Authorization", "OAuth " + oauth.accessToken())
             .header("offset", "0")
             .header("file_size", String.valueOf(preparedBytes.length))
@@ -937,15 +946,14 @@ public class InstagramPublishService {
         TransportResponse binaryRes = httpTransport.execute(binaryReq);
         if (binaryRes.statusCode() < 200 || binaryRes.statusCode() >= 300) {
             long elapsedMs = System.currentTimeMillis() - uploadStartMs;
+            String baseError = extractMetaError(binaryRes.body());
             log.warn(
-                "Meta Reels binary upload failed: status={}, elapsedMs={}, uri={}, bytes={}, body={}",
+                "Meta Reels binary upload failed: status={}, elapsedMs={}, bytes={}, error={}",
                 binaryRes.statusCode(),
                 elapsedMs,
-                uploadUri,
                 preparedBytes.length,
-                binaryRes.body()
+                baseError
             );
-            String baseError = extractMetaError(binaryRes.body());
             if (binaryRes.body() != null && binaryRes.body().contains("ProcessingFailedError")) {
                 throw new AiServiceException(
                     HttpStatus.BAD_GATEWAY,
@@ -1124,12 +1132,23 @@ public class InstagramPublishService {
         ProcessBuilder pb = new ProcessBuilder(cmd);
         pb.redirectErrorStream(true);
         Process process = pb.start();
-        process.getInputStream().readAllBytes();
+        Thread drain = Thread.ofVirtual().start(() -> {
+            byte[] buf = new byte[4096];
+            try (var in = process.getInputStream()) {
+                while (in.read(buf) != -1) {
+                    // Drain FFmpeg log output to prevent pipe deadlock
+                }
+            } catch (IOException ignored) {
+                // Ignore closed stream on process termination
+            }
+        });
         boolean finished = process.waitFor(90, TimeUnit.SECONDS);
         if (!finished) {
             process.destroyForcibly();
+            drain.join(1000);
             return false;
         }
+        drain.join(2000);
         return process.exitValue() == 0;
     }
 
@@ -1788,12 +1807,15 @@ public class InstagramPublishService {
             throw new BadRequestException("Invalid Redirect URI format.");
         }
         String host = parsed.getHost() != null ? parsed.getHost().toLowerCase() : "";
+        String path = parsed.getPath() != null ? parsed.getPath() : "";
         if (!"https".equalsIgnoreCase(parsed.getScheme())
             || !hasText(host)
+            || parsed.getUserInfo() != null
             || "localhost".equals(host)
-            || "127.0.0.1".equals(host)) {
+            || "127.0.0.1".equals(host)
+            || !path.endsWith("/api/instagram/oauth/callback")) {
             throw new BadRequestException(
-                "Meta requires a public HTTPS OAuth Redirect URI (localhost and plain http:// are rejected by Meta). Example: https://your-domain.com/api/instagram/oauth/callback"
+                "Meta requires a public HTTPS OAuth Redirect URI ending in /api/instagram/oauth/callback (localhost and plain http:// are rejected). Example: https://your-domain.com/api/instagram/oauth/callback"
             );
         }
         return trimmed;
@@ -1823,7 +1845,9 @@ public class InstagramPublishService {
             }
         }
         if (!savedInRedis) {
-            localStateFallback.put(state, new LocalStateEntry(userId, Instant.now().plus(STATE_TTL)));
+            Instant now = Instant.now();
+            localStateFallback.entrySet().removeIf(e -> !e.getValue().expiresAt().isAfter(now));
+            localStateFallback.put(state, new LocalStateEntry(userId, now.plus(STATE_TTL)));
         }
     }
 

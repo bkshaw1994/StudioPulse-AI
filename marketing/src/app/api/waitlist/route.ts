@@ -7,13 +7,30 @@ interface WaitlistPayload {
   source?: string;
 }
 
+const EMAIL_PATTERN = /^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$/;
+const RATE_WINDOW_MS = 60_000;
+const RATE_LIMIT_PER_IP = 10;
+const MAX_TRACKED_IPS = 2_000;
+const ipRateBuckets = new Map<string, { windowStart: number; count: number }>();
+
 function isValidEmail(email: string): boolean {
-  if (email.length < 5 || email.length > 255) return false;
-  const atIndex = email.indexOf("@");
-  if (atIndex <= 0 || atIndex !== email.lastIndexOf("@")) return false;
-  const domain = email.slice(atIndex + 1);
-  const dotIndex = domain.indexOf(".");
-  return dotIndex > 0 && dotIndex < domain.length - 1 && !email.includes(" ");
+  if (email.length < 5 || email.length > 255 || email.includes("..")) return false;
+  return EMAIL_PATTERN.test(email);
+}
+
+function isValidChannelUrlOrHandle(raw: string): boolean {
+  if (!raw) return true;
+  if (raw.startsWith("@") && raw.length <= 120 && !/\s/.test(raw)) {
+    return /^@[A-Za-z0-9_.-]+$/.test(raw);
+  }
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return false;
+    const host = parsed.hostname.toLowerCase();
+    return host === "youtube.com" || host.endsWith(".youtube.com") || host === "youtu.be";
+  } catch {
+    return false;
+  }
 }
 
 function trimTrailingSlashes(value: string): string {
@@ -24,7 +41,53 @@ function trimTrailingSlashes(value: string): string {
   return out;
 }
 
+function extractIp(request: Request): string {
+  const forwarded = request.headers.get("x-forwarded-for");
+  if (forwarded) {
+    const parts = forwarded.split(",").map((p) => p.trim()).filter(Boolean);
+    if (parts.length > 0) {
+      return parts[parts.length - 1];
+    }
+  }
+  return request.headers.get("x-real-ip")?.trim() || "unknown";
+}
+
+function checkRateLimit(ip: string): number | null {
+  const now = Date.now();
+  if (ipRateBuckets.size >= MAX_TRACKED_IPS) {
+    for (const [key, val] of ipRateBuckets.entries()) {
+      if (now - val.windowStart >= RATE_WINDOW_MS) {
+        ipRateBuckets.delete(key);
+      }
+    }
+    if (ipRateBuckets.size >= MAX_TRACKED_IPS) {
+      ipRateBuckets.clear();
+    }
+  }
+  const existing = ipRateBuckets.get(ip);
+  if (!existing || now - existing.windowStart >= RATE_WINDOW_MS) {
+    ipRateBuckets.set(ip, { windowStart: now, count: 1 });
+    return null;
+  }
+  existing.count += 1;
+  if (existing.count > RATE_LIMIT_PER_IP) {
+    return Math.max(1, Math.ceil((RATE_WINDOW_MS - (now - existing.windowStart)) / 1000));
+  }
+  return null;
+}
+
+const UNIFORM_WAITLIST_MESSAGE =
+  "You're on the list! We'll notify you as soon as StudioPulse AI launches.";
+
 export async function POST(request: Request) {
+  const retryAfter = checkRateLimit(extractIp(request));
+  if (retryAfter !== null) {
+    return NextResponse.json(
+      { message: `Too many requests. Please wait ${retryAfter} seconds and try again.` },
+      { status: 429, headers: { "Retry-After": String(retryAfter) } }
+    );
+  }
+
   let body: WaitlistPayload;
   try {
     body = (await request.json()) as WaitlistPayload;
@@ -41,7 +104,14 @@ export async function POST(request: Request) {
   }
 
   const fullName = (body.fullName ?? "").trim().slice(0, 120) || null;
-  const youtubeChannelUrl = (body.youtubeChannelUrl ?? "").trim().slice(0, 500) || null;
+  const rawChannel = (body.youtubeChannelUrl ?? "").trim().slice(0, 500);
+  if (rawChannel && !isValidChannelUrlOrHandle(rawChannel)) {
+    return NextResponse.json(
+      { message: "Please enter a valid YouTube channel URL or @handle." },
+      { status: 400 }
+    );
+  }
+  const youtubeChannelUrl = rawChannel || null;
   const source = (body.source ?? "").trim().slice(0, 64) || "marketing-waitlist";
 
   // 1) Prefer Spring Boot backend API if configured and reachable (persists to Postgres + Supabase)
@@ -56,9 +126,19 @@ export async function POST(request: Request) {
         body: JSON.stringify({ email, fullName, youtubeChannelUrl, source }),
         signal: AbortSignal.timeout(5000),
       });
-      if (backendRes.ok || backendRes.status === 400) {
-        const payload = await backendRes.json();
-        return NextResponse.json(payload, { status: backendRes.status });
+      if (backendRes.ok) {
+        return NextResponse.json({ message: UNIFORM_WAITLIST_MESSAGE }, { status: backendRes.status });
+      }
+      if (backendRes.status >= 400 && backendRes.status < 500) {
+        const text = await backendRes.text();
+        let message = "Unable to complete subscription.";
+        try {
+          const parsed = JSON.parse(text) as { message?: string; detail?: string };
+          message = parsed.detail || parsed.message || message;
+        } catch {
+          // ignore non-JSON error body
+        }
+        return NextResponse.json({ message }, { status: backendRes.status });
       }
     } catch {
       // Fall back to direct Supabase persistence below if standalone Vercel deployment
@@ -76,75 +156,34 @@ export async function POST(request: Request) {
   }
 
   try {
-    const headers = {
-      apikey: supabaseSecret,
-      Authorization: `Bearer ${supabaseSecret}`,
-      "Content-Type": "application/json",
-    };
-
-    const existingRes = await fetch(
-      `${supabaseUrl}/rest/v1/launch_subscribers?email=eq.${encodeURIComponent(email)}&select=id,email,created_at&limit=1`,
-      { method: "GET", headers, cache: "no-store", signal: AbortSignal.timeout(6000) }
-    );
-    if (existingRes.ok) {
-      const rows = (await existingRes.json()) as Array<{
-        id: string;
-        email: string;
-        created_at: string;
-      }>;
-      if (rows.length > 0) {
-        return NextResponse.json(
-          {
-            id: rows[0].id,
-            email: rows[0].email,
-            alreadySubscribed: true,
-            message:
-              "You're already subscribed! We'll notify you as soon as StudioPulse AI launches.",
-            createdAt: rows[0].created_at,
-          },
-          { status: 200 }
-        );
+    const insertRes = await fetch(
+      `${supabaseUrl}/rest/v1/launch_subscribers?on_conflict=email`,
+      {
+        method: "POST",
+        headers: {
+          apikey: supabaseSecret,
+          Authorization: `Bearer ${supabaseSecret}`,
+          "Content-Type": "application/json",
+          Prefer: "resolution=ignore-duplicates",
+        },
+        body: JSON.stringify({
+          email,
+          full_name: fullName,
+          youtube_channel_url: youtubeChannelUrl,
+          source,
+        }),
+        signal: AbortSignal.timeout(6000),
       }
-    }
+    );
 
-    const insertRes = await fetch(`${supabaseUrl}/rest/v1/launch_subscribers`, {
-      method: "POST",
-      headers: {
-        ...headers,
-        Prefer: "return=representation",
-      },
-      body: JSON.stringify({
-        email,
-        full_name: fullName,
-        youtube_channel_url: youtubeChannelUrl,
-        source,
-      }),
-      signal: AbortSignal.timeout(6000),
-    });
-
-    if (!insertRes.ok) {
+    if (!insertRes.ok && insertRes.status !== 409) {
       return NextResponse.json(
         { message: "Could not save your subscription right now. Please try again." },
         { status: 502 }
       );
     }
 
-    const inserted = (await insertRes.json()) as Array<{
-      id: string;
-      email: string;
-      created_at: string;
-    }>;
-    const saved = inserted[0];
-    return NextResponse.json(
-      {
-        id: saved?.id,
-        email: saved?.email ?? email,
-        alreadySubscribed: false,
-        message: "You're on the list! We'll notify you as soon as StudioPulse AI launches.",
-        createdAt: saved?.created_at,
-      },
-      { status: 201 }
-    );
+    return NextResponse.json({ message: UNIFORM_WAITLIST_MESSAGE }, { status: 201 });
   } catch {
     return NextResponse.json(
       { message: "Unable to connect to launch waitlist database. Please try again." },

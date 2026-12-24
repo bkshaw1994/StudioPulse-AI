@@ -3,6 +3,8 @@ import type {
   AiStatusResponse,
   ChannelSnapshotDto,
   GenerationRunResponse,
+  InstagramConnectionStatusResponse,
+  InstagramOverviewResponse,
   ProjectResponse,
   UserSummary,
 } from "../types/api";
@@ -19,6 +21,8 @@ export interface WorkspaceApiDeps {
     audience?: string;
   }) => Promise<ProjectResponse>;
   deleteRun: (runId: string) => Promise<void>;
+  getInstagramOverview?: () => Promise<InstagramOverviewResponse>;
+  getInstagramStatus?: () => Promise<InstagramConnectionStatusResponse>;
 }
 
 export interface ThunkExtra {
@@ -30,10 +34,13 @@ export interface WorkspaceState {
   channel: ProjectResponse | null;
   aiStatus: AiStatusResponse | null;
   snapshot: ChannelSnapshotDto | null;
+  instagramOverview: InstagramOverviewResponse | null;
+  instagramStatus: InstagramConnectionStatusResponse | null;
   runs: GenerationRunResponse[];
   bootstrapped: boolean;
   loadingBootstrap: boolean;
   loadingSnapshot: boolean;
+  loadingInstagram: boolean;
   connectingChannel: boolean;
   lastSnapshotFetchedAt: number | null;
   error: string | null;
@@ -46,10 +53,13 @@ const initialState: WorkspaceState = {
   channel: null,
   aiStatus: null,
   snapshot: null,
+  instagramOverview: null,
+  instagramStatus: null,
   runs: [],
   bootstrapped: false,
   loadingBootstrap: false,
   loadingSnapshot: false,
+  loadingInstagram: false,
   connectingChannel: false,
   lastSnapshotFetchedAt: null,
   error: null,
@@ -66,6 +76,8 @@ export const bootstrapWorkspace = createAsyncThunk<
     aiStatus: AiStatusResponse;
     runs: GenerationRunResponse[];
     cachedSnapshot: ChannelSnapshotDto | null;
+    instagramOverview: InstagramOverviewResponse | null;
+    instagramStatus: InstagramConnectionStatusResponse | null;
   },
   { force?: boolean } | void,
   { extra: ThunkExtra; state: { workspace: WorkspaceState }; rejectValue: string }
@@ -73,10 +85,12 @@ export const bootstrapWorkspace = createAsyncThunk<
   "workspace/bootstrap",
   async (_arg, { extra, rejectWithValue }) => {
     try {
-      const [user, channel, aiStatus] = await Promise.all([
+      const [user, channel, aiStatus, instagramOverview, instagramStatus] = await Promise.all([
         extra.api.me(),
         extra.api.getMyChannel(),
         extra.api.getAiStatus(),
+        extra.api.getInstagramOverview ? extra.api.getInstagramOverview().catch(() => null) : Promise.resolve(null),
+        extra.api.getInstagramStatus ? extra.api.getInstagramStatus().catch(() => null) : Promise.resolve(null),
       ]);
 
       let runs: GenerationRunResponse[] = [];
@@ -87,7 +101,7 @@ export const bootstrapWorkspace = createAsyncThunk<
         cachedSnapshot = snapRun?.channelSnapshot ?? null;
       }
 
-      return { user, channel, aiStatus, runs, cachedSnapshot };
+      return { user, channel, aiStatus, runs, cachedSnapshot, instagramOverview, instagramStatus };
     } catch (err) {
       return rejectWithValue(getErrorMessage(err, "Failed to load workspace"));
     }
@@ -157,6 +171,21 @@ export const refreshProjectRuns = createAsyncThunk<
   }
 });
 
+export const refreshInstagramWorkspace = createAsyncThunk<
+  {
+    instagramOverview: InstagramOverviewResponse | null;
+    instagramStatus: InstagramConnectionStatusResponse | null;
+  },
+  { silent?: boolean } | void,
+  { extra: ThunkExtra; rejectValue: string }
+>("workspace/refreshInstagram", async (_arg, { extra }) => {
+  const [instagramOverview, instagramStatus] = await Promise.all([
+    extra.api.getInstagramOverview ? extra.api.getInstagramOverview().catch(() => null) : Promise.resolve(null),
+    extra.api.getInstagramStatus ? extra.api.getInstagramStatus().catch(() => null) : Promise.resolve(null),
+  ]);
+  return { instagramOverview, instagramStatus };
+});
+
 export const deleteRunThunk = createAsyncThunk<
   string,
   string,
@@ -179,6 +208,12 @@ const workspaceSlice = createSlice({
       if (action.payload) {
         state.lastSnapshotFetchedAt = Date.now();
       }
+    },
+    setInstagramOverview(state, action: PayloadAction<InstagramOverviewResponse | null>) {
+      state.instagramOverview = action.payload;
+    },
+    setInstagramStatus(state, action: PayloadAction<InstagramConnectionStatusResponse | null>) {
+      state.instagramStatus = action.payload;
     },
     upsertRun(state, action: PayloadAction<GenerationRunResponse>) {
       const idx = state.runs.findIndex((r) => r.id === action.payload.id);
@@ -217,9 +252,32 @@ const workspaceSlice = createSlice({
         state.channel = action.payload.channel;
         state.aiStatus = action.payload.aiStatus;
         state.runs = action.payload.runs;
+        if (action.payload.instagramOverview) {
+          state.instagramOverview = action.payload.instagramOverview;
+        }
+        if (action.payload.instagramStatus) {
+          state.instagramStatus = action.payload.instagramStatus;
+        }
         if (!state.snapshot && action.payload.cachedSnapshot) {
           state.snapshot = action.payload.cachedSnapshot;
         }
+      })
+      .addCase(refreshInstagramWorkspace.pending, (state, action) => {
+        if (!action.meta.arg?.silent) {
+          state.loadingInstagram = true;
+        }
+      })
+      .addCase(refreshInstagramWorkspace.fulfilled, (state, action) => {
+        state.loadingInstagram = false;
+        if (action.payload.instagramOverview) {
+          state.instagramOverview = action.payload.instagramOverview;
+        }
+        if (action.payload.instagramStatus) {
+          state.instagramStatus = action.payload.instagramStatus;
+        }
+      })
+      .addCase(refreshInstagramWorkspace.rejected, (state) => {
+        state.loadingInstagram = false;
       })
       .addCase(bootstrapWorkspace.rejected, (state, action) => {
         state.loadingBootstrap = false;
@@ -269,6 +327,8 @@ const workspaceSlice = createSlice({
 
 export const {
   setSnapshot,
+  setInstagramOverview,
+  setInstagramStatus,
   upsertRun,
   clearWorkspaceError,
   markOnboardingCompleted,

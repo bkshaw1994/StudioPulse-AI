@@ -8,6 +8,7 @@ import ai.studiopulse.backend.dto.ShortsQueueDtos.PostProgressResponse;
 import ai.studiopulse.backend.dto.ShortsQueueDtos.SyncNewLongUploadsRequest;
 import ai.studiopulse.backend.dto.ShortsQueueDtos.SyncNewLongUploadsResponse;
 import ai.studiopulse.backend.dto.ShortsQueueDtos.UpdateQueuedShortRequest;
+import ai.studiopulse.backend.exception.GlobalExceptionHandler;
 import ai.studiopulse.backend.security.CustomUserDetails;
 import ai.studiopulse.backend.service.HistoryService;
 import ai.studiopulse.backend.service.ShortsQueueService;
@@ -237,9 +238,10 @@ public class ShortsQueueController {
 
     @ExceptionHandler(IllegalStateException.class)
     public ProblemDetail handleCutExecutionFailure(IllegalStateException ex, HttpServletRequest request) {
-        String detail = ex.getMessage() != null && !ex.getMessage().isBlank()
+        String raw = ex.getMessage() != null && !ex.getMessage().isBlank()
             ? ex.getMessage()
             : "Automatic video cutting failed";
+        String detail = GlobalExceptionHandler.sanitizeDetail(raw);
         ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.UNPROCESSABLE_ENTITY, detail);
         problem.setTitle("Video Cut Unsuccessful");
         problem.setType(java.net.URI.create("https://studiopulse.ai/errors/422"));

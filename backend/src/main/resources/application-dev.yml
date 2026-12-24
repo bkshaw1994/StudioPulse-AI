@@ -1,0 +1,4 @@
+# StudioPulse AI v2 - Development Profile Defaults
+app:
+  security:
+    swagger-enabled: ${SWAGGER_ENABLED:true}

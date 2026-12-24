@@ -11,6 +11,10 @@ import org.springframework.scheduling.annotation.EnableScheduling;
 @EnableScheduling
 public class StudioPulseApplication {
 
+    static {
+        System.setProperty("java.awt.headless", "true");
+    }
+
     public static void main(String[] args) {
         SpringApplication.run(StudioPulseApplication.class, args);
     }

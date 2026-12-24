@@ -32,12 +32,27 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
 
     @ExceptionHandler(ApiException.class)
     public ProblemDetail handleApiException(ApiException ex, HttpServletRequest request) {
-        ProblemDetail problem = ProblemDetail.forStatusAndDetail(ex.getStatus(), ex.getMessage());
+        ProblemDetail problem = ProblemDetail.forStatusAndDetail(ex.getStatus(), sanitizeDetail(ex.getMessage()));
         problem.setTitle(ex.getTitle());
         problem.setType(URI.create("https://studiopulse.ai/errors/" + ex.getStatus().value()));
         problem.setInstance(URI.create(request.getRequestURI()));
         problem.setProperty("timestamp", Instant.now());
         return problem;
+    }
+
+    /** Scrubs API keys, bearer/OAuth tokens, signed query params, and internal filesystem paths from client-facing errors. */
+    public static String sanitizeDetail(String message) {
+        if (message == null || message.isBlank()) {
+            return "Request could not be completed.";
+        }
+        String sanitized = message
+            .replaceAll("AIza[0-9A-Za-z_\\-]{20,}", "[redacted-key]")
+            .replaceAll("sb_secret_[0-9A-Za-z_\\-]+", "[redacted-secret]")
+            .replaceAll("ya29\\.[0-9A-Za-z_.\\-]+", "[redacted-token]")
+            .replaceAll("(?i)(Bearer\\s+|OAuth\\s+)[0-9A-Za-z._\\-~+/=]+", "$1[redacted]")
+            .replaceAll("(?i)((?:client_secret|access_token|refresh_token|apiKey|key|sig|signature|token|pot)=)[^&\\s]+", "$1[redacted]")
+            .replaceAll("/(?:Users|home|var|tmp|opt|app)/[^\\s\"'<>:,;]+", "[path]");
+        return sanitized.length() > 600 ? sanitized.substring(0, 600) : sanitized;
     }
 
     @ExceptionHandler({BadCredentialsException.class, AuthenticationException.class})

@@ -8,7 +8,6 @@ import {
   ExternalLink,
   Eye,
   Flame,
-  Globe,
   MessageSquare,
   Radio,
   Search,
@@ -16,7 +15,6 @@ import {
   ThumbsUp,
   Timer,
   TrendingUp,
-  Tv,
   Users,
   Video,
 } from "lucide-react";
@@ -24,7 +22,9 @@ import { CopyButton } from "@/components/CopyButton";
 import { HydrationSafeDateTime } from "@/components/HydrationSafeDateTime";
 import { StudioLoadingState } from "@/components/LoadingState";
 import { PaginationBar } from "@/components/PaginationBar";
+import { PlatformConnectPrompt } from "@/components/PlatformConnectPrompt";
 import { StudioShell } from "@/components/StudioShell";
+import { TimezoneSelect } from "@/components/TimezoneSelect";
 import {
   extractBroadcastVideos,
   formatBroadcastDuration,
@@ -35,24 +35,13 @@ import {
 } from "@/lib/liveBroadcasts";
 import { paginateItems } from "@/lib/pagination";
 import { WEEKDAY_ORDER } from "@/lib/uploadSchedule";
-import { useAppDispatch, useAppSelector } from "@/store/hooks";
-import { setPreferredTimeZone } from "@/store/uiSlice";
+import { useAppSelector } from "@/store/hooks";
 import { useStudioWorkspace } from "@/store/useStudioWorkspace";
 
 type BroadcastStatusFilter = "all" | "active" | "completed";
 type BroadcastSortMode = "recent" | "views" | "likes" | "duration";
 
-const COMMON_TIMEZONES = [
-  { value: "", label: "Browser Local Timezone" },
-  { value: "Asia/Kolkata", label: "Asia/Kolkata (IST)" },
-  { value: "America/New_York", label: "America/New_York (ET)" },
-  { value: "America/Los_Angeles", label: "America/Los_Angeles (PT)" },
-  { value: "Europe/London", label: "Europe/London (UK)" },
-  { value: "UTC", label: "UTC" },
-];
-
 export default function LiveBroadcastsPage() {
-  const dispatch = useAppDispatch();
   const {
     user,
     channel,
@@ -68,15 +57,6 @@ export default function LiveBroadcastsPage() {
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(8);
-
-  const handleTzChange = (tz: string) => {
-    dispatch(setPreferredTimeZone(tz));
-    try {
-      window.localStorage.setItem("studiopulse_timezone", tz);
-    } catch {
-      // ignore
-    }
-  };
 
   const videos = useMemo(() => snapshot?.videos ?? [], [snapshot]);
   const allBroadcasts = useMemo(() => extractBroadcastVideos(videos), [videos]);
@@ -168,23 +148,7 @@ export default function LiveBroadcastsPage() {
           ? `${snapshot?.channelTitle || channel.title} • Broadcasted Streams & Best Live Session Time (${liveAdvice.timeZone})`
           : "Broadcasted Streams & Best Time to Go Live"
       }
-      headerActions={
-        <div className="inline-flex items-center gap-1.5 rounded-xl border border-studio-border bg-studio-bg px-2.5 py-1 text-xs">
-          <Globe className="h-3.5 w-3.5 text-studio-accent" />
-          <select
-            aria-label="Live session timezone"
-            value={selectedTz}
-            onChange={(e) => handleTzChange(e.target.value)}
-            className="bg-transparent text-xs text-studio-ink focus:outline-none"
-          >
-            {COMMON_TIMEZONES.map((tz) => (
-              <option key={tz.value || "local"} value={tz.value} className="bg-studio-surface">
-                {tz.label}
-              </option>
-            ))}
-          </select>
-        </div>
-      }
+      headerActions={<TimezoneSelect />}
     >
       <main className="mx-auto w-full max-w-[1440px] px-3 sm:px-6 py-5 space-y-6">
         {workspaceError && (
@@ -194,19 +158,10 @@ export default function LiveBroadcastsPage() {
         )}
 
         {!channel ? (
-          <div className="rounded-2xl border border-dashed border-studio-border bg-studio-surface p-10 text-center space-y-3">
-            <Tv className="h-8 w-8 text-studio-accent mx-auto" />
-            <h2 className="text-base font-bold text-studio-ink">Connect Your Channel First</h2>
-            <p className="text-xs text-studio-muted">
-              Connect your YouTube channel on Studio Home to inspect broadcasted videos and calculate your best go-live window.
-            </p>
-            <Link
-              href="/dashboard"
-              className="inline-flex items-center gap-1.5 rounded-xl bg-studio-accent px-4 py-2 text-xs font-semibold text-studio-accent-ink"
-            >
-              Go to Studio Home
-            </Link>
-          </div>
+          <PlatformConnectPrompt
+            platform="youtube"
+            featureName="past live broadcasts and your highest-converting go-live window"
+          />
         ) : (
           <>
             {/* Summary Metrics */}

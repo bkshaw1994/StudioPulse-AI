@@ -329,15 +329,10 @@ public class SupabaseSyncService {
         m.put("id", u.getId());
         m.put("email", u.getEmail());
         m.put("full_name", u.getFullName());
-        m.put("password_hash", u.getPasswordHash());
-        m.put("encrypted_gemini_key", u.getEncryptedGeminiKey());
-        m.put("key_iv", u.getKeyIv());
+        // Never mirror password hashes or encrypted API/OAuth credentials out-of-band.
+        m.put("password_hash", "[REDACTED]");
         m.put("key_last4", u.getKeyLast4());
-        m.put("encrypted_youtube_oauth", u.getEncryptedYoutubeOauth());
-        m.put("youtube_oauth_iv", u.getYoutubeOauthIv());
         m.put("youtube_oauth_channel_title", u.getYoutubeOauthChannelTitle());
-        m.put("encrypted_instagram_oauth", u.getEncryptedInstagramOauth());
-        m.put("instagram_oauth_iv", u.getInstagramOauthIv());
         m.put("instagram_account_username", u.getInstagramAccountUsername());
         m.put("youtube_channel_url", u.getYoutubeChannelUrl());
         m.put("onboarding_completed", Boolean.TRUE.equals(u.getOnboardingCompleted()));
@@ -489,7 +484,7 @@ public class SupabaseSyncService {
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("id", rt.getId());
         m.put("user_id", rt.getUser().getId());
-        m.put("token_hash", rt.getTokenHash());
+        m.put("token_hash", "[REDACTED]");
         m.put("expires_at", rt.getExpiresAt() != null ? rt.getExpiresAt().toString() : null);
         m.put("revoked_at", rt.getRevokedAt() != null ? rt.getRevokedAt().toString() : null);
         m.put("created_at", rt.getCreatedAt() != null ? rt.getCreatedAt().toString() : null);

@@ -56,10 +56,15 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.HexFormat;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Semaphore;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -102,6 +107,7 @@ public class ShortsQueueService {
     private final Map<String, Client> clientCache = new ConcurrentHashMap<>();
     private final Map<UUID, UploadProgress> postProgressByShortId = new ConcurrentHashMap<>();
     private final ExecutorService cutExecutor = Executors.newVirtualThreadPerTaskExecutor();
+    private final Semaphore cutConcurrencyLimiter = new Semaphore(4);
 
     @Autowired(required = false)
     private SupabaseSyncService supabaseSyncService;
@@ -256,6 +262,12 @@ public class ShortsQueueService {
         ClipRange normalizedRange = normalizeClipRange(draft.clipTimeRange(), videoDetails.durationSeconds(), cutMode);
 
         QueuedShort entity = existing.filter(ignored -> regenerate).orElseGet(QueuedShort::new);
+        if (regenerate && existing.isPresent()) {
+            entity.setPublishedYoutubeVideoId(null);
+            entity.setPublishedYoutubeUrl(null);
+            entity.setPublishedInstagramMediaId(null);
+            entity.setPublishedInstagramUrl(null);
+        }
         entity.setUserId(userId);
         entity.setProjectId(channel.id());
         entity.setSourceVideoId(videoId);
@@ -341,7 +353,7 @@ public class ShortsQueueService {
                 continue;
             }
             if (created >= MAX_SYNC_BATCH) {
-                continue;
+                break;
             }
             Instant slot = baseSlot.plus(created * 2L, ChronoUnit.DAYS);
             String syncMode = normalizeCutMode(request.cutMode());
@@ -457,7 +469,6 @@ public class ShortsQueueService {
         }
     }
 
-    @Transactional
     public QueuedShortResponse cutClipNow(UUID shortId, MultipartFile sourceFile, UUID userId) {
         if (videoCutService == null) {
             throw new BadRequestException("Automatic video cutting service is unavailable");
@@ -694,7 +705,6 @@ public class ShortsQueueService {
         postProgressByShortId.put(shortId, new UploadProgress(status, Math.max(0, Math.min(100, percent)), now));
     }
 
-    @Transactional
     public QueuedShortResponse enhanceShortWithAi(UUID shortId, EnhanceShortRequest request, UUID userId) {
         QueuedShort entity = queuedShortRepository.findByIdAndUserId(shortId, userId)
             .orElseThrow(() -> new ResourceNotFoundException("Queued Short not found"));
@@ -708,7 +718,6 @@ public class ShortsQueueService {
         return toResponse(saveAndSync(enhanced.entity()));
     }
 
-    @Transactional
     public BatchEnhanceShortsResponse enhanceAllShortsWithAi(EnhanceShortRequest request, UUID userId) {
         List<QueuedShort> allShorts = queuedShortRepository.findAllByUserIdOrderByCreatedAtDesc(userId);
         if (allShorts.isEmpty()) {
@@ -814,7 +823,10 @@ public class ShortsQueueService {
         AiEditPlanDto editPlan = resolveOrBuildEditPlan(saved);
 
         Runnable task = () -> CompletableFuture.runAsync(() -> {
+            boolean acquired = false;
             try {
+                cutConcurrencyLimiter.acquire();
+                acquired = true;
                 Path cutPath = videoCutService.cutYoutubeClipToShort(id, sourceVideoId, clipRange, overlayText, editPlan);
                 queuedShortRepository.findById(id).ifPresent(row -> {
                     row.setCutClipStatus("READY");
@@ -829,6 +841,10 @@ public class ShortsQueueService {
                     row.setCutClipError(truncate(ex.getMessage(), 480));
                     saveAndSync(row);
                 });
+            } finally {
+                if (acquired) {
+                    cutConcurrencyLimiter.release();
+                }
             }
         }, cutExecutor);
 
@@ -1034,8 +1050,21 @@ public class ShortsQueueService {
     }
 
     private String callGeminiShortDraft(String apiKey, String model, String prompt, GenerateContentConfig config) {
-        Client client = clientCache.computeIfAbsent(apiKey, key -> Client.builder()
-            .apiKey(key)
+        String keyHash = sha256HexKey(apiKey);
+        if (clientCache.size() >= 32 && !clientCache.containsKey(keyHash)) {
+            var it = clientCache.entrySet().iterator();
+            if (it.hasNext()) {
+                var removed = it.next();
+                it.remove();
+                try {
+                    removed.getValue().close();
+                } catch (Exception ignored) {
+                    // Best-effort client cleanup
+                }
+            }
+        }
+        Client client = clientCache.computeIfAbsent(keyHash, ignored -> Client.builder()
+            .apiKey(apiKey)
             .httpOptions(HttpOptions.builder()
                 .retryOptions(HttpRetryOptions.builder().attempts(1).build())
                 .build())
@@ -1046,6 +1075,16 @@ public class ShortsQueueService {
             config
         );
         return response != null ? response.text() : null;
+    }
+
+    private static String sha256HexKey(String raw) {
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256")
+                .digest(raw.getBytes(StandardCharsets.UTF_8));
+            return HexFormat.of().formatHex(digest);
+        } catch (NoSuchAlgorithmException ex) {
+            return String.valueOf(raw.hashCode());
+        }
     }
 
     private Schema buildShortDraftSchema() {
@@ -1542,9 +1581,14 @@ public class ShortsQueueService {
                 .toList()
             : List.of("shorts");
 
-        boolean clipReady = "READY".equals(entity.getCutClipStatus())
-            && hasText(entity.getCutClipPath())
-            && Files.isRegularFile(Path.of(entity.getCutClipPath()));
+        boolean clipReady = false;
+        if ("READY".equals(entity.getCutClipStatus()) && hasText(entity.getCutClipPath())) {
+            try {
+                clipReady = Files.isRegularFile(resolveClipPath(entity.getCutClipPath()));
+            } catch (Exception ignored) {
+                clipReady = false;
+            }
+        }
 
         AiEditPlanDto editPlan = resolveOrBuildEditPlan(entity);
         String editStyle = hasText(entity.getEditStyle()) ? normalizeEditStyle(entity.getEditStyle()) : editPlan.presetName();
@@ -1911,7 +1955,9 @@ public class ShortsQueueService {
             String vid = "";
             int vIdx = trimmedUrl.indexOf("v=");
             if (vIdx >= 0) {
-                vid = trimmedUrl.substring(vIdx + 2);
+                String tail = trimmedUrl.substring(vIdx + 2);
+                int ampIdx = tail.indexOf('&');
+                vid = ampIdx >= 0 ? tail.substring(0, ampIdx) : tail;
             }
             boolean alreadyIncludesUrl = base.contains(trimmedUrl)
                 || (hasText(vid) && (base.contains("youtu.be/" + vid) || base.contains("watch?v=" + vid)));

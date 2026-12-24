@@ -92,68 +92,16 @@ const TIMEZONE_KEY = "studiopulse_timezone";
 
 const NAV_GROUPS: NavGroup[] = [
   {
-    heading: "Studio",
+    heading: "Start & Create",
     items: [
       {
-        label: "Channel Studio",
+        label: "Creator Home",
         href: "/dashboard",
         icon: <LayoutDashboard className="h-4 w-4 shrink-0" />,
         isActive: (p) => p === "/dashboard" || p.startsWith("/projects"),
       },
-    ],
-  },
-  {
-    heading: "Analytics & Growth",
-    items: [
       {
-        label: "Channel Analytics",
-        href: "/channel-analytics",
-        icon: <BarChart3 className="h-4 w-4 shrink-0 text-studio-emerald" />,
-        isActive: (p) => p === "/channel-analytics",
-      },
-      {
-        label: "Live Stats",
-        href: "/live-stats",
-        icon: <Radio className="h-4 w-4 shrink-0 text-studio-emerald" />,
-        isActive: (p) => p === "/live-stats",
-      },
-      {
-        label: "Live Broadcasts",
-        href: "/live-broadcasts",
-        icon: <Sparkles className="h-4 w-4 shrink-0 text-studio-rose" />,
-        isActive: (p) => p === "/live-broadcasts",
-      },
-      {
-        label: "Content Analytics",
-        href: "/video-analytics",
-        icon: <Film className="h-4 w-4 shrink-0 text-studio-accent" />,
-        isActive: (p) => p === "/video-analytics" || p.startsWith("/videos"),
-      },
-      {
-        label: "Upload & Top Compare",
-        href: "/upload-comparison",
-        icon: <GitCompare className="h-4 w-4 shrink-0 text-studio-pulse" />,
-        isActive: (p) => p === "/upload-comparison",
-      },
-      {
-        label: "Best Upload Time",
-        href: "/best-upload-time",
-        icon: <Clock className="h-4 w-4 shrink-0 text-studio-amber" />,
-        isActive: (p) => p === "/best-upload-time",
-      },
-      {
-        label: "Day-Wise Data",
-        href: "/day-wise-data",
-        icon: <Calendar className="h-4 w-4 shrink-0 text-studio-pulse" />,
-        isActive: (p) => p === "/day-wise-data",
-      },
-    ],
-  },
-  {
-    heading: "Creative & Publishing",
-    items: [
-      {
-        label: "Shorts Queue",
+        label: "Shorts & Reels Queue",
         href: "/shorts-queue",
         icon: <Scissors className="h-4 w-4 shrink-0 text-studio-rose" />,
         isActive: (p) => p === "/shorts-queue",
@@ -165,10 +113,9 @@ const NAV_GROUPS: NavGroup[] = [
         isActive: (p) => p === "/thumbnail-studio",
       },
       {
-        label: "Direct Publish",
+        label: "Connections & Publish",
         href: "/youtube-publish",
         icon: <Send className="h-4 w-4 shrink-0 text-studio-amber" />,
-        badge: "BETA",
         isActive: (p) => p === "/youtube-publish",
       },
       {
@@ -180,22 +127,69 @@ const NAV_GROUPS: NavGroup[] = [
     ],
   },
   {
-    heading: "System",
+    heading: "Analytics & Timing",
     items: [
       {
-        label: "Profile & Milestones",
+        label: "Channel Overview",
+        href: "/channel-analytics",
+        icon: <BarChart3 className="h-4 w-4 shrink-0 text-studio-emerald" />,
+        isActive: (p) => p === "/channel-analytics",
+      },
+      {
+        label: "Post Performance",
+        href: "/video-analytics",
+        icon: <Film className="h-4 w-4 shrink-0 text-studio-accent" />,
+        isActive: (p) => p === "/video-analytics" || p.startsWith("/videos"),
+      },
+      {
+        label: "Best Time to Post",
+        href: "/best-upload-time",
+        icon: <Clock className="h-4 w-4 shrink-0 text-studio-amber" />,
+        isActive: (p) => p === "/best-upload-time",
+      },
+      {
+        label: "Daily Calendar",
+        href: "/day-wise-data",
+        icon: <Calendar className="h-4 w-4 shrink-0 text-studio-pulse" />,
+        isActive: (p) => p === "/day-wise-data",
+      },
+      {
+        label: "Compare Posts",
+        href: "/upload-comparison",
+        icon: <GitCompare className="h-4 w-4 shrink-0 text-studio-pulse" />,
+        isActive: (p) => p === "/upload-comparison",
+      },
+      {
+        label: "Live Metrics",
+        href: "/live-stats",
+        icon: <Radio className="h-4 w-4 shrink-0 text-studio-emerald" />,
+        isActive: (p) => p === "/live-stats",
+      },
+      {
+        label: "Live Streams",
+        href: "/live-broadcasts",
+        icon: <Sparkles className="h-4 w-4 shrink-0 text-studio-rose" />,
+        isActive: (p) => p === "/live-broadcasts",
+      },
+    ],
+  },
+  {
+    heading: "Account",
+    items: [
+      {
+        label: "Milestones & Profile",
         href: "/profile",
         icon: <Award className="h-4 w-4 shrink-0 text-studio-amber" />,
         isActive: (p) => p === "/profile",
       },
       {
-        label: "History",
+        label: "AI History",
         href: "/history",
         icon: <HistoryIcon className="h-4 w-4 shrink-0 text-studio-pulse" />,
         isActive: (p) => p === "/history",
       },
       {
-        label: "BYOK & Quota",
+        label: "AI Keys & Settings",
         href: "/settings",
         icon: <Settings className="h-4 w-4 shrink-0" />,
         isActive: (p) => p === "/settings",
@@ -424,6 +418,7 @@ export function StudioShell({
                 type="button"
                 onClick={toggleCollapsed}
                 title={compact ? "Expand sidebar" : "Collapse sidebar"}
+                aria-label={compact ? "Expand sidebar" : "Collapse sidebar"}
                 className="hidden lg:inline-flex rounded-lg p-1.5 text-studio-muted hover:bg-studio-elevated hover:text-studio-ink"
               >
                 {compact ? (
@@ -535,6 +530,7 @@ export function StudioShell({
                 type="button"
                 onClick={handleLogout}
                 title="Sign out"
+                aria-label="Sign out"
                 className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-studio-border bg-studio-surface text-studio-muted hover:border-studio-rose/50 hover:text-studio-rose"
               >
                 <LogOut className="h-3.5 w-3.5" />
@@ -548,7 +544,7 @@ export function StudioShell({
               <a
                 href="https://bishal-portfolio-chi.vercel.app/"
                 target="_blank"
-                rel="noreferrer"
+                rel="noopener noreferrer"
                 className="font-semibold text-studio-accent hover:underline"
               >
                 Bishal Kumar Shaw
@@ -675,25 +671,19 @@ export function StudioShell({
                   >
                     <Clock className="h-3.5 w-3.5 shrink-0" />
                     <span>Auto {autoRefreshEnabled ? "On" : "Off"}</span>
-                    {autoRefreshEnabled && (
-                      <span
-                        data-testid="auto-refresh-countdown"
-                        className="rounded-md bg-studio-emerald/15 px-1.5 py-0.5 font-mono text-[11px] font-semibold tabular-nums text-studio-emerald"
-                      >
-                        {formatAutoRefreshCountdown(secondsRemaining)}
-                      </span>
-                    )}
+                    <span
+                      data-testid={autoRefreshEnabled ? "auto-refresh-countdown" : undefined}
+                      className={`rounded-md px-1.5 py-0.5 font-mono text-[11px] font-semibold tabular-nums ${
+                        autoRefreshEnabled
+                          ? "bg-studio-emerald/15 text-studio-emerald"
+                          : "bg-studio-surface text-studio-muted"
+                      }`}
+                    >
+                      {formatAutoRefreshCountdown(
+                        autoRefreshEnabled ? secondsRemaining : autoRefreshSeconds
+                      )}
+                    </span>
                   </button>
-                  <Link
-                    href="/settings#auto-refresh-settings"
-                    title={`Configure auto-refresh interval in Settings (currently every ${formatAutoRefreshCountdown(
-                      autoRefreshSeconds
-                    )})`}
-                    className="hidden sm:inline-flex items-center gap-1 rounded-xl border border-studio-border bg-studio-bg px-2 py-1.5 text-[11px] font-mono text-studio-muted transition hover:border-studio-accent/50 hover:text-studio-ink"
-                  >
-                    <Settings className="h-3 w-3" />
-                    <span>{formatAutoRefreshCountdown(autoRefreshSeconds)}</span>
-                  </Link>
                 </>
               )}
 
@@ -750,7 +740,7 @@ export function StudioShell({
           <a
             href="https://bishal-portfolio-chi.vercel.app/"
             target="_blank"
-            rel="noreferrer"
+            rel="noopener noreferrer"
             className="font-semibold text-studio-accent hover:underline"
           >
             Bishal Kumar Shaw

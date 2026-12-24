@@ -357,6 +357,8 @@ export const api = {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ refreshToken }),
+        keepalive: true,
+        signal: AbortSignal.timeout(3000),
       });
     } catch {
       // Best-effort server revocation
@@ -410,7 +412,7 @@ export const api = {
   listHistoryEvents: () => request<HistoryEventResponse[]>("/api/history", { method: "GET" }),
 
   getProject: (projectId: string) =>
-    request<ProjectResponse>(`/api/projects/${projectId}`, { method: "GET" }),
+    request<ProjectResponse>(`/api/projects/${encodeURIComponent(projectId)}`, { method: "GET" }),
 
   getDashboardStats: () =>
     request<DashboardStatsResponse>("/api/projects/stats", { method: "GET" }),
@@ -439,22 +441,22 @@ export const api = {
       defaultAudience?: string;
     }
   ) =>
-    request<ProjectResponse>(`/api/projects/${projectId}`, {
+    request<ProjectResponse>(`/api/projects/${encodeURIComponent(projectId)}`, {
       method: "PUT",
       body: JSON.stringify(payload),
     }),
 
   deleteProject: (projectId: string) =>
-    request<void>(`/api/projects/${projectId}`, { method: "DELETE" }),
+    request<void>(`/api/projects/${encodeURIComponent(projectId)}`, { method: "DELETE" }),
 
   listProjectRuns: (projectId: string) =>
-    request<GenerationRunResponse[]>(`/api/projects/${projectId}/runs`, {
+    request<GenerationRunResponse[]>(`/api/projects/${encodeURIComponent(projectId)}/runs`, {
       method: "GET",
     }),
 
   getChannelAnalytics: (projectId: string, channelUrl?: string) => {
     const query = channelUrl ? `?channelUrl=${encodeURIComponent(channelUrl)}` : "";
-    return request<ChannelSnapshotDto>(`/api/projects/${projectId}/channel-analytics${query}`, {
+    return request<ChannelSnapshotDto>(`/api/projects/${encodeURIComponent(projectId)}/channel-analytics${query}`, {
       method: "GET",
     });
   },
@@ -525,13 +527,13 @@ export const api = {
     runId: string,
     payload: { section: SectionType; modifier: ModifierType }
   ) =>
-    request<GenerationRunResponse>(`/api/ai/runs/${runId}/regenerate-section`, {
+    request<GenerationRunResponse>(`/api/ai/runs/${encodeURIComponent(runId)}/regenerate-section`, {
       method: "POST",
       body: JSON.stringify(payload),
     }),
 
   deleteRun: (runId: string) =>
-    request<void>(`/api/ai/runs/${runId}`, { method: "DELETE" }),
+    request<void>(`/api/ai/runs/${encodeURIComponent(runId)}`, { method: "DELETE" }),
 
   streamGenerate: async (
     payload: {

@@ -261,6 +261,14 @@ export default function ProjectStudioPage() {
       .finally(() => setLoading(false));
   }, [router, loadWorkspace, runChannelStream]);
 
+  useEffect(() => {
+    return () => {
+      if (thumbPreview) {
+        URL.revokeObjectURL(thumbPreview);
+      }
+    };
+  }, [thumbPreview]);
+
   const handleThumbUpload = (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0] ?? null;
     setThumbFile(file);

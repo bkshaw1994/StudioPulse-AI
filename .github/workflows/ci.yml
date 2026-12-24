@@ -6,6 +6,9 @@ on:
   pull_request:
     branches: [main]
 
+permissions:
+  contents: read
+
 jobs:
   backend:
     name: Backend (Java 21 + Spring Boot Tests)
@@ -73,9 +76,12 @@ jobs:
       - name: Frontend Dependency Vulnerability Audit
         working-directory: frontend
         run: npm ci --ignore-scripts && npm audit --omit=dev --audit-level=critical
+      - name: Marketing Dependency Vulnerability Audit
+        working-directory: marketing
+        run: npm ci --ignore-scripts && npm audit --omit=dev --audit-level=critical
       - name: Repository Secret & Key Pattern Scan
         run: |
-          if git grep -nE 'AIza[0-9A-Za-z_-]{35}|-----BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY-----|GOCSPX-[0-9A-Za-z_-]{20,}' -- ':!*.md'; then
+          if git grep -nE 'AIza[0-9A-Za-z_-]{35}|sb_secret_[0-9A-Za-z_-]{16,}|ya29\.[0-9A-Za-z_.-]{20,}|-----BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY-----|GOCSPX-[0-9A-Za-z_-]{20,}' -- ':!*.md' ':!*Test.java'; then
             echo "Potential hardcoded secret detected!"
             exit 1
           fi
