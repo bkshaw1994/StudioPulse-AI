@@ -1,91 +1,38 @@
 import type { Metadata, Viewport } from "next";
+import { Afacad_Flux, Instrument_Sans, Spline_Sans_Mono } from "next/font/google";
 import "./globals.css";
 
-function resolveSiteUrl(): string {
-  let raw = (process.env.NEXT_PUBLIC_MARKETING_URL || "https://studiopulse-ai.vercel.app").trim();
-  while (raw.endsWith("/")) {
-    raw = raw.slice(0, -1);
-  }
-  return raw;
-}
+const afacadFlux = Afacad_Flux({
+  subsets: ["latin"],
+  weight: ["600", "700"],
+  variable: "--font-display",
+  display: "swap",
+});
 
-const SITE_URL = resolveSiteUrl();
-const DEFAULT_APP_URL = (process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000").trim();
+const instrumentSans = Instrument_Sans({
+  subsets: ["latin"],
+  weight: ["400", "500", "600"],
+  variable: "--font-body",
+  display: "swap",
+});
+
+const splineSansMono = Spline_Sans_Mono({
+  subsets: ["latin"],
+  weight: ["500"],
+  variable: "--font-mono",
+  display: "swap",
+});
 
 export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
-  themeColor: [
-    { media: "(prefers-color-scheme: light)", color: "#f8fafc" },
-    { media: "(prefers-color-scheme: dark)", color: "#0f172a" },
-  ],
+  themeColor: "#09090B",
 };
 
 export const metadata: Metadata = {
-  metadataBase: new URL(SITE_URL),
-  title: "StudioPulse AI v2 — YouTube SEO, Shorts Clipper & Upload Time Optimizer",
+  title: "StudioPulse AI — AI Growth & Production Studio for Creators",
   description:
-    "Grow faster on YouTube with StudioPulse AI v2: 3-step Gemini packaging, 9:16 Shorts auto-cutting, separate Shorts vs. Long analytics, Best Upload Time predictor, Thumbnail Critic, and Comment Auto-Reply.",
-  keywords: [
-    "YouTube SEO tool",
-    "AI YouTube title generator",
-    "YouTube Shorts analytics",
-    "YouTube Shorts clipper",
-    "best time to upload YouTube",
-    "thumbnail CTR critic",
-    "YouTube chapters generator",
-    "YouTube comment auto reply",
-    "StudioPulse AI",
-  ],
-  authors: [{ name: "Bishal Kumar Shaw", url: "https://bishal-portfolio-chi.vercel.app/" }],
-  applicationName: "StudioPulse AI v2",
-  referrer: "strict-origin-when-cross-origin",
-  robots: {
-    index: true,
-    follow: true,
-    googleBot: {
-      index: true,
-      follow: true,
-      "max-image-preview": "large",
-      "max-snippet": -1,
-      "max-video-preview": -1,
-    },
-  },
-  alternates: {
-    canonical: `${SITE_URL}/`,
-  },
-  manifest: "/site.webmanifest",
-  icons: {
-    icon: [{ url: "/favicon.svg", type: "image/svg+xml" }],
-    apple: [{ url: "/favicon.svg" }],
-  },
-  openGraph: {
-    locale: "en_US",
-    siteName: "StudioPulse AI",
-    title: "StudioPulse AI v2 — Package Every YouTube Video for Clicks, Retention & Reach",
-    description:
-      "3-step Gemini packaging studio, 9:16 Shorts auto-clipper, separate Long vs. Shorts analytics, localized Best Upload Time advisor, Day-Wise logs, and OAuth Direct Publish.",
-    type: "website",
-    url: `${SITE_URL}/`,
-    images: [
-      {
-        url: `${SITE_URL}/og-preview.svg`,
-        width: 1200,
-        height: 630,
-        alt: "StudioPulse AI v2 YouTube SEO, Shorts Analytics, and Upload Timing Dashboard Preview",
-      },
-    ],
-  },
-  twitter: {
-    card: "summary_large_image",
-    title: "StudioPulse AI v2 — YouTube SEO, Shorts Clipper & Upload Time Optimizer",
-    description:
-      "Generate ranked YouTube titles, 00:00 chapters, 9:16 Shorts clips, separate Long vs. Shorts analytics, and optimal upload schedules with Google Gemini.",
-    images: [`${SITE_URL}/og-preview.svg`],
-  },
-  other: {
-    "studiopulse-app-url": DEFAULT_APP_URL,
-  },
+    "Turn one video into viral Shorts, thumbnails, and growth automatically. Built for YouTube, Shorts & Instagram Reels creators.",
 };
 
 export default function RootLayout({
@@ -94,8 +41,19 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en" data-theme="paper" suppressHydrationWarning>
-      <body>{children}</body>
+    <html
+      lang="en"
+      className={`${afacadFlux.variable} ${instrumentSans.variable} ${splineSansMono.variable} scroll-smooth`}
+    >
+      <head>
+        <link
+          href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=block"
+          rel="stylesheet"
+        />
+      </head>
+      <body className="bg-obsidian text-on-obsidian font-body antialiased selection:bg-electric-coral selection:text-on-electric-coral">
+        {children}
+      </body>
     </html>
   );
 }
