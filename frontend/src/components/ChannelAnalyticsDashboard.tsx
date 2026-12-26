@@ -16,6 +16,7 @@ import {
   Users,
   Wand2,
 } from "lucide-react";
+import { groupItemsWeekly } from "@/lib/graphSeries";
 import { GraphRangeButtons } from "@/components/GraphRangeButtons";
 import { PaginationBar } from "@/components/PaginationBar";
 import {
@@ -85,10 +86,25 @@ export function ChannelAnalyticsDashboard({
     setHoveredCumIdx(null);
   };
 
-  const graphVideos = useMemo(
-    () => filterVideosByDateRange(snapshot.videos, graphRange),
-    [snapshot.videos, graphRange]
-  );
+  const graphVideos = useMemo(() => {
+    const filtered = filterVideosByDateRange(snapshot.videos, graphRange);
+    if (graphRange !== "all") {
+      return filtered;
+    }
+    return groupItemsWeekly(
+      filtered,
+      (v) => v.publishedAt,
+      (weekItems, weekLabel, weekKey) => ({
+        ...weekItems[0],
+        videoId: weekKey,
+        title: `Week of ${weekLabel} (${weekItems.length} uploads)`,
+        publishedAt: `${weekKey}T00:00:00Z`,
+        views: weekItems.reduce((s, x) => s + x.views, 0),
+        likes: weekItems.reduce((s, x) => s + x.likes, 0),
+        comments: weekItems.reduce((s, x) => s + x.comments, 0),
+      })
+    );
+  }, [snapshot.videos, graphRange]);
 
   // Chronological order (oldest -> newest) for time-series charts
   const chronologicalVideos = useMemo(() => {
