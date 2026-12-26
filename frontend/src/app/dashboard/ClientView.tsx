@@ -30,6 +30,7 @@ import { MetricSummaryGrid } from "@/components/MetricSummaryGrid";
 import { OnboardingTutorialModal } from "@/components/OnboardingTutorialModal";
 import { PaginationBar } from "@/components/PaginationBar";
 import { SegmentedTabs } from "@/components/SegmentedTabs";
+import { AiAutoShortsPanel } from "@/components/AiAutoShortsPanel";
 import { StudioShell } from "@/components/StudioShell";
 import { StudioLoadingState } from "@/components/LoadingState";
 import { StudioOutputCards } from "@/components/StudioOutputCards";
@@ -430,6 +431,7 @@ export default function ChannelDashboardPage() {
           onComplete={handleCompleteTutorial}
           onClose={() => setTutorialOpen(false)}
         />
+        <AiAutoShortsPanel />
       </StudioShell>
     );
   }

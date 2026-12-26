@@ -53,3 +53,34 @@ export function groupVideosByPeriod(
     };
   });
 }
+
+export function groupItemsWeekly<T>(
+  items: T[],
+  getDateInput: (item: T) => string,
+  mergeWeek: (weekItems: T[], weekLabel: string, weekKey: string) => T
+): T[] {
+  const buckets = new Map<string, { label: string; items: T[] }>();
+  for (const item of items) {
+    const ms = Date.parse(getDateInput(item));
+    if (!Number.isFinite(ms)) continue;
+    const d = new Date(ms);
+    const day = d.getUTCDay();
+    const diffToMonday = (day + 6) % 7;
+    const monday = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() - diffToMonday));
+    const weekKey = monday.toISOString().slice(0, 10);
+    const label = new Intl.DateTimeFormat("en-US", {
+      month: "short",
+      day: "numeric",
+      timeZone: "UTC",
+    }).format(monday);
+    const existing = buckets.get(weekKey);
+    if (existing) {
+      existing.items.push(item);
+    } else {
+      buckets.set(weekKey, { label, items: [item] });
+    }
+  }
+  return [...buckets.entries()]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([weekKey, bucket]) => mergeWeek(bucket.items, bucket.label, weekKey));
+}

@@ -18,6 +18,7 @@ import { MetricSummaryGrid } from "@/components/MetricSummaryGrid";
 import { PaginationBar } from "@/components/PaginationBar";
 import { PlatformConnectPrompt } from "@/components/PlatformConnectPrompt";
 import { PlatformTabs } from "@/components/PlatformTabs";
+import { groupItemsWeekly } from "@/lib/graphSeries";
 import { SegmentedTabs } from "@/components/SegmentedTabs";
 import { StudioShell } from "@/components/StudioShell";
 import { StudioLoadingState } from "@/components/LoadingState";
@@ -106,7 +107,25 @@ export default function DayWiseDataPage() {
   // Chronological timeline filtered by selected 7 Days / 28 Days / All range
   const chartDays = useMemo(() => {
     const chrono = [...report.days].sort((a, b) => a.dateKey.localeCompare(b.dateKey));
-    return filterDayEntriesByDateRange(chrono, chartRange);
+    const filtered = filterDayEntriesByDateRange(chrono, chartRange);
+    if (chartRange !== "all") {
+      return filtered;
+    }
+    return groupItemsWeekly(
+      filtered,
+      (d) => d.dateKey,
+      (weekItems, weekLabel, weekKey) => ({
+        ...weekItems[0],
+        dateKey: weekKey,
+        dateLabel: `Wk ${weekLabel}`,
+        totalViews: weekItems.reduce((s, x) => s + x.totalViews, 0),
+        longViews: weekItems.reduce((s, x) => s + x.longViews, 0),
+        shortViews: weekItems.reduce((s, x) => s + x.shortViews, 0),
+        totalComments: weekItems.reduce((s, x) => s + x.totalComments, 0),
+        longCount: weekItems.reduce((s, x) => s + x.longCount, 0),
+        shortCount: weekItems.reduce((s, x) => s + x.shortCount, 0),
+      })
+    );
   }, [report.days, chartRange]);
 
   const maxChartDayViews = useMemo(

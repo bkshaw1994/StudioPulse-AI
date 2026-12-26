@@ -46,11 +46,11 @@ export default function BestUploadTimePage() {
     aiStatus,
     loading,
     error: workspaceError,
-    refreshAll,
+    forceRefreshSnapshot,
     refreshInstagram,
   } = useStudioWorkspace();
   useAutoRefreshRequest(() => {
-    void refreshAll?.(true);
+    void forceRefreshSnapshot?.();
     void refreshInstagram?.(true);
   });
   const selectedTz = useAppSelector((s) => s.ui.preferredTimeZone);
