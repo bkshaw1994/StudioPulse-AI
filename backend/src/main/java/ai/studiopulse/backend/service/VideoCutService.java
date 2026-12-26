@@ -6,6 +6,7 @@ import ai.studiopulse.backend.exception.BadRequestException;
 import ai.studiopulse.backend.security.UploadSecurityValidator;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;
@@ -35,6 +36,7 @@ public class VideoCutService {
     private static final int MAX_MIX_SEGMENTS = 8;
     private static final double MIX_FADE_SECONDS = 0.08;
     private static final double MIX_AUDIO_FADE_SECONDS = 0.06;
+    private static final ThreadLocal<Boolean> PRESERVE_ORIGINAL_FORMAT = ThreadLocal.withInitial(() -> false);
 
     public interface CommandRunner {
         CommandResult run(List<String> command, Duration timeout) throws IOException, InterruptedException;
@@ -52,10 +54,19 @@ public class VideoCutService {
     private final CommandRunner commandRunner;
     private final String customFfmpegPath;
     private final String customYtDlpPath;
+    private final String ytDlpPoToken;
+    private final String ytDlpCookiesFromBrowser;
+
+    public VideoCutService() {
+        this("", "");
+    }
 
     @Autowired
-    public VideoCutService() {
-        this(Path.of("data", "shorts-clips").toAbsolutePath(), VideoCutService::executeProcess, null, null);
+    public VideoCutService(
+        @Value("${ytdlp.po-token:${YTDLP_PO_TOKEN:}}") String ytDlpPoToken,
+        @Value("${ytdlp.cookies-from-browser:${YTDLP_COOKIES_FROM_BROWSER:}}") String ytDlpCookiesFromBrowser
+    ) {
+        this(Path.of("data", "shorts-clips").toAbsolutePath(), VideoCutService::executeProcess, null, null, ytDlpPoToken, ytDlpCookiesFromBrowser);
     }
 
     VideoCutService(
@@ -64,10 +75,33 @@ public class VideoCutService {
         String customFfmpegPath,
         String customYtDlpPath
     ) {
+        this(clipsDirectory, commandRunner, customFfmpegPath, customYtDlpPath, "", "");
+    }
+
+    VideoCutService(
+        Path clipsDirectory,
+        CommandRunner commandRunner,
+        String customFfmpegPath,
+        String customYtDlpPath,
+        String ytDlpPoToken
+    ) {
+        this(clipsDirectory, commandRunner, customFfmpegPath, customYtDlpPath, ytDlpPoToken, "");
+    }
+
+    VideoCutService(
+        Path clipsDirectory,
+        CommandRunner commandRunner,
+        String customFfmpegPath,
+        String customYtDlpPath,
+        String ytDlpPoToken,
+        String ytDlpCookiesFromBrowser
+    ) {
         this.clipsDirectory = clipsDirectory;
         this.commandRunner = commandRunner;
         this.customFfmpegPath = customFfmpegPath;
         this.customYtDlpPath = customYtDlpPath;
+        this.ytDlpPoToken = ytDlpPoToken;
+        this.ytDlpCookiesFromBrowser = ytDlpCookiesFromBrowser;
     }
 
     public Path cutYoutubeClipToShort(
@@ -84,6 +118,32 @@ public class VideoCutService {
      * an AI Edit Plan (motion curve, color grade, ASS kinetic captions, retention bar, and audio boost).
      */
     public Path cutYoutubeClipToShort(
+        UUID shortId,
+        String sourceVideoId,
+        String clipTimeRange,
+        String onScreenText,
+        AiEditPlanDto editPlan
+    ) {
+        return cutYoutubeClipToShort(shortId, sourceVideoId, clipTimeRange, onScreenText, editPlan, false);
+    }
+
+    public Path cutYoutubeClipToShort(
+        UUID shortId,
+        String sourceVideoId,
+        String clipTimeRange,
+        String onScreenText,
+        AiEditPlanDto editPlan,
+        boolean preserveOriginalFormat
+    ) {
+        PRESERVE_ORIGINAL_FORMAT.set(preserveOriginalFormat);
+        try {
+            return cutYoutubeClipToShortInternal(shortId, sourceVideoId, clipTimeRange, onScreenText, editPlan);
+        } finally {
+            PRESERVE_ORIGINAL_FORMAT.remove();
+        }
+    }
+
+    private Path cutYoutubeClipToShortInternal(
         UUID shortId,
         String sourceVideoId,
         String clipTimeRange,
@@ -234,8 +294,9 @@ public class VideoCutService {
                 cmd.add("--js-runtimes");
                 cmd.add("node:" + nodeBin);
             });
+            appendYtDlpPoTokenArgs(cmd);
             cmd.add("-f");
-            cmd.add("bv*[vcodec^=avc][height<=1080][ext=mp4]+ba[acodec^=mp4a]/b[height<=1080][ext=mp4]/b[ext=mp4]/b");
+            cmd.add("bv*+ba/b");
             cmd.add("--merge-output-format");
             cmd.add("mp4");
             cmd.add("--no-playlist");
@@ -512,11 +573,12 @@ public class VideoCutService {
             dlCmd.add("--js-runtimes");
             dlCmd.add("node:" + nodeBin);
         });
+        appendYtDlpPoTokenArgs(dlCmd);
         dlCmd.add("--download-sections");
         dlCmd.add("*" + window.startMmSs() + "-" + window.endMmSs());
         dlCmd.add("--force-keyframes-at-cuts");
         dlCmd.add("-f");
-        dlCmd.add("bv*[height<=1080][ext=mp4]+ba[ext=m4a]/b[height<=1080][ext=mp4]/b");
+        dlCmd.add("bv*+ba/b");
         dlCmd.add("--merge-output-format");
         dlCmd.add("mp4");
         dlCmd.add("--no-playlist");
@@ -526,7 +588,7 @@ public class VideoCutService {
         dlCmd.add(watchUrl);
 
         boolean usedFullFallback = false;
-        CommandResult dlRes = commandRunner.run(dlCmd, Duration.ofSeconds(120));
+        CommandResult dlRes = commandRunner.run(dlCmd, Duration.ofSeconds(300));
         if ((dlRes.exitCode() != 0 || !Files.exists(expectedMp4)) && isHttp403(dlRes.output())) {
             log.warn("YouTube returned HTTP 403 for FFmpeg section download; retrying once via native yt-dlp stream");
             deleteQuietly(expectedMp4);
@@ -538,6 +600,7 @@ public class VideoCutService {
                 retryCommand.add("--js-runtimes");
                 retryCommand.add("node:" + nodeBin);
             });
+            appendYtDlpPoTokenArgs(retryCommand);
             retryCommand.add("-f");
             retryCommand.add("b[height<=720][ext=mp4]/bv*[height<=720][ext=mp4]+ba[ext=m4a]/b[ext=mp4]/b");
             retryCommand.add("--merge-output-format");
@@ -669,7 +732,9 @@ public class VideoCutService {
         boolean fadeOut
     ) {
         StringBuilder filter = new StringBuilder(
-            "crop='min(iw,ih*9/16)':'min(ih,iw*16/9)':'(iw-ow)/2':'(ih-oh)/2',scale=1080:1920:flags=lanczos,setsar=1,fps=30,unsharp=5:5:0.45:5:5:0.0"
+            Boolean.TRUE.equals(PRESERVE_ORIGINAL_FORMAT.get())
+                ? "scale=trunc(iw/2)*2:trunc(ih/2)*2:flags=lanczos,setsar=1,unsharp=5:5:0.45:5:5:0.0"
+                : "crop='min(iw,ih*9/16)':'min(ih,iw*16/9)':'(iw-ow)/2':'(ih-oh)/2',scale=1080:1920:flags=lanczos,setsar=1,fps=30,unsharp=5:5:0.45:5:5:0.0"
         );
         if (fontPath != null && overlayTextFile != null) {
             filter.append(",drawtext=fontfile='")
@@ -759,7 +824,11 @@ public class VideoCutService {
         cmd.add("-t");
         cmd.add(String.valueOf(Math.max(2, durationSeconds)));
         cmd.add("-vf");
-        cmd.add("crop='min(iw,ih*9/16)':'min(ih,iw*16/9)':'(iw-ow)/2':'(ih-oh)/2',scale=1080:1920:flags=lanczos,setsar=1,fps=30");
+        cmd.add(
+            Boolean.TRUE.equals(PRESERVE_ORIGINAL_FORMAT.get())
+                ? "scale=trunc(iw/2)*2:trunc(ih/2)*2:flags=lanczos,setsar=1"
+                : "crop='min(iw,ih*9/16)':'min(ih,iw*16/9)':'(iw-ow)/2':'(ih-oh)/2',scale=1080:1920:flags=lanczos,setsar=1,fps=30"
+        );
         cmd.add("-pix_fmt");
         cmd.add("yuv420p");
         cmd.add("-c:v");
@@ -1001,15 +1070,17 @@ public class VideoCutService {
         }
 
         if (useAss && assPath != null) {
-            vf.append(",ass='").append(escapeFilterPath(assPath.toString())).append("'");
+            // Bottom ASS captions disabled; keep only top overlay text.
+            // vf.append(",ass='").append(escapeFilterPath(assPath.toString())).append("'");
         }
-        if (plan.progressBar()) {
-            String hex = sanitizeHexColor(plan.accentColorHex());
-            vf.append(",drawbox=x=0:y=ih-12:w=iw:h=12:color=black@0.45:t=fill")
-                .append(",drawbox=x=0:y=ih-12:w='iw*min(1,t/")
-                .append(Math.max(4, durationSeconds))
-                .append(".0)':h=12:color=").append(hex).append("@0.95:t=fill");
-        }
+        // Bottom progress/retention border disabled.
+        // if (plan.progressBar()) {
+        //     String hex = sanitizeHexColor(plan.accentColorHex());
+        //     vf.append(",drawbox=x=0:y=ih-12:w=iw:h=12:color=black@0.45:t=fill")
+        //         .append(",drawbox=x=0:y=ih-12:w='iw*min(1,t/")
+        //         .append(Math.max(4, durationSeconds))
+        //         .append(".0)':h=12:color=").append(hex).append("@0.95:t=fill");
+        // }
         return vf.toString();
     }
 
@@ -1270,6 +1341,17 @@ public class VideoCutService {
             }
         }
         return Optional.empty();
+    }
+
+    private void appendYtDlpPoTokenArgs(List<String> cmd) {
+        if (ytDlpCookiesFromBrowser != null && !ytDlpCookiesFromBrowser.isBlank()) {
+            cmd.add("--cookies-from-browser");
+            cmd.add(ytDlpCookiesFromBrowser.trim());
+        }
+        if (ytDlpPoToken != null && !ytDlpPoToken.isBlank()) {
+            cmd.add("--extractor-args");
+            cmd.add("youtube:po_token=" + ytDlpPoToken.trim());
+        }
     }
 
     private Optional<String> resolveNodeExecutable() {

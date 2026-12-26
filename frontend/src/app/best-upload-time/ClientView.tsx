@@ -31,6 +31,7 @@ import {
   WEEKDAY_ORDER,
   type FormatScheduleRecommendation,
 } from "@/lib/uploadSchedule";
+import { useAutoRefreshRequest } from "@/hooks/useAutoRefreshRequest";
 import { useAppSelector } from "@/store/hooks";
 import { useStudioWorkspace } from "@/store/useStudioWorkspace";
 
@@ -45,7 +46,13 @@ export default function BestUploadTimePage() {
     aiStatus,
     loading,
     error: workspaceError,
+    refreshAll,
+    refreshInstagram,
   } = useStudioWorkspace();
+  useAutoRefreshRequest(() => {
+    void refreshAll?.(true);
+    void refreshInstagram?.(true);
+  });
   const selectedTz = useAppSelector((s) => s.ui.preferredTimeZone);
 
   const [platform, setPlatform] = useState<CreatorPlatform>("youtube");

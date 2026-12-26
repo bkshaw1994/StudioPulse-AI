@@ -1023,13 +1023,15 @@ export const api = {
 
   cutQueuedShortNow: async (
     shortId: string,
-    sourceFile?: File | null
+    sourceFile?: File | null,
+    preserveOriginalFormat = false
   ): Promise<QueuedShortResponse> => {
+    const query = preserveOriginalFormat ? "?preserveOriginalFormat=true" : "";
     if (sourceFile) {
       const form = new FormData();
       form.append("videoFile", sourceFile);
       const response = await fetchWithAuth(
-        `${API_BASE_URL}/api/shorts-queue/${encodeURIComponent(shortId)}/cut`,
+        `${API_BASE_URL}/api/shorts-queue/${encodeURIComponent(shortId)}/cut${query}`,
         { method: "POST", body: form },
         true
       );
@@ -1038,7 +1040,7 @@ export const api = {
       }
       return (await response.json()) as QueuedShortResponse;
     }
-    return request<QueuedShortResponse>(`/api/shorts-queue/${encodeURIComponent(shortId)}/cut`, {
+    return request<QueuedShortResponse>(`/api/shorts-queue/${encodeURIComponent(shortId)}/cut${query}`, {
       method: "POST",
     });
   },

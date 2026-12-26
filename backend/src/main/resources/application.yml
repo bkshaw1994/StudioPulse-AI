@@ -74,7 +74,7 @@ app:
     api-key: ${GEMINI_API_KEY:}
     primary-model: ${GEMINI_PRIMARY_MODEL:${GEMINI_MODEL:gemini-4-hydrogen}}
     fast-model: ${GEMINI_FAST_MODEL:${GEMINI_MODEL:gemini-3.5-flash-lite}}
-    timeout-ms: ${GEMINI_TIMEOUT_MS:180000}
+    timeout-ms: ${GEMINI_TIMEOUT_MS:0}
     max-input-chars: ${GEMINI_MAX_INPUT_CHARS:60000}
   youtube-oauth:
     client-id: ${YOUTUBE_OAUTH_CLIENT_ID:}

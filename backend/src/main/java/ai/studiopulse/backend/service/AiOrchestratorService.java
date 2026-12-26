@@ -311,8 +311,10 @@ public class AiOrchestratorService {
         UUID userId,
         Consumer<GenerationRunResponse> onGenerated
     ) {
-        long perCallTimeoutMs = Math.max(appProperties.getGemini().getTimeoutMs(), 90_000L);
-        long emitterTimeoutMs = Math.max(perCallTimeoutMs * 3L + 30_000L, 300_000L);
+        long configuredTimeoutMs = appProperties.getGemini().getTimeoutMs();
+        long emitterTimeoutMs = configuredTimeoutMs <= 0
+            ? 0L
+            : Math.max(Math.max(configuredTimeoutMs, 90_000L) * 3L + 30_000L, 300_000L);
         SseEmitter emitter = new SseEmitter(emitterTimeoutMs);
         AtomicBoolean terminalSent = new AtomicBoolean(false);
 
@@ -1069,7 +1071,7 @@ public class AiOrchestratorService {
     }
 
     private <T> T executeWithTimeout(java.util.concurrent.Callable<T> task) {
-        int timeoutMs = Math.max(appProperties.getGemini().getTimeoutMs(), 5_000);
+        int configuredTimeoutMs = appProperties.getGemini().getTimeoutMs();
         CompletableFuture<T> future = CompletableFuture.supplyAsync(() -> {
             try {
                 return task.call();
@@ -1086,13 +1088,17 @@ public class AiOrchestratorService {
         }, aiTaskExecutor);
 
         try {
+            if (configuredTimeoutMs <= 0) {
+                return future.get();
+            }
+            int timeoutMs = Math.max(configuredTimeoutMs, 5_000);
             return future.get(timeoutMs, TimeUnit.MILLISECONDS);
         } catch (TimeoutException ex) {
             future.cancel(true);
             throw new AiServiceException(
                 HttpStatus.GATEWAY_TIMEOUT,
                 "Gemini Request Timed Out",
-                "Gemini did not respond within " + (timeoutMs / 1000) + " seconds.",
+                "Gemini did not respond within " + (Math.max(configuredTimeoutMs, 5_000) / 1000) + " seconds.",
                 ex
             );
         } catch (InterruptedException ex) {
@@ -1120,10 +1126,12 @@ public class AiOrchestratorService {
     private Client getClientForApiKey(String apiKey) {
         String keyHash = sha256Hex(apiKey.getBytes(StandardCharsets.UTF_8));
         return clientCache.computeIfAbsent(keyHash, ignored -> {
-            HttpOptions httpOptions = HttpOptions.builder()
-                .timeout(appProperties.getGemini().getTimeoutMs())
-                .retryOptions(HttpRetryOptions.builder().attempts(2).build())
-                .build();
+            HttpOptions.Builder httpOptionsBuilder = HttpOptions.builder()
+                .retryOptions(HttpRetryOptions.builder().attempts(2).build());
+            if (appProperties.getGemini().getTimeoutMs() > 0) {
+                httpOptionsBuilder.timeout(appProperties.getGemini().getTimeoutMs());
+            }
+            HttpOptions httpOptions = httpOptionsBuilder.build();
             return Client.builder()
                 .apiKey(apiKey)
                 .httpOptions(httpOptions)

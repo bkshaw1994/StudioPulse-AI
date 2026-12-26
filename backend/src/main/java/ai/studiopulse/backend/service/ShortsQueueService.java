@@ -470,6 +470,10 @@ public class ShortsQueueService {
     }
 
     public QueuedShortResponse cutClipNow(UUID shortId, MultipartFile sourceFile, UUID userId) {
+        return cutClipNow(shortId, sourceFile, userId, false);
+    }
+
+    public QueuedShortResponse cutClipNow(UUID shortId, MultipartFile sourceFile, UUID userId, boolean preserveOriginalFormat) {
         if (videoCutService == null) {
             throw new BadRequestException("Automatic video cutting service is unavailable");
         }
@@ -507,7 +511,8 @@ public class ShortsQueueService {
                     entity.getSourceVideoId(),
                     entity.getClipTimeRange(),
                     entity.getOnScreenText(),
-                    editPlan
+                    editPlan,
+                    preserveOriginalFormat
                 );
             }
             entity.setCutClipStatus("READY");

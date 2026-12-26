@@ -106,6 +106,8 @@ export default function ShortsQueuePage() {
   const [instagramStatus, setInstagramStatus] = useState<InstagramConnectionStatusResponse | null>(null);
   const [postingInstagramId, setPostingInstagramId] = useState<string | null>(null);
   const [statusFilter, setStatusFilter] = useState<"ALL" | QueuedShortStatus>("ALL");
+  const [preserveOriginalFormat, setPreserveOriginalFormat] = useState(false);
+  const [aiEditStudioEnabled, setAiEditStudioEnabled] = useState(false);
   const [longSearch, setLongSearch] = useState("");
   const [longPage, setLongPage] = useState(1);
   const [longPageSize, setLongPageSize] = useState(6);
@@ -405,12 +407,16 @@ export default function ShortsQueuePage() {
     setNotice(null);
     setCuttingId(item.id);
     try {
-      const updated = await api.cutQueuedShortNow(item.id, sourceFile);
+      const updated = await api.cutQueuedShortNow(item.id, sourceFile, preserveOriginalFormat);
       setQueuedShorts((prev) => prev.map((s) => (s.id === item.id ? updated : s)));
       if (previewShort?.id === item.id) {
         setPreviewShort(updated);
       }
-      setNotice(`Cut 9:16 vertical MP4 Short ready for "${updated.shortTitle}" (${updated.clipTimeRange}).`);
+      setNotice(
+        preserveOriginalFormat
+          ? `Cut original-format MP4 ready for "${updated.shortTitle}" (${updated.clipTimeRange}).`
+          : `Cut 9:16 vertical MP4 Short ready for "${updated.shortTitle}" (${updated.clipTimeRange}).`
+      );
     } catch (err) {
       setLocalError(err instanceof Error ? err.message : "Failed to cut 9:16 MP4 Short");
     } finally {
@@ -1585,11 +1591,28 @@ export default function ShortsQueuePage() {
                         <Wand2 className="h-3.5 w-3.5 text-studio-accent" />
                         AI Video Edit Studio &bull; {formatAiEditBadgeSummary(previewShort.editPlan, previewShort.editStyle)}
                       </span>
-                      <span className="font-mono text-[10px] text-studio-muted">
-                        Pace {previewShort.editPlan?.pacingMultiplier?.toFixed(2) ?? "1.04"}x &bull;{" "}
-                        {previewShort.editPlan?.audioProfile ?? "PUNCHY_VOICE"}
-                      </span>
+                      <div className="flex items-center gap-2">
+                        {aiEditStudioEnabled && (
+                          <span className="font-mono text-[10px] text-studio-muted">
+                            Pace {previewShort.editPlan?.pacingMultiplier?.toFixed(2) ?? "1.04"}x &bull;{" "}
+                            {previewShort.editPlan?.audioProfile ?? "PUNCHY_VOICE"}
+                          </span>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => setAiEditStudioEnabled((prev) => !prev)}
+                          className={`rounded-full border px-2.5 py-0.5 text-[10px] font-semibold transition ${
+                            aiEditStudioEnabled
+                              ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-300"
+                              : "border-white/15 bg-white/5 text-slate-300 hover:bg-white/10"
+                          }`}
+                        >
+                          {aiEditStudioEnabled ? "Enabled" : "Disabled"}
+                        </button>
+                      </div>
                     </div>
+                    {aiEditStudioEnabled && (
+                      <>
                     {previewShort.aiEditNotes && (
                       <p className="text-[11px] text-studio-muted leading-relaxed">
                         {previewShort.aiEditNotes}
@@ -1667,6 +1690,8 @@ export default function ShortsQueuePage() {
                           ))}
                         </div>
                       </div>
+                    )}
+                      </>
                     )}
                   </div>
 

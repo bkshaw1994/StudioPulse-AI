@@ -104,25 +104,42 @@ public class ShortsQueueController {
         return ResponseEntity.ok(updated);
     }
 
+    public ResponseEntity<QueuedShortResponse> cutQueuedShortClip(
+        UUID shortId,
+        CustomUserDetails principal
+    ) {
+        return cutQueuedShortClip(shortId, false, principal);
+    }
+
     @PostMapping("/{shortId}/cut")
-    @Operation(summary = "Automatically cut the real 9:16 MP4 Short clip from the source YouTube video")
+    @Operation(summary = "Automatically cut the real MP4 Short clip from the source YouTube video")
     public ResponseEntity<QueuedShortResponse> cutQueuedShortClip(
         @PathVariable UUID shortId,
+        @RequestParam(value = "preserveOriginalFormat", defaultValue = "false") boolean preserveOriginalFormat,
         @AuthenticationPrincipal CustomUserDetails principal
     ) {
-        QueuedShortResponse cut = shortsQueueService.cutClipNow(shortId, null, principal.getId());
+        QueuedShortResponse cut = shortsQueueService.cutClipNow(shortId, null, principal.getId(), preserveOriginalFormat);
         historyService.record(principal.getId(), "SHORTS", "CLIP_CREATED");
         return ResponseEntity.ok(cut);
     }
 
+    public ResponseEntity<QueuedShortResponse> cutQueuedShortClipFromUpload(
+        UUID shortId,
+        MultipartFile videoFile,
+        CustomUserDetails principal
+    ) {
+        return cutQueuedShortClipFromUpload(shortId, videoFile, false, principal);
+    }
+
     @PostMapping(value = "/{shortId}/cut", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
-    @Operation(summary = "Trim an uploaded long video file into a crisp 9:16 MP4 Short clip")
+    @Operation(summary = "Trim an uploaded long video file into a crisp MP4 Short clip")
     public ResponseEntity<QueuedShortResponse> cutQueuedShortClipFromUpload(
         @PathVariable UUID shortId,
         @RequestPart(value = "videoFile", required = false) MultipartFile videoFile,
+        @RequestParam(value = "preserveOriginalFormat", defaultValue = "false") boolean preserveOriginalFormat,
         @AuthenticationPrincipal CustomUserDetails principal
     ) {
-        QueuedShortResponse cut = shortsQueueService.cutClipNow(shortId, videoFile, principal.getId());
+        QueuedShortResponse cut = shortsQueueService.cutClipNow(shortId, videoFile, principal.getId(), preserveOriginalFormat);
         historyService.record(principal.getId(), "SHORTS", "CLIP_CREATED");
         return ResponseEntity.ok(cut);
     }
